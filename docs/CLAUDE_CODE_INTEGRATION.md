@@ -104,10 +104,15 @@ isolated worktrees on `cp/…` branches, they enforce the default git rules.
    was interrupted mid-turn first emits an empty `result` (`num_turns: 0`) for the old turn, before
    our message is picked up; counting it would close stdin while Claude works, and every later
    permission prompt would fail with "Stream closed".
+   stdin also stays open while background jobs run (`system/background_tasks_changed` lists them).
+   When a job ends, Claude starts a turn on its own (for example to merge once CI is green), and
+   that turn may need to ask; stdin closes when a turn ends with nothing left running.
    Follow-up messages restart it with `--resume <session id>`, so conversations persist without
    holding a process (and a concurrency slot) open while idle.
 5. Stop and pause send `interrupt`, close stdin, and kill the process tree after 5 s if needed.
    Quitting Craft Pilot kills running agents the same way. The conversation stays resumable.
+6. Stall warnings only fire when nothing is running: a foreground command or a background job
+   (waiting for CI, say) is silent by design. The session view shows what it is waiting on.
 
 ## Notes and limits
 

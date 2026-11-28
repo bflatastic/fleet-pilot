@@ -4,6 +4,8 @@
 
 ### Unreleased
 
+- Sessions waiting on a background job (say, `gh pr checks --watch`) are shown as waiting on it,
+  not "Stalled?", and stay reachable, so the turn Claude starts when the job ends can still ask.
 - Resuming an interrupted session no longer cuts Claude off from the Inbox ("Stream closed").
 - Agents push their `cp/…` task branches without asking; pushes naming main stay blocked and force
   pushes and remote deletions still ask, wherever they appear in the command.

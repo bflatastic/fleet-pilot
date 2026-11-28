@@ -3,6 +3,8 @@
 // answer, FAIL ends the turn with an error, HANG produces no output until stdin closes, MERGE runs
 // `gh pr merge` instead of the test command. Like the real CLI resuming an interrupted session,
 // `--resume` first emits an empty result for the earlier turn, before reading any message.
+// BACKGROUND starts a background job and ends the turn; when the job ends (once stdin closes or
+// after a short delay), it starts a wake-up turn itself that asks a question, like the real CLI.
 import readline from 'node:readline'
 
 const args = process.argv.slice(2)
@@ -36,6 +38,26 @@ for (let line = await next(); line != null; line = await next()) {
   if (replay) emit({ type: 'user', message: { role: 'user', content: text }, isReplay: true, session_id: session })
   emit({ type: 'system', subtype: 'init', session_id: session, model: 'fake-model', cwd: process.cwd() })
   if (text.includes('HANG')) continue
+  if (text.includes('BACKGROUND')) {
+    emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'Watch CI checks' }] })
+    emit({ type: 'result', subtype: 'success', is_error: false, result: 'Watching CI.', num_turns: 1, total_cost_usd: cost, session_id: session, usage: {} })
+    await new Promise((r) => setTimeout(r, 300))
+    emit({ type: 'system', subtype: 'task_notification', task_id: 'b1', status: 'completed' })
+    emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+    // The wake-up turn needs the host to still be listening: it asks before merging.
+    emit({ type: 'control_request', request_id: 'req-bg', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'gh pr merge 9 --squash' } } })
+    let reply = 'none'
+    for (let l = await next(); l != null; l = await next()) {
+      const v = JSON.parse(l)
+      if (v.type === 'control_response') {
+        reply = v.response?.response?.behavior ?? 'none'
+        break
+      }
+    }
+    emit({ type: 'assistant', message: { content: [{ type: 'text', text: `CI passed; merge was ${reply}` }] }, parent_tool_use_id: null })
+    emit({ type: 'result', subtype: 'success', is_error: false, result: `merge ${reply}`, num_turns: 2, total_cost_usd: cost, session_id: session, usage: {} })
+    continue
+  }
   emit({ type: 'assistant', message: { content: [{ type: 'text', text: `Working on: ${text.split('\n')[0]}` }] }, parent_tool_use_id: null })
   if (text.includes('ASK')) {
     emit({

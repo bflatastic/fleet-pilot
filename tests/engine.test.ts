@@ -124,6 +124,18 @@ describe('engine', () => {
     expect(e.transcript(sid).filter((x) => x.kind === 'result').map((x) => x.text)).toEqual(['all done', 'all done'])
   })
 
+  it('stays reachable while a background job runs, and answers the turn it wakes up for', async () => {
+    const { e, repoId } = await setup({ requireApproval: false, mergePolicy: 'ask' })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Watch CI', 'BACKGROUND then merge') })
+    await waitFor(e, 'merge prompt from the wake-up turn', (s) => s.questions.some((q) => q.status === 'pending'))
+    const q = e.state.questions.find((x) => x.status === 'pending')!
+    e.command({ type: 'answer', questionId: q.id, answer: { kind: 'allow' } })
+    await waitFor(e, 'completion', (s) => status(s, 'Watch CI') === 'completed')
+    const t = e.state.tasks.find((x) => x.title === 'Watch CI')!
+    expect(e.transcript(t.sessionId!).some((x) => x.text === 'CI passed; merge was allow')).toBe(true)
+    expect(t.result).toBe('merge allow')
+  })
+
   it('gates on approval, retries with the previous error, and refuses duplicate imports', async () => {
     const { e, repoId } = await setup({ requireApproval: true })
     e.command({ type: 'createTask', task: newTask(repoId, 'Flaky', 'FAIL please') })

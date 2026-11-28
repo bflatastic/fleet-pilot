@@ -127,6 +127,10 @@ interface Live {
   acked: number
   /** Whether this CLI echoes user messages at all (older versions don't). */
   echoes: boolean
+  /** Foreground tool calls without a result yet: tool_use id -> summary. */
+  running: Map<string, string>
+  /** Background jobs Claude started and is waiting on. When one ends, Claude starts a turn by itself. */
+  background: string[]
   started: number
   stderr: string[]
   /** tool_use id -> [tool name, shell command]. */
@@ -785,7 +789,7 @@ export class Engine {
     this.live.set(sid, {
       proc, generation, pending: new Map(), segment: null,
       base: { cost: session.costUsd, input: session.inputTokens, output: session.outputTokens, turns: session.turns },
-      stop: null, turnOk: null, lastResult: null, unanswered: 1, acked: 0, echoes: false, started: t, stderr: [], tools: new Map(),
+      stop: null, turnOk: null, lastResult: null, unanswered: 1, acked: 0, echoes: false, running: new Map(), background: [], started: t, stderr: [], tools: new Map(),
     })
     this.saveSession(session)
     if (!this.transcripts.has(sid)) this.transcripts.set(sid, this.store.transcript(sid, TRANSCRIPT_CAP))
@@ -882,6 +886,7 @@ export class Engine {
         return
       case 'tool_results':
         for (const r of msg.results) {
+          live.running.delete(r.toolUseId)
           const tool = live.tools.get(r.toolUseId)
           const cmd = tool?.[1]
           if (cmd && isMergeCommand(cmd)) this.onAgentMerge(sid, cmd, r.isError)
@@ -898,6 +903,11 @@ export class Engine {
         return
       case 'result':
         return this.onResult(sid, live, msg.result)
+      case 'background':
+        live.background = msg.tasks
+        // The turn that started the job may already be over; its wake-up turn then closes stdin.
+        if (live.background.length && live.unanswered === 0) this.setSegment(sid, truncate(`Waiting on ${live.background[0]}`, 48), 'running')
+        return
       case 'status':
         if (msg.subtype === 'permission_denied') this.addEntry(sid, 'error', null, msg.detail ?? 'A tool call was denied by a permission rule', true)
         return
@@ -921,6 +931,7 @@ export class Engine {
         this.pushAudit({ at: now(), repoId: s?.repoId ?? null, actor: `agent:${sid.slice(0, 8)}`, command: cmd, cwd: s?.cwd ?? '', exitCode: null, output: '' })
       }
       live.tools.set(b.id, [b.name, cmd])
+      live.running.set(b.id, summary)
       this.addEntry(sid, 'tool_use', b.name, prefix + summary, false)
       if (!subagent) this.setSegment(sid, truncate(summary, 48), 'running')
     }
@@ -1003,16 +1014,21 @@ export class Engine {
   }
 
   private onResult(sid: string, live: Live, r: claude.TurnResult) {
-    // A result before the CLI has picked up any of our messages closes a turn from an earlier
-    // process: resuming an interrupted session emits one (num_turns 0). Counting it would close
-    // stdin while Claude still works on our message, and its permission prompts would then fail.
-    if (live.acked === 0 && (live.echoes || r.numTurns === 0)) return
-    live.acked = Math.max(0, live.acked - 1)
-    live.unanswered = Math.max(0, live.unanswered - 1)
+    // Results come for our messages (echoed first), for turns Claude starts itself when a background
+    // job ends, and, when resuming an interrupted session, an empty one (num_turns 0) for the old
+    // turn before ours is picked up. Only our own count against `unanswered`.
+    const ours = live.acked > 0 || (!live.echoes && r.numTurns > 0)
+    if (ours) {
+      live.acked = Math.max(0, live.acked - 1)
+      live.unanswered = Math.max(0, live.unanswered - 1)
+    }
+    // EOF lets the CLI exit cleanly once nothing is left: no message of ours in flight, no open
+    // prompt, and no background job whose wake-up turn may still need to ask. Follow-ups resume.
+    if (live.unanswered === 0 && live.pending.size === 0 && live.background.length === 0) live.proc.closeStdin()
+    if (!ours && r.numTurns === 0) return
     live.turnOk = !r.isError
     live.lastResult = r.result
-    // One turn per process: EOF lets the CLI exit cleanly; follow-ups resume the session.
-    if (live.unanswered === 0 && live.pending.size === 0) live.proc.closeStdin()
+    if (live.background.length) this.setSegment(sid, truncate(`Waiting on ${live.background[0]}`, 48), 'running')
     const s = this.updateSession(sid, (x) => {
       x.costUsd = live.base.cost + r.totalCostUsd
       x.inputTokens = live.base.input + r.inputTokens
@@ -1144,7 +1160,9 @@ export class Engine {
       const sess = this.session(sid)
       if (!sess) continue
       const stallMs = s.stallMinutes * 60_000
-      if (stallMs > 0 && sess.status === 'working' && t - sess.lastActivity > stallMs && !this.state.stalled.includes(sid)) {
+      // A running command or a background job (say, waiting for CI) is silent by design, not stalled.
+      const busy = live.running.size > 0 || live.background.length > 0
+      if (stallMs > 0 && sess.status === 'working' && !busy && t - sess.lastActivity > stallMs && !this.state.stalled.includes(sid)) {
         this.state.stalled.push(sid)
         const msg = `${sess.title} has produced no output for ${s.stallMinutes} min — it may be stalled`
         this.log('session', 'warning', msg, this.sessionRefs(sid))
