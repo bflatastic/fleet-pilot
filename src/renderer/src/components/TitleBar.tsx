@@ -3,16 +3,25 @@
 // drag region (double-click maximizes natively); interactive children opt out with `no-drag`.
 
 import { Copy, Keyboard, Minus, Moon, PanelLeftClose, PanelLeftOpen, Search, Square, Sun, X } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 
 import { openDialog, ui, useUi } from '../lib/store'
 import { Kbd } from './ui'
 
+/** The brand mark, same geometry as build/logo.svg: a two-tone pilot arrowhead on a teal tile. */
 export function Logo({ size = 20 }: { size?: number }) {
+  const tile = useId()
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" className="shrink-0" aria-hidden>
-      <rect width="24" height="24" rx="6" className="fill-primary" />
-      <path d="M12 4.5 13.4 10.6 19.5 12 13.4 13.4 12 19.5 10.6 13.4 4.5 12 10.6 10.6Z" className="fill-primary-content" />
+    <svg width={size} height={size} viewBox="0 0 32 32" className="shrink-0" aria-hidden>
+      <defs>
+        <linearGradient id={tile} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#3dd6c6" />
+          <stop offset="1" stopColor="#0a7d72" />
+        </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="8" fill={`url(#${tile})`} />
+      <path d="M22.6 9.4 9.3 15.1 15.4 16.6Z" fill="#fff" />
+      <path d="M22.6 9.4 16.9 22.7 15.4 16.6Z" fill="#fff" fillOpacity="0.72" />
     </svg>
   )
 }
