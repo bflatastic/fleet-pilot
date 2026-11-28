@@ -32,12 +32,12 @@ function items(s: AppState): Item[] {
       title: 'Toggle theme',
       hint: 'Ctrl Shift L',
       kind: 'Action',
-      run: () => send({ type: 'updateSettings', settings: { ...s.settings, theme: document.documentElement.dataset.theme === 'craft-light' ? 'dark' : 'light' } }),
+      run: () => send({ type: 'updateSettings', settings: { theme: document.documentElement.dataset.theme === 'craft-light' ? 'dark' : 'light' } }),
     },
     { icon: PanelLeftClose, title: 'Toggle sidebar', hint: 'Ctrl B', kind: 'Action', run: () => ui.set((u) => ({ sidebarCollapsed: !u.sidebarCollapsed })) },
     { icon: Keyboard, title: 'Keyboard shortcuts', hint: 'F1', kind: 'Action', run: () => openDialog({ kind: 'shortcuts' }) },
   ]
-  PAGES.forEach((p, i) => out.push({ icon: PAGE_META[p].icon, title: `Go to ${PAGE_META[p].label}`, hint: i < 10 ? `Ctrl ${(i + 1) % 10}` : 'Ctrl ,', kind: 'Page', run: () => go(p) }))
+  PAGES.forEach((p, i) => out.push({ icon: PAGE_META[p].icon, title: `Go to ${PAGE_META[p].label}`, hint: `Ctrl ${i + 1}`, kind: 'Page', run: () => go(p) }))
   for (const t of s.tasks.slice(-200).reverse()) out.push({ icon: ListTodo, title: `#${t.id} ${t.title}`, hint: TASK_STATUS_LABEL[t.status], kind: 'Task', run: () => openTask(t.id) })
   for (const x of s.sessions.slice(0, 60)) out.push({ icon: SquareTerminal, title: x.title, hint: SESSION_STATUS_LABEL[x.status], kind: 'Session', run: () => openSession(x.id) })
   for (const r of s.repos) out.push({ icon: FolderGit2, title: r.name, hint: r.github ?? '', kind: 'Repository', run: () => openRepo(r.id) })
@@ -85,7 +85,7 @@ export function CommandPalette({ s }: { s: AppState }) {
           <Search size={17} className="opacity-50" />
           <input
             autoFocus
-            className="w-full bg-transparent text-base outline-none placeholder:text-base-content/40"
+            className="w-full bg-transparent text-base outline-none placeholder:text-faint"
             placeholder="Type a command, task, session, repository or PR…"
             value={query}
             onChange={(e) => {

@@ -1,13 +1,14 @@
-// Application settings, edited as a draft and saved explicitly.
+// Application settings. Every control saves on its own: toggles and selects immediately, text
+// fields on blur or Enter, sliders on release.
 
-import { Check, CircleCheck, CircleX, FolderOpen } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { CircleCheck, CircleX, FolderOpen } from 'lucide-react'
+import { useState, type InputHTMLAttributes, type ReactNode } from 'react'
 
 import type { AppState, EnvCheck } from '../../../shared/api'
 import type { MergePolicy, Settings } from '../../../shared/model'
 import { MERGE_POLICY_LABEL } from '../../../shared/model'
 import { Card, PageHeader, SettingRow, Segmented, Toggle } from '../components/ui'
-import { send, toast } from '../lib/store'
+import { send } from '../lib/store'
 
 const PERMISSION_MODES: [string, string][] = [
   ['', 'Use Claude Code settings'],
@@ -16,8 +17,37 @@ const PERMISSION_MODES: [string, string][] = [
   ['auto', 'Auto mode'],
   ['plan', 'Plan first'],
 ]
-const MODELS = ['', 'opus', 'sonnet', 'haiku', 'fable']
+const MODELS = ['opus', 'sonnet', 'haiku', 'fable']
 const EFFORTS = ['', 'low', 'medium', 'high', 'xhigh', 'max']
+
+type Range = 'maxConcurrent' | 'buildJobs' | 'stallMinutes' | 'maxSessionMinutes'
+
+const save = (settings: Partial<Settings>) => send({ type: 'updateSettings', settings })
+const trim = (raw: string) => raw.trim()
+const nonNegative = (raw: string) => Math.max(0, Number(raw) || 0)
+
+/** An input that saves on blur or Enter. `parse` normalizes what was typed. */
+function Field<T extends string | number>({
+  value,
+  parse,
+  onSave,
+  ...rest
+}: { value: T; parse: (raw: string) => T; onSave: (v: T) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'defaultValue' | 'onBlur' | 'onKeyDown'>) {
+  return (
+    <input
+      // Remount when the saved value changes, so the field always shows what is stored.
+      key={value}
+      defaultValue={value}
+      onBlur={(e) => {
+        const next = parse(e.target.value)
+        if (next !== value) onSave(next)
+        else e.target.value = String(value)
+      }}
+      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+      {...rest}
+    />
+  )
+}
 
 function EnvRow({ name, check }: { name: string; check: EnvCheck }) {
   return (
@@ -40,61 +70,55 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export function SettingsPage({ s }: { s: AppState }) {
-  const [draft, setDraft] = useState<Settings>(s.settings)
-  // Follow changes made elsewhere (theme toggle, Resources page) unless there are unsaved edits.
-  const seen = useRef(s.settings)
-  useEffect(() => {
-    setDraft((d) => (JSON.stringify(d) === JSON.stringify(seen.current) ? s.settings : d))
-    seen.current = s.settings
-  }, [s.settings])
-  const dirty = JSON.stringify(draft) !== JSON.stringify(s.settings)
-  const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setDraft((d) => ({ ...d, [k]: v }))
+  // Sliders fire on every step; they show a local value and save on release.
+  const [sliding, setSliding] = useState<Partial<Pick<Settings, Range>>>({})
+  const v = s.settings
+  const range = (k: Range, label: string, min: number, max: number, step: number, show: (n: number) => string) => {
+    const value = sliding[k] ?? v[k]
+    const commit = (n: number) => {
+      if (n !== v[k]) save({ [k]: n })
+      setSliding(({ [k]: _, ...rest }) => rest)
+    }
+    return (
+      <div className="flex w-72 items-center gap-3">
+        <input
+          type="range"
+          aria-label={label}
+          className="range range-primary range-xs flex-1"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(e) => setSliding((d) => ({ ...d, [k]: Number(e.target.value) }))}
+          onPointerUp={(e) => commit(Number(e.currentTarget.value))}
+          onKeyUp={(e) => commit(Number(e.currentTarget.value))}
+        />
+        <span className="w-20 text-right text-sm tabular-nums">{show(value)}</span>
+      </div>
+    )
+  }
 
   return (
     <div className="scroll-thin -mr-4 flex-1 overflow-y-auto pr-4">
-      <PageHeader
-        title="Settings"
-        subtitle="Preferences are stored locally in Craft Pilot's database."
-        actions={
-          <>
-            {dirty && (
-              <button className="btn btn-ghost btn-sm" onClick={() => setDraft(s.settings)}>
-                Discard
-              </button>
-            )}
-            <button
-              className="btn btn-primary btn-sm"
-              disabled={!dirty}
-              onClick={() => {
-                send({ type: 'updateSettings', settings: draft })
-                toast('success', 'Settings saved')
-              }}
-            >
-              <Check size={15} /> Save changes
-            </button>
-          </>
-        }
-      />
+      <PageHeader title="Settings" subtitle="Changes are saved as you make them." />
       <div className="max-w-3xl space-y-4 pb-8">
         <Group title="Claude Code">
           <SettingRow title="CLI path" description="Leave empty to use `claude` from PATH.">
-            <input className="input input-sm w-72" placeholder="claude" value={draft.claudePath} onChange={(e) => set('claudePath', e.target.value)} />
+            <Field className="input input-sm w-72" aria-label="CLI path" placeholder="claude" value={v.claudePath} parse={trim} onSave={(claudePath) => save({ claudePath })} />
           </SettingRow>
           <SettingRow title="Model" description="Alias or full model name. Empty uses Claude Code's default.">
-            <div className="flex w-72 gap-2">
-              <input className="input input-sm min-w-0 flex-1" placeholder="default" list="models" value={draft.model} onChange={(e) => set('model', e.target.value)} />
-              <datalist id="models">
-                {MODELS.filter(Boolean).map((m) => <option key={m} value={m} />)}
-              </datalist>
-            </div>
+            <Field className="input input-sm w-72" aria-label="Model" placeholder="default" list="models" value={v.model} parse={trim} onSave={(model) => save({ model })} />
+            <datalist id="models">
+              {MODELS.map((m) => <option key={m} value={m} />)}
+            </datalist>
           </SettingRow>
           <SettingRow title="Permission mode" description="Claude Code's own permission system stays in charge; prompts arrive in the Inbox.">
-            <select className="select select-sm w-72" value={draft.permissionMode} onChange={(e) => set('permissionMode', e.target.value)}>
+            <select className="select select-sm w-72" aria-label="Permission mode" value={v.permissionMode} onChange={(e) => save({ permissionMode: e.target.value })}>
               {PERMISSION_MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
             </select>
           </SettingRow>
           <SettingRow title="Effort" description="Reasoning effort passed with --effort.">
-            <select className="select select-sm w-72" value={draft.effort} onChange={(e) => set('effort', e.target.value)}>
+            <select className="select select-sm w-72" aria-label="Effort" value={v.effort} onChange={(e) => save({ effort: e.target.value })}>
               {EFFORTS.map((e) => <option key={e} value={e}>{e || 'Default'}</option>)}
             </select>
           </SettingRow>
@@ -102,31 +126,54 @@ export function SettingsPage({ s }: { s: AppState }) {
 
         <Group title="Tasks & pull requests">
           <SettingRow title="Pull request merges" description="Whether agents may run `gh pr merge`. Every agent merge is logged and notified; pushes to the default branch stay blocked either way.">
-            <select className="select select-sm w-72" value={draft.mergePolicy} onChange={(e) => set('mergePolicy', e.target.value as MergePolicy)}>
+            <select className="select select-sm w-72" aria-label="Pull request merges" value={v.mergePolicy} onChange={(e) => save({ mergePolicy: e.target.value as MergePolicy })}>
               {(Object.keys(MERGE_POLICY_LABEL) as MergePolicy[]).map((k) => <option key={k} value={k}>{MERGE_POLICY_LABEL[k]}</option>)}
             </select>
           </SettingRow>
-          <SettingRow title="Require approval" description="New tasks wait for your approval before they can run. Starting from Issues & PRs counts as approval.">
-            <Toggle checked={draft.requireApproval} onChange={(v) => set('requireApproval', v)} />
+          <SettingRow title="Require approval" description="New tasks wait in the Inbox for your approval before they can run. Starting from Issues & PRs counts as approval.">
+            <Toggle label="Require approval" checked={v.requireApproval}onChange={(requireApproval) => save({ requireApproval })} />
           </SettingRow>
           <SettingRow title="Worktree folder" description="Where isolated worktrees are created. Empty uses Craft Pilot's data folder.">
-            <input className="input input-sm w-72" placeholder="default" value={draft.worktreeRoot} onChange={(e) => set('worktreeRoot', e.target.value)} />
+            <Field className="input input-sm w-72" aria-label="Worktree folder" placeholder="default" value={v.worktreeRoot} parse={trim} onSave={(worktreeRoot) => save({ worktreeRoot })} />
           </SettingRow>
           <SettingRow title="GitHub refresh" description="How often issues, pull requests and checks are re-fetched. 0 = manual only.">
             <label className="input input-sm w-32">
-              <input type="number" min={0} max={120} value={draft.githubRefreshMinutes} onChange={(e) => set('githubRefreshMinutes', Math.max(0, Number(e.target.value) || 0))} />
+              <Field type="number" min={0} max={120} aria-label="GitHub refresh in minutes" value={v.githubRefreshMinutes} parse={(raw) => Math.min(120, nonNegative(raw))} onSave={(githubRefreshMinutes) => save({ githubRefreshMinutes })} />
               min
             </label>
           </SettingRow>
-          <p className="faint pt-3 text-xs">Concurrency, build jobs and time limits live on the Resources page.</p>
+        </Group>
+
+        <Group title="Agents & limits">
+          <SettingRow title="Concurrent agents" description="Tasks that may run at once. Extra tasks wait in the queue.">
+            {range('maxConcurrent', 'Concurrent agents', 1, 8, 1, String)}
+          </SettingRow>
+          <SettingRow title="Build jobs per agent" description="Passed to agents as CARGO_BUILD_JOBS. 0 lets cargo use every core.">
+            {range('buildJobs', 'Build jobs per agent', 0, s.resources.cores || 16, 1, (n) => (n ? String(n) : 'Auto'))}
+          </SettingRow>
+          <SettingRow title="Run agents at low priority" description="Agents and the builds they start run below normal priority, so the desktop stays responsive.">
+            <Toggle label="Run agents at low priority" checked={v.lowPriorityAgents}onChange={(lowPriorityAgents) => save({ lowPriorityAgents })} />
+          </SettingRow>
+          <SettingRow title="Stall warning after" description="Warn when a working session produces no output for this long. 0 disables.">
+            {range('stallMinutes', 'Stall warning after', 0, 60, 1, (n) => (n ? `${n} min` : 'Off'))}
+          </SettingRow>
+          <SettingRow title="Session time limit" description="Stop sessions that run longer than this. 0 means no limit.">
+            {range('maxSessionMinutes', 'Session time limit', 0, 480, 5, (n) => (n ? `${n} min` : 'None'))}
+          </SettingRow>
+          <SettingRow title="Budget per session" description="Passed to Claude Code as --max-budget-usd. 0 means no limit.">
+            <label className="input input-sm w-32">
+              $
+              <Field type="number" min={0} step={0.5} aria-label="Budget per session in dollars" value={v.maxBudgetUsd} parse={nonNegative} onSave={(maxBudgetUsd) => save({ maxBudgetUsd })} />
+            </label>
+          </SettingRow>
         </Group>
 
         <Group title="Notifications & appearance">
           <SettingRow title="Windows notifications" description="Notify when Claude needs input, a task finishes or fails, a session stalls, or an agent merges a PR.">
-            <Toggle checked={draft.notifications} onChange={(v) => set('notifications', v)} />
+            <Toggle label="Windows notifications" checked={v.notifications}onChange={(notifications) => save({ notifications })} />
           </SettingRow>
           <SettingRow title="Theme">
-            <Segmented<Settings['theme']> value={draft.theme} onChange={(v) => set('theme', v)} options={[['dark', 'Dark'], ['light', 'Light'], ['system', 'System']]} />
+            <Segmented<Settings['theme']> value={v.theme} onChange={(theme) => save({ theme })} options={[['dark', 'Dark'], ['light', 'Light'], ['system', 'System']]} />
           </SettingRow>
         </Group>
 
@@ -137,7 +184,7 @@ export function SettingsPage({ s }: { s: AppState }) {
           <div className="flex items-center gap-3 py-2 text-sm">
             <span className="w-[calc(7rem+27px)] shrink-0 font-medium">Data folder</span>
             <span className="muted min-w-0 flex-1 truncate font-mono text-xs">{s.dataDir}</span>
-            <button className="btn btn-ghost btn-xs btn-square" title="Open data folder" onClick={() => window.api.openPath(s.dataDir)}>
+            <button className="btn btn-ghost btn-xs btn-square" title="Open data folder" aria-label="Open data folder" onClick={() => window.api.openPath(s.dataDir)}>
               <FolderOpen size={14} />
             </button>
           </div>

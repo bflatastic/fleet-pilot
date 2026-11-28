@@ -74,7 +74,7 @@ export function TitleBar({ dark, onToggleTheme }: { dark: boolean; onToggleTheme
       <div className="flex min-w-0 flex-1 justify-center px-4">
         <button
           onClick={() => ui.set({ palette: true })}
-          className="no-drag flex h-7 w-full max-w-[440px] items-center gap-2 rounded-md border border-base-content/8 bg-base-content/4 px-2.5 text-[13px] text-base-content/50 transition-colors hover:border-base-content/12 hover:bg-base-content/7 hover:text-base-content/70"
+          className="no-drag flex h-7 w-full max-w-[440px] items-center gap-2 rounded-md border border-base-content/8 bg-base-content/4 px-2.5 text-[13px] text-faint transition-colors hover:border-base-content/12 hover:bg-base-content/7 hover:text-muted"
         >
           <Search size={14} />
           <span className="flex-1 truncate text-left">Search tasks, sessions, PRs or run a command…</span>

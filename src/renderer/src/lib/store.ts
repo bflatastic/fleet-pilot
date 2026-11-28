@@ -46,8 +46,10 @@ export const send = (c: Command) => window.api.send(c)
 
 // ----- UI state ----------------------------------------------------------------------------
 
-export const PAGES = ['overview', 'timeline', 'inbox', 'tasks', 'sessions', 'github', 'repos', 'rules', 'resources', 'activity', 'settings'] as const
+/** Sidebar order; Ctrl+1…9 follow it. */
+export const PAGES = ['overview', 'inbox', 'activity', 'github', 'tasks', 'sessions', 'repos', 'rules', 'settings'] as const
 export type Page = (typeof PAGES)[number]
+export type SessionsView = 'list' | 'timeline'
 
 export interface Selection {
   task: Id | null
@@ -84,6 +86,7 @@ interface UiState {
   palette: boolean
   toasts: Toast[]
   sidebarCollapsed: boolean
+  sessionsView: SessionsView
 }
 
 const saved = (() => {
@@ -101,12 +104,13 @@ export const ui = createStore<UiState>({
   palette: false,
   toasts: [],
   sidebarCollapsed: saved.sidebarCollapsed ?? false,
+  sessionsView: saved.sessionsView === 'timeline' ? 'timeline' : 'list',
 })
 
 ui.subscribe(() => {
-  const { page, sidebarCollapsed } = ui.get()
+  const { page, sidebarCollapsed, sessionsView } = ui.get()
   try {
-    localStorage.setItem('ui', JSON.stringify({ page, sidebarCollapsed }))
+    localStorage.setItem('ui', JSON.stringify({ page, sidebarCollapsed, sessionsView }))
   } catch {
     // Storage is a convenience only.
   }
@@ -122,7 +126,8 @@ export const openTask = (id: Id) => {
   select('tasks', { task: id })
   send({ type: 'loadTaskEvents', id })
 }
-export const openSession = (id: string) => select('sessions', { session: id })
+// The detail panel lives in the list view, so opening a session from the timeline switches back.
+export const openSession = (id: string) => ui.set((s) => ({ page: 'sessions', sessionsView: 'list', selection: { ...s.selection, session: id } }))
 export const openRepo = (id: Id) => select('repos', { repo: id })
 export const openRule = (id: Id) => select('rules', { rule: id })
 export const openGithub = (repoId: Id, number: number, isPr: boolean) => {

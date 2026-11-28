@@ -5,6 +5,7 @@ import { summarizeChecks } from '../../../shared/github'
 import { isLive, questionSummary } from '../../../shared/model'
 import { ActivityRow } from './Activity'
 import { CheckIcon } from './Github'
+import { decisionCount } from './Inbox'
 import { Badge, Banner, Card, Dot, EmptyState, PageHeader, Row, SESSION_TONE, Sparkline, Spinner, Stat } from '../components/ui'
 import { ago, bytes, duration, startOfToday } from '../lib/format'
 import { go, openDialog, openGithub, openSession, openTask, send } from '../lib/store'
@@ -32,8 +33,9 @@ export function OverviewPage({ s }: { s: AppState }) {
   const today = startOfToday()
   const live = s.sessions.filter((x) => isLive(x.status))
   const pending = s.questions.filter((q) => q.status === 'pending')
-  const queued = s.tasks.filter((t) => t.status === 'queued' || t.status === 'draft').length
-  const drafts = s.tasks.filter((t) => t.status === 'draft').length
+  const queued = s.tasks.filter((t) => t.status === 'queued').length
+  const drafts = s.tasks.filter((t) => t.status === 'draft')
+  const decisions = decisionCount(s)
   const doneToday = s.tasks.filter((t) => t.status === 'completed' && (t.finishedAt ?? 0) >= today).length
   const failed = s.tasks.filter((t) => t.status === 'failed')
   const prs = Object.entries(s.github).flatMap(([rid, g]) => g.prs.map((pr) => ({ rid: Number(rid), pr })))
@@ -73,8 +75,8 @@ export function OverviewPage({ s }: { s: AppState }) {
         <>
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 2xl:grid-cols-6">
             <Stat icon={SquareTerminal} label="Active sessions" value={live.length} sub={`of ${s.settings.maxConcurrent} slots`} tone="primary" onClick={() => go('sessions')} />
-            <Stat icon={Inbox} label="Needs your input" value={pending.length} sub={pending.length ? 'waiting on you' : 'all clear'} tone="warning" onClick={() => go('inbox')} />
-            <Stat icon={ListTodo} label="Queued" value={queued} sub={drafts ? `${drafts} awaiting approval` : ''} tone="info" onClick={() => go('tasks')} />
+            <Stat icon={Inbox} label="Needs your input" value={decisions} sub={decisions ? 'open the Inbox' : 'all clear'} tone="warning" onClick={() => go('inbox')} />
+            <Stat icon={ListTodo} label="Queued" value={queued} sub={queued ? 'waiting for a free slot' : ''} tone="info" onClick={() => go('tasks')} />
             <Stat icon={CircleCheck} label="Completed today" value={doneToday} tone="success" onClick={() => go('tasks')} />
             <Stat icon={CircleX} label="Failed" value={failed.length} sub={failed.length ? 'retry from Tasks' : ''} tone="error" onClick={() => go('tasks')} />
             <Stat icon={GitPullRequest} label="Open pull requests" value={prs.length} sub={`${s.repos.length} repositories`} tone="neutral" onClick={() => go('github')} />
@@ -113,8 +115,19 @@ export function OverviewPage({ s }: { s: AppState }) {
             </div>
 
             <div className="min-w-0 space-y-4">
-              {(pending.length > 0 || failed.length > 0) && (
+              {(decisions > 0 || failed.length > 0) && (
                 <Card list title="Needs your attention">
+                  {drafts.slice(0, 5).map((t) => (
+                    <Row key={t.id} onClick={() => go('inbox')}>
+                      <ListTodo size={15} className="shrink-0 text-info" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm">
+                          #{t.id} {t.title}
+                        </div>
+                        <div className="faint truncate text-xs">Waiting for your approval</div>
+                      </div>
+                    </Row>
+                  ))}
                   {pending.slice(0, 5).map((q) => (
                     <Row key={q.id} onClick={() => go('inbox')}>
                       <Inbox size={15} className="shrink-0 text-warning" />
@@ -139,7 +152,7 @@ export function OverviewPage({ s }: { s: AppState }) {
                   ))}
                 </Card>
               )}
-              <Card title="System" action={<button className="btn btn-ghost btn-xs" onClick={() => go('resources')}>Details</button>}>
+              <Card title="System" action={<button className="btn btn-ghost btn-xs" onClick={() => go('settings')}>Limits</button>}>
                 {!r.available ? (
                   <Spinner label="Sampling CPU and memory…" />
                 ) : (

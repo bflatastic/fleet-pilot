@@ -24,10 +24,15 @@ async function waitFor(e: Engine, what: string, cond: (s: AppState) => boolean) 
   throw new Error(`timed out waiting for ${what}; activity: ${e.state.activity.slice(0, 8).map((a) => a.message).join(' | ')}`)
 }
 
-async function setup(tweak: Partial<Settings>) {
+function engine() {
   const e = new Engine(fs.mkdtempSync(path.join(os.tmpdir(), 'cp-data-')), { onChange() {}, onTranscript() {}, notify() {} })
   engines.push(e)
-  e.command({ type: 'updateSettings', settings: { ...e.state.settings, claudePath: FAKE, notifications: false, githubRefreshMinutes: 0, ...tweak } })
+  return e
+}
+
+async function setup(tweak: Partial<Settings>) {
+  const e = engine()
+  e.command({ type: 'updateSettings', settings: { claudePath: FAKE, notifications: false, githubRefreshMinutes: 0, ...tweak } })
   e.start()
   e.command({ type: 'addRepo', path: tempRepo(), projectId: null })
   await waitFor(e, 'repo', (s) => s.repos.length === 1)
@@ -40,6 +45,13 @@ const newTask = (repoId: number, title: string, description: string): NewTask =>
 const status = (s: AppState, title: string): TaskStatus | undefined => s.tasks.find((t) => t.title === title)?.status
 
 describe('engine', () => {
+  it('merges settings patches without dropping other fields', () => {
+    const e = engine()
+    e.command({ type: 'updateSettings', settings: { model: 'opus' } })
+    e.command({ type: 'updateSettings', settings: { stallMinutes: 3 } })
+    expect(e.state.settings).toMatchObject({ model: 'opus', stallMinutes: 3, maxConcurrent: 2, mergePolicy: 'allow' })
+  })
+
   it('runs a task in a worktree and routes questions to the inbox', async () => {
     const { e, repoId } = await setup({ requireApproval: false })
     e.command({ type: 'createTask', task: newTask(repoId, 'Fix crash', 'ASK first') })

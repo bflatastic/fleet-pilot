@@ -2,6 +2,17 @@
 
 ## Done
 
+### Simpler flow
+
+- Nine pages instead of eleven: Timeline is a view of Sessions, and the Resources limits live in
+  Settings (machine load stays on Overview).
+- The Inbox is the one place for decisions: tasks awaiting approval appear there with one-click
+  Approve, and its badge counts them.
+- Settings save as you change them; `updateSettings` takes a patch, so concurrent edits never
+  overwrite each other.
+- Accessibility: theme-aware secondary text that meets WCAG AA contrast in both themes, visible
+  keyboard focus, row actions revealed on focus as well as hover, and reduced-motion support.
+
 ### v0.2: Electron + daisyUI
 
 - Rewritten in TypeScript on Electron, with a React + Tailwind CSS + daisyUI interface: neutral

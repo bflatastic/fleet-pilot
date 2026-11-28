@@ -43,7 +43,7 @@ const BADGE: Record<Tone, string> = {
   error: 'badge-error',
   // Soft daisyUI badges derive from the theme colour; neutral greys would vanish on dark surfaces.
   neutral: '!border-0 !bg-base-content/10 !text-base-content/75',
-  ghost: '!border-0 !bg-base-content/6 !text-base-content/50',
+  ghost: '!border-0 !bg-base-content/6 !text-faint',
 }
 const TEXT: Record<Tone, string> = {
   primary: 'text-primary',
@@ -51,8 +51,8 @@ const TEXT: Record<Tone, string> = {
   success: 'text-success',
   warning: 'text-warning',
   error: 'text-error',
-  neutral: 'text-base-content/60',
-  ghost: 'text-base-content/40',
+  neutral: 'text-muted',
+  ghost: 'text-faint',
 }
 const BG: Record<Tone, string> = {
   primary: 'bg-primary',
@@ -88,7 +88,7 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
     <header className="mb-6 flex min-h-12 items-center justify-between gap-6">
       <div className="min-w-0">
         <h1 className="text-[22px] leading-7 font-semibold tracking-tight">{title}</h1>
-        {subtitle && <p className="mt-1 truncate text-[13px] leading-5 text-base-content/55">{subtitle}</p>}
+        {subtitle && <p className="muted mt-1 truncate text-[13px] leading-5">{subtitle}</p>}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </header>
@@ -201,7 +201,7 @@ export function Stat({ icon: Icon, label, value, sub, tone, onClick }: { icon: L
         <span className="truncate text-[13px] font-medium text-base-content/65">{label}</span>
       </div>
       <div className="mt-4 text-[28px] leading-8 font-semibold tracking-tight tabular-nums">{value}</div>
-      <div className="mt-1 h-4 truncate text-xs leading-4 text-base-content/45">{sub}</div>
+      <div className="faint mt-1 h-4 truncate text-xs leading-4">{sub}</div>
     </button>
   )
 }
@@ -217,14 +217,6 @@ export function Sparkline({ values, max = 100, className = 'text-primary', heigh
       <polygon points={`0,${height} ${line} ${w},${height}`} className="fill-current opacity-12" />
       <polyline points={line} fill="none" stroke="currentColor" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
     </svg>
-  )
-}
-
-export function Meter({ value, tone = 'primary' }: { value: number; tone?: Tone }) {
-  return (
-    <div className="h-1.5 w-16 overflow-hidden rounded-full bg-base-content/10">
-      <div className={`h-full rounded-full ${BG[tone]}`} style={{ width: `${Math.min(100, Math.max(0, value * 100))}%` }} />
-    </div>
   )
 }
 
@@ -345,8 +337,8 @@ export function Row({ selected, onClick, children, className = '', ...rest }: { 
       onClick={onClick}
       onKeyDown={(e) => e.key === 'Enter' && onClick?.()}
       className={`relative flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-3 py-2 outline-none transition-colors ${
-        selected ? 'bg-base-content/8' : 'hover:bg-base-content/5 focus-visible:bg-base-content/5'
-      } ${className}`}
+        selected ? 'bg-base-content/8' : 'hover:bg-base-content/5'
+      } focus-visible:ring-2 focus-visible:ring-primary/70 ${className}`}
       {...rest}
     >
       {selected && <span className="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-primary" />}
@@ -355,8 +347,9 @@ export function Row({ selected, onClick, children, className = '', ...rest }: { 
   )
 }
 
-export function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
-  return <input type="checkbox" className="toggle toggle-sm toggle-primary" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+/** `label` names the switch for screen readers when no <label> wraps it. */
+export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: string }) {
+  return <input type="checkbox" role="switch" aria-label={label} className="toggle toggle-sm toggle-primary" checked={checked} onChange={(e) => onChange(e.target.checked)} />
 }
 
 /** Settings-style row: label + description, control on the right. */
