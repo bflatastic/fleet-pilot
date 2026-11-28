@@ -123,7 +123,7 @@ export function GithubPage({ s }: { s: AppState }) {
           <SplitView
             id="github"
             list={
-              <div className="pb-4">
+              <div>
                 {!visible.length && (
                   <div className="py-12 text-center">
                     {Object.values(s.github).some((g) => g.loading && !g.fetchedAt) ? <Spinner label="Loading…" /> : <p className="muted text-sm">{showIssues ? 'No open issues match.' : 'No open pull requests match.'}</p>}

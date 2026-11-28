@@ -11,6 +11,8 @@
   controls), 28px sidebar rows, 16px card padding, and 6px / 10px / 12px corners for controls,
   cards and the content panel.
 - The logo is the two-tone arrowhead alone, with no tile behind it.
+- Scrolling areas run to the panel edges, so content scrolls out under the header line and at the
+  panel bottom instead of being clipped short of them.
 
 ### Simpler flow
 

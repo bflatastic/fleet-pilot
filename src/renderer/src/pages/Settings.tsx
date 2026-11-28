@@ -101,8 +101,8 @@ export function SettingsPage({ s }: { s: AppState }) {
   return (
     <>
       <PageHeader title="Settings" subtitle="Changes are saved as you make them." />
-      <div className="scroll-thin -mr-4 flex-1 overflow-y-auto pr-4">
-        <div className="max-w-3xl space-y-4 pb-8">
+      <div className="page-scroll scroll-thin -mr-4 flex-1 overflow-y-auto pr-4">
+        <div className="max-w-3xl space-y-4">
           <Group title="Claude Code">
             <SettingRow title="CLI path" description="Leave empty to use `claude` from PATH.">
               <Field className="input input-sm w-72" aria-label="CLI path" placeholder="claude" value={v.claudePath} parse={trim} onSave={(claudePath) => save({ claudePath })} />

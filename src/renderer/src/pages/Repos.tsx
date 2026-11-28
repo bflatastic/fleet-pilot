@@ -47,7 +47,7 @@ export function ReposPage({ s }: { s: AppState }) {
               />
             </div>
           ) : (
-            <div className="space-y-5 pb-4">
+            <div className="space-y-5">
               {s.projects.map((p) => {
                 const repos = s.repos.filter((r) => r.projectId === p.id)
                 return (

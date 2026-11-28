@@ -107,7 +107,7 @@ function TaskList({ s, filter, search, repo, selected }: { s: AppState; filter: 
       : [['', visible]]
 
   return (
-    <div className="space-y-5 pb-4">
+    <div className="space-y-5">
       {sections
         .filter(([, list]) => list.length)
         .map(([title, list]) => (

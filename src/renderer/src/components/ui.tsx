@@ -312,7 +312,7 @@ export function SplitView({ id, list, detail }: { id: string; list: ReactNode; d
   }, [key, width])
   return (
     <div className="flex min-h-0 flex-1 gap-0">
-      <div className="scroll-thin -mx-2 min-w-0 flex-1 overflow-y-auto px-2">{list}</div>
+      <div className="page-scroll scroll-thin -mx-2 min-w-0 flex-1 overflow-y-auto px-2">{list}</div>
       {detail && (
         <>
           <div

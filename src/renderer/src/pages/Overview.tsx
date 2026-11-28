@@ -57,7 +57,7 @@ export function OverviewPage({ s }: { s: AppState }) {
           </>
         }
       />
-      <div className="scroll-thin -mr-4 flex-1 overflow-y-auto pr-4">
+      <div className="page-scroll scroll-thin -mr-4 flex-1 overflow-y-auto pr-4">
         <EnvironmentBanners s={s} />
         {!s.repos.length ? (
           <div className="surface">
