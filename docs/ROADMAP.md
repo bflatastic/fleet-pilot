@@ -4,6 +4,8 @@
 
 ### Unreleased
 
+- Messages to a busy session queue, like in Claude Code, and go out when the turn ends; each has
+  "Send now" to steer the running turn, and can be removed. No more "send again in a moment".
 - Sessions waiting on a background job (say, `gh pr checks --watch`) are shown as waiting on it,
   not "Stalled?", and stay reachable, so the turn Claude starts when the job ends can still ask.
 - Resuming an interrupted session no longer cuts Claude off from the Inbox ("Stream closed").
