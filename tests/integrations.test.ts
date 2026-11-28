@@ -31,6 +31,7 @@ describe('claude protocol', () => {
     expect(allow('r', { a: 1 })).not.toContain('\n')
     expect(parseLine('{"type":"control_request","request_id":"x","request":{"subtype":"hook_callback"}}')).toEqual({ kind: 'other_control', requestId: 'x', subtype: 'hook_callback' })
     expect(() => parseLine('not json')).toThrow()
+    expect(parseLine('{"type":"user","message":{"role":"user","content":"Go"},"isReplay":true}')).toEqual({ kind: 'user_replay' })
   })
   it('builds the CLI command line', () => {
     const a = buildArgs({ program: 'claude', cwd: '.', mode: { new: 'id-1' }, model: 'opus', permissionMode: '  ', maxBudgetUsd: 2.5, lowPriority: true })
@@ -38,6 +39,7 @@ describe('claude protocol', () => {
     expect(a.join(' ')).toContain('--permission-prompt-tool stdio')
     expect(a.join(' ')).toContain('--max-budget-usd 2.50')
     expect(a).not.toContain('--permission-mode')
+    expect(a).toContain('--replay-user-messages')
     expect(buildArgs({ program: 'claude', cwd: '.', mode: { resume: 'x' }, lowPriority: true }).join(' ')).toContain('--resume x')
     expect(summarizeTool('Bash', { command: 'cargo test\nmore' })).toBe('Bash: cargo test')
   })
@@ -47,6 +49,31 @@ describe('claude protocol', () => {
     expect(rules('ask').ask).toContain('Bash(gh pr merge:*)')
     expect(rules('deny').deny).toContain('PowerShell(gh pr merge:*)')
     expect(rules('allow').deny).toContain('Bash(git push origin main:*)')
+  })
+  it('allows task branch pushes and still blocks main, force pushes and deletions', () => {
+    const { allow, deny, ask } = JSON.parse(gitGuard('allow')).permissions as Record<string, string[]>
+    // Claude Code's matching, as verified against the CLI: `*` matches any text including spaces,
+    // a trailing `:*` is a prefix match, and deny beats ask beats allow.
+    const re = (rule: string) => {
+      const body = rule.slice(rule.indexOf('(') + 1, -1)
+      const prefix = body.endsWith(':*')
+      const glob = (prefix ? body.slice(0, -2) : body).split('*').map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')
+      return new RegExp(`^${glob}${prefix ? '(\\s.*)?' : ''}$`)
+    }
+    const decide = (cmd: string) => {
+      const hit = (rules: string[]) => rules.filter((r) => r.startsWith('Bash(')).some((r) => re(r).test(cmd))
+      return hit(deny) ? 'deny' : hit(ask) ? 'ask' : hit(allow) ? 'allow' : 'default'
+    }
+    for (const cmd of ['git push origin cp/2-fix', 'git push -u origin cp/2-fix', 'git push origin fix/2714:refs/heads/cp/2-pr-reviews', 'git push origin HEAD:cp/2-fix', 'git push origin cp/maintenance'])
+      expect([cmd, decide(cmd)]).toEqual([cmd, 'allow'])
+    for (const cmd of ['git push origin main', 'git push origin cp/x main', 'git push origin cp/x:main', 'git push origin HEAD:refs/heads/master', 'git push upstream main --force'])
+      expect([cmd, decide(cmd)]).toEqual([cmd, 'deny'])
+    for (const cmd of ['git push origin cp/x --force', 'git push origin cp/x -f', 'git push origin +cp/x', 'git push origin :cp/x', 'git push origin :refs/heads/cp/x', 'git push origin --delete cp/x', 'git push --force origin cp/x'])
+      expect([cmd, decide(cmd)]).toEqual([cmd, 'ask'])
+    // Only intended prefix rules may end in `:*`; a glob ending in `:*` would match every push.
+    expect([...allow, ...deny, ...ask].filter((r) => r.endsWith(':*)') && r.includes('*', 0) && r.slice(0, -3).includes('*'))).toEqual([])
+    // Pushes elsewhere are left to the permission mode (auto mode's own check decides).
+    expect(decide('git push origin feature/x')).toBe('default')
   })
 })
 
