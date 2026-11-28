@@ -5,7 +5,7 @@
 ### v0.2: Electron + daisyUI
 
 - Rewritten in TypeScript on Electron, with a React + Tailwind CSS + daisyUI interface: neutral
-  grey surfaces with a teal accent, dark by default with a light theme. Inter and JetBrains Mono
+  grey surfaces with a teal accent, dark by default with a light theme. Figtree and JetBrains Mono
   are bundled.
 - Frameless window with a custom title bar (sidebar toggle, command palette, theme, and window
   controls), plus a content panel inset on the window chrome.

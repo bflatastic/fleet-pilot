@@ -1,5 +1,5 @@
 @import 'tailwindcss';
-@import '@fontsource-variable/inter';
+@import '@fontsource-variable/figtree';
 @import '@fontsource-variable/jetbrains-mono';
 
 @plugin 'daisyui' {
@@ -83,7 +83,7 @@
 }
 
 @theme {
-  --font-sans: 'Inter Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-sans: 'Figtree Variable', 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'Cascadia Mono', Consolas, monospace;
 }
 
@@ -95,8 +95,9 @@
   }
   body {
     @apply bg-base-300 text-base-content font-sans antialiased;
-    font-feature-settings: 'cv11', 'ss01';
     font-size: 14px;
+    font-weight: 450;
+    letter-spacing: 0.005em;
     overflow: hidden;
   }
   ::selection {
