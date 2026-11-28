@@ -1,0 +1,197 @@
+// Questions, permission prompts and plan approvals from every session, answered in place.
+
+import { Check, CircleHelp, FileText, Inbox, Pencil, Send, ShieldCheck, X, type LucideIcon } from 'lucide-react'
+import { useState } from 'react'
+
+import type { AppState } from '../../../shared/api'
+import type { Question, QuestionKind } from '../../../shared/model'
+import { QUESTION_KIND_LABEL, questionChoices, questionSummary } from '../../../shared/model'
+import { Badge, Chip, Code, EmptyState, PageHeader, Prose, Row, SearchInput } from '../components/ui'
+import { ago } from '../lib/format'
+import { openSession, openTask, send } from '../lib/store'
+
+export const QUESTION_ICON: Record<QuestionKind, LucideIcon> = { question: CircleHelp, permission: ShieldCheck, plan: FileText }
+
+export function InboxPage({ s }: { s: AppState }) {
+  const [tab, setTab] = useState<'pending' | 'resolved'>('pending')
+  const [search, setSearch] = useState('')
+  const pending = s.questions.filter((q) => q.status === 'pending')
+  const resolved = s.questions.filter((q) => q.status !== 'pending')
+  const q = search.toLowerCase()
+  const match = (x: Question) => !q || questionSummary(x).toLowerCase().includes(q) || (s.sessions.find((y) => y.id === x.sessionId)?.title.toLowerCase().includes(q) ?? false)
+  const subtitle = pending.length === 0 ? 'Nothing needs your attention.' : pending.length === 1 ? '1 request is waiting for you.' : `${pending.length} requests are waiting for you.`
+
+  return (
+    <>
+      <PageHeader title="Inbox" subtitle={subtitle} actions={<SearchInput value={search} onChange={setSearch} placeholder="Filter" className="w-48" />} />
+      <div className="mb-4 flex gap-2">
+        <Chip active={tab === 'pending'} onClick={() => setTab('pending')} count={pending.length}>Pending</Chip>
+        <Chip active={tab === 'resolved'} onClick={() => setTab('resolved')} count={resolved.length}>Resolved</Chip>
+      </div>
+      <div className="scroll-thin -mr-4 flex-1 overflow-y-auto pr-4">
+        <div className="max-w-3xl space-y-4 pb-6">
+          {tab === 'pending' ? (
+            pending.filter(match).length === 0 ? (
+              <div className="surface">
+                <EmptyState icon={Inbox} title="Inbox zero" body="When Claude asks a question, wants permission for a tool, or proposes a plan, it lands here, from every session at once." />
+              </div>
+            ) : (
+              pending.filter(match).map((x) => <QuestionCard key={x.id} s={s} q={x} />)
+            )
+          ) : (
+            <div className="surface p-2">
+              {!resolved.length && <p className="muted p-4 text-sm">No past decisions yet.</p>}
+              {resolved
+                .filter(match)
+                .slice(0, 300)
+                .map((x) => {
+                  const Icon = QUESTION_ICON[x.kind]
+                  return (
+                    <Row key={x.id} onClick={() => openSession(x.sessionId)}>
+                      <Icon size={15} className="shrink-0 opacity-50" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm">{questionSummary(x)}</div>
+                        <div className="muted truncate text-xs">{(x.answer ?? 'No answer (session ended)').replace(/\n/g, ' · ')}</div>
+                        <div className="faint truncate text-[11px]">
+                          {s.sessions.find((y) => y.id === x.sessionId)?.title} · {ago(x.resolvedAt ?? x.createdAt)}
+                        </div>
+                      </div>
+                      <Badge tone={x.status === 'answered' ? 'success' : 'ghost'}>{x.status === 'answered' ? 'Answered' : 'Expired'}</Badge>
+                    </Row>
+                  )
+                })}
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  )
+}
+
+/** A pending question with everything needed to answer it. `compact` hides the session line. */
+export function QuestionCard({ s, q, compact = false }: { s: AppState; q: Question; compact?: boolean }) {
+  const choices = questionChoices(q)
+  const [picks, setPicks] = useState<string[][]>(() => choices.map(() => []))
+  const [other, setOther] = useState<string[]>(() => choices.map(() => ''))
+  const [note, setNote] = useState('')
+  const Icon = QUESTION_ICON[q.kind]
+  const session = s.sessions.find((x) => x.id === q.sessionId)
+  const repo = s.repos.find((r) => r.id === q.repoId)
+  const isMerge = q.kind === 'permission' && questionSummary(q).includes('gh pr merge')
+  const answer = (a: Parameters<typeof send>[0]) => send(a)
+  const complete = choices.every((_, i) => picks[i]?.length || other[i]?.trim())
+
+  return (
+    <div className="surface border-warning/40 p-5 animate-in">
+      <div className="mb-3 flex items-center gap-2">
+        <Icon size={16} className="text-warning" />
+        <span className="text-sm font-semibold text-warning">{QUESTION_KIND_LABEL[q.kind]}</span>
+        {q.kind === 'permission' && <Badge tone="neutral">{q.toolName}</Badge>}
+        <span className="faint ml-auto text-xs">{ago(q.createdAt)}</span>
+      </div>
+      {!compact && (
+        <div className="muted mb-4 flex flex-wrap items-center gap-x-2 text-xs">
+          {session && <button className="link link-hover" onClick={() => openSession(session.id)}>{session.title}</button>}
+          {repo && <span>· {repo.name}</span>}
+          {q.taskId != null && <button className="link link-hover" onClick={() => openTask(q.taskId!)}>· task #{q.taskId}</button>}
+        </div>
+      )}
+
+      {q.kind === 'question' && (
+        <div className="space-y-5">
+          {choices.map((c, i) => (
+            <div key={i}>
+              {c.header && <div className="section-label mb-1">{c.header}</div>}
+              <p className="mb-2 font-medium">{c.question}</p>
+              <div className="space-y-1.5">
+                {c.options.map((o) => {
+                  const on = picks[i]?.includes(o.label)
+                  return (
+                    <button
+                      key={o.label}
+                      className={`flex w-full items-start gap-3 rounded-field border px-3 py-2 text-left transition ${on ? 'border-primary bg-primary/10' : 'hairline hover:bg-base-content/5'}`}
+                      onClick={() => {
+                        setPicks(picks.map((p, j) => (j !== i ? p : c.multiSelect ? (on ? p.filter((l) => l !== o.label) : [...p, o.label]) : [o.label])))
+                        if (!c.multiSelect) setOther(other.map((v, j) => (j === i ? '' : v)))
+                      }}
+                    >
+                      <input type={c.multiSelect ? 'checkbox' : 'radio'} readOnly checked={on} className={`${c.multiSelect ? 'checkbox' : 'radio'} checkbox-sm radio-sm mt-0.5 radio-primary checkbox-primary`} />
+                      <span>
+                        <span className="text-sm">{o.label}</span>
+                        {o.description && <span className="faint block text-xs">{o.description}</span>}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              <input
+                className="input input-sm mt-2 w-full"
+                placeholder="Or type your own answer…"
+                value={other[i]}
+                onChange={(e) => {
+                  setOther(other.map((v, j) => (j === i ? e.target.value : v)))
+                  if (!c.multiSelect && e.target.value) setPicks(picks.map((p, j) => (j === i ? [] : p)))
+                }}
+              />
+            </div>
+          ))}
+          <div className="flex gap-2">
+            <button
+              className="btn btn-primary btn-sm"
+              disabled={!complete}
+              onClick={() =>
+                answer({
+                  type: 'answer',
+                  questionId: q.id,
+                  answer: { kind: 'choices', answers: choices.map((c, i) => [c.question, [...picks[i], other[i].trim()].filter(Boolean).join(', ')]) },
+                })
+              }
+            >
+              <Send size={14} /> Send answer
+            </button>
+            <button
+              className="btn btn-ghost btn-sm"
+              onClick={() => answer({ type: 'answer', questionId: q.id, answer: { kind: 'deny', message: 'The developer chose not to answer. Continue with your best judgement or stop and explain.' } })}
+            >
+              Decline to answer
+            </button>
+          </div>
+        </div>
+      )}
+
+      {q.kind === 'plan' && (
+        <div className="space-y-3">
+          <div className="scroll-thin max-h-80 overflow-y-auto rounded-field border hairline bg-base-200 p-4">
+            <Prose>{q.context}</Prose>
+          </div>
+          <textarea className="textarea textarea-sm h-16 w-full" placeholder="Feedback if you want changes…" value={note} onChange={(e) => setNote(e.target.value)} />
+          <div className="flex gap-2">
+            <button className="btn btn-primary btn-sm" onClick={() => answer({ type: 'answer', questionId: q.id, answer: { kind: 'allow' } })}>
+              <Check size={14} /> Approve plan
+            </button>
+            <button className="btn btn-sm" disabled={!note.trim()} onClick={() => answer({ type: 'answer', questionId: q.id, answer: { kind: 'deny', message: note.trim() } })}>
+              <Pencil size={14} /> Request changes
+            </button>
+          </div>
+        </div>
+      )}
+
+      {q.kind === 'permission' && (
+        <div className="space-y-3">
+          <p className="font-medium break-words">{questionSummary(q)}</p>
+          {isMerge && <p className="text-sm text-warning">This merges a pull request on GitHub.</p>}
+          <Code maxHeight={220}>{q.context}</Code>
+          <input className="input input-sm w-full" placeholder="Optional guidance for Claude (sent if you deny)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <div className="flex gap-2">
+            <button className="btn btn-primary btn-sm" onClick={() => answer({ type: 'answer', questionId: q.id, answer: { kind: 'allow' } })}>
+              <Check size={14} /> Allow
+            </button>
+            <button className="btn btn-error btn-soft btn-sm" onClick={() => answer({ type: 'answer', questionId: q.id, answer: { kind: 'deny', message: note.trim() } })}>
+              <X size={14} /> Deny
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,1349 @@
+// The orchestrator. Runs in the Electron main process; Node's event loop makes it a single
+// writer: every mutation happens here, is persisted first, then published to the UI.
+//
+// Extensibility: everything that touches a machine (Claude Code, git, gh, sampling) goes
+// through this class's async boundaries. A remote worker would be another source of the same
+// ProcessEvents, not a rewrite. See docs/ARCHITECTURE.md.
+
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+
+import type { Answer, AppState, Command, NewTask, RepoInfo } from '../../shared/api'
+import { prKey } from '../../shared/api'
+import type { Issue, PullRequest, WriteOp } from '../../shared/github'
+import { describeWriteOp, hasConflicts, summarizeChecks, writeOpArgs } from '../../shared/github'
+import type {
+  Activity,
+  ActivityKind,
+  EntryKind,
+  GitAudit,
+  Id,
+  Level,
+  MergePolicy,
+  Question,
+  QuestionKind,
+  QuestionStatus,
+  Repo,
+  RuleScope,
+  SegmentState,
+  Session,
+  SessionStatus,
+  Settings,
+  Task,
+  TaskStatus,
+  TranscriptEntry,
+} from '../../shared/model'
+import { isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
+import * as claude from './claude'
+import {
+  applicableRules,
+  canTransition,
+  compose,
+  findDuplicate,
+  isBuildCommand,
+  isGitCommand,
+  isMergeCommand,
+  nextRunnable,
+  now,
+  queueOrder,
+  reorder,
+  slugify,
+  taskMessage,
+  templateVars,
+  truncate,
+  wouldCycle,
+} from './core'
+import * as git from './git'
+import * as github from './github'
+import { Monitor } from './monitor'
+import { Store } from './store'
+
+export const TRANSCRIPT_CAP = 3000
+const TOOL_RESULT_MAX = 4000
+const HISTORY = 180
+
+// ----- session git guard -------------------------------------------------------------------
+
+/** Destructive git operations that go to the Inbox instead of running unattended. */
+const GUARD_ASK = [
+  'git push --force', 'git push -f', 'git push --force-with-lease', 'git reset --hard', 'git clean', 'git branch -D',
+  'git branch --delete', 'git checkout -- ', 'git restore', 'git stash drop', 'git stash clear', 'git rebase', 'git merge',
+  'git worktree remove', 'git checkout main',
+]
+/** Never allowed: agents work on task branches only. */
+const GUARD_DENY = ['git push origin main', 'git push origin master']
+const both = (cmds: string[]) => cmds.flatMap((c) => [`Bash(${c}:*)`, `PowerShell(${c}:*)`])
+
+/** Permission rules for `--settings`; the merge policy decides what happens to `gh pr merge`. */
+export function gitGuard(merge: MergePolicy): string {
+  const deny = both(GUARD_DENY)
+  const ask = both(GUARD_ASK)
+  if (merge === 'ask') ask.push(...both(['gh pr merge']))
+  if (merge === 'deny') deny.push(...both(['gh pr merge']))
+  return JSON.stringify({ permissions: { deny, ask } })
+}
+
+// ----- types -----------------------------------------------------------------------------
+
+type StopReason = 'user' | 'pause' | 'cancel' | 'timeLimit'
+
+interface Live {
+  proc: claude.ClaudeProcess
+  generation: number
+  /** Control request id -> question id. */
+  pending: Map<string, Id>
+  segment: { id: Id; label: string; state: SegmentState } | null
+  base: { cost: number; input: number; output: number; turns: number }
+  stop: StopReason | null
+  turnOk: boolean | null
+  lastResult: string | null
+  /** User messages written to stdin without a result yet. */
+  unanswered: number
+  started: number
+  stderr: string[]
+  /** tool_use id -> [tool name, shell command]. */
+  tools: Map<string, [string, string | null]>
+}
+
+interface LaunchSpec {
+  sessionId: string
+  resume: boolean
+  taskId: Id | null
+  repoId: Id | null
+  cwd: string
+  title: string
+  message: string
+  workflow: string | null
+  branch: string | null
+}
+
+interface Refs {
+  session?: string | null
+  task?: Id | null
+  repo?: Id | null
+}
+
+export interface EngineHooks {
+  onChange(state: AppState): void
+  onTranscript(entry: TranscriptEntry): void
+  notify(title: string, body: string): void
+}
+
+const RULE_FILES = ['CLAUDE.md', 'AGENTS.md', '.github/copilot-instructions.md', 'CONTRIBUTING.md', '.cursorrules']
+
+export class Engine {
+  readonly state: AppState
+  private store: Store
+  private live = new Map<string, Live>()
+  private generation = 0
+  /** Tasks whose worktree is being prepared (they hold a slot). */
+  private preparing = new Set<Id>()
+  /** Tasks to continue in their previous Claude session next launch. */
+  private resumeNext = new Set<Id>()
+  private prevErrors = new Map<Id, string>()
+  private transcripts = new Map<string, TranscriptEntry[]>()
+  private monitor = new Monitor()
+  private sampling = false
+  private ticks = 0
+  private timers: NodeJS.Timeout[] = []
+  private emitTimer: NodeJS.Timeout | null = null
+  /** Last seen CI/review state per PR, to report changes. */
+  private prState = new Map<string, string>()
+
+  constructor(
+    dataDir: string,
+    private hooks: EngineHooks,
+  ) {
+    fs.mkdirSync(dataDir, { recursive: true })
+    this.store = new Store(path.join(dataDir, 'craft-pilot.db'))
+    const recovered = this.store.recoverAfterRestart()
+    const tasks = this.store.tasks()
+    // Tasks mid-flight when the app closed wait for the developer to resume them.
+    for (const t of tasks.filter((t) => isActive(t.status))) {
+      t.status = 'paused'
+      t.updatedAt = now()
+      this.store.updateTask(t)
+      this.store.addTaskEvent(t.id, 'paused', 'Interrupted: Craft Pilot was closed')
+    }
+    this.state = {
+      dataDir,
+      settings: this.store.settings(),
+      env: { claude: null, gh: null, git: null },
+      projects: this.store.projects(),
+      repos: this.store.repos(),
+      repoInfo: {},
+      tasks,
+      deps: this.store.deps(),
+      taskEvents: {},
+      sessions: this.store.sessions(300),
+      segments: this.store.segmentsSince(now() - 7 * 24 * 3600_000),
+      questions: this.store.questions(500),
+      rules: this.store.rules(),
+      ruleVersions: {},
+      workflows: this.store.workflows(),
+      activity: this.store.activity(500),
+      gitAudit: this.store.gitAudit(300),
+      github: {},
+      prDetails: {},
+      resources: { available: false, cpu: 0, memUsed: 0, memTotal: 0, cores: 1, history: [], perSession: {} },
+      stalled: [],
+      githubWrites: [],
+    }
+    if (recovered > 0) {
+      this.log('system', 'warning', `${recovered} session(s) were interrupted when Craft Pilot last closed; resume them from Tasks`)
+    }
+  }
+
+  start() {
+    this.timers.push(setInterval(() => this.tick(), 1000))
+    void this.checkEnvironment()
+    for (const r of this.state.repos) this.inspectRepo(r.id)
+    this.refreshGithub(null)
+    this.changed()
+  }
+
+  /** Stops timers and kills running agents (their conversations stay resumable). */
+  stop() {
+    this.timers.forEach(clearInterval)
+    const live = [...this.live.values()]
+    // Clearing first drops the exit events that follow, so nothing touches the closed store.
+    this.live.clear()
+    live.forEach((l) => l.proc.kill())
+    this.store.close()
+  }
+
+  transcript(sessionId: string): TranscriptEntry[] {
+    return this.transcripts.get(sessionId) ?? this.store.transcript(sessionId, TRANSCRIPT_CAP)
+  }
+
+  // ----- plumbing ---------------------------------------------------------------------
+
+  /** Publishes state to the UI, coalescing bursts of changes. */
+  private changed() {
+    if (this.emitTimer) return
+    this.emitTimer = setTimeout(() => {
+      this.emitTimer = null
+      this.hooks.onChange(this.state)
+    }, 30)
+  }
+
+  private log(kind: ActivityKind, level: Level, message: string, refs: Refs = {}) {
+    const a: Omit<Activity, 'id'> = { at: now(), kind, level, message, sessionId: refs.session ?? null, taskId: refs.task ?? null, repoId: refs.repo ?? null }
+    let id = 0
+    try {
+      id = this.store.insertActivity(a)
+    } catch (e) {
+      console.error('activity write failed', e)
+    }
+    this.state.activity.unshift({ ...a, id })
+    this.state.activity.length = Math.min(this.state.activity.length, 1000)
+    this.changed()
+  }
+
+  private notify(title: string, body: string) {
+    if (this.state.settings.notifications) this.hooks.notify(title, body)
+  }
+
+  private pushAudit(entry: Omit<GitAudit, 'id'>) {
+    const id = this.store.insertGitAudit(entry)
+    this.state.gitAudit.unshift({ ...entry, id })
+    this.state.gitAudit.length = Math.min(this.state.gitAudit.length, 500)
+    this.changed()
+  }
+
+  private audit(repoId: Id | null, actor: string, runs: git.GitRun[]) {
+    for (const r of runs) {
+      this.pushAudit({ at: now(), repoId, actor, command: git.commandLine(r), cwd: r.cwd, exitCode: r.code, output: truncate(git.runOutput(r), 4000) })
+    }
+  }
+
+  private repo = (id: Id | null | undefined) => (id == null ? undefined : this.state.repos.find((r) => r.id === id))
+  private task = (id: Id | null | undefined) => (id == null ? undefined : this.state.tasks.find((t) => t.id === id))
+  private session = (id: string) => this.state.sessions.find((s) => s.id === id)
+  private claudeProgram = () => this.state.settings.claudePath.trim() || 'claude'
+
+  private async checkEnvironment() {
+    const [cl, gh, gv] = await Promise.all([
+      Promise.resolve().then(() => claude.cliVersion(this.claudeProgram())),
+      github.authStatus(),
+      git.version().then((detail) => ({ ok: true, detail }), (e: Error) => ({ ok: false, detail: e.message })),
+    ])
+    this.state.env = { claude: cl, gh, git: gv }
+    this.changed()
+  }
+
+  private tick() {
+    this.ticks++
+    this.schedule()
+    this.checkLiveSessions()
+    if (this.ticks % 2 === 0) void this.sampleResources()
+    if (this.ticks % 30 === 0) this.autoRefreshGithub()
+  }
+
+  private async sampleResources() {
+    if (this.sampling) return
+    this.sampling = true
+    try {
+      const pids = [...this.live.entries()].filter(([, l]) => l.proc.pid).map(([sid, l]) => [sid, l.proc.pid!] as const)
+      const sample = await this.monitor.sample(pids.map(([, p]) => p))
+      const r = this.state.resources
+      r.available = true
+      r.cpu = sample.cpu
+      r.memUsed = sample.memUsed
+      r.memTotal = sample.memTotal
+      r.cores = sample.cores
+      r.perSession = Object.fromEntries(pids.filter(([, p]) => sample.perRoot.has(p)).map(([sid, p]) => [sid, sample.perRoot.get(p)!]))
+      const agentsCpu = [...sample.perRoot.values()].reduce((a, p) => a + p.cpu, 0) / sample.cores
+      r.history = [...r.history, { at: now(), cpu: sample.cpu, mem: r.memTotal ? r.memUsed / r.memTotal : 0, agentsCpu: Math.min(100, agentsCpu) }].slice(-HISTORY)
+      this.changed()
+    } finally {
+      this.sampling = false
+    }
+  }
+
+  // ----- commands -----------------------------------------------------------------------
+
+  command(cmd: Command) {
+    try {
+      this.dispatch(cmd)
+    } catch (e) {
+      this.log('error', 'error', `${cmd.type} failed: ${(e as Error).message}`)
+    }
+  }
+
+  private dispatch(c: Command) {
+    switch (c.type) {
+      case 'addRepo':
+        return void this.addRepo(c.path, c.projectId)
+      case 'removeRepo':
+        return this.removeRepo(c.id)
+      case 'refreshRepo':
+        this.inspectRepo(c.id)
+        return this.refreshGithub(c.id)
+      case 'setRepoProject': {
+        const r = this.repo(c.repoId)
+        if (!r) return
+        r.projectId = c.projectId
+        this.store.updateRepo(r)
+        return this.changed()
+      }
+      case 'addProject': {
+        const name = c.name.trim()
+        if (!name || this.state.projects.some((p) => p.name.toLowerCase() === name.toLowerCase())) return
+        this.state.projects = [...this.state.projects, this.store.insertProject(name)].sort((a, b) => a.name.localeCompare(b.name))
+        return this.changed()
+      }
+      case 'deleteProject':
+        this.store.deleteProject(c.id)
+        this.state.projects = this.state.projects.filter((p) => p.id !== c.id)
+        for (const r of this.state.repos) if (r.projectId === c.id) r.projectId = null
+        return this.changed()
+      case 'removeWorktree':
+        return void this.removeWorktree(c.repoId, c.path, c.force)
+      case 'createTask':
+        return void this.createTask(c.task)
+      case 'updateTask':
+        return this.updateTaskFields(c)
+      case 'approveTask':
+        if (this.setTaskStatus(c.id, 'queued', 'Approved')) this.schedule()
+        return
+      case 'pauseTask':
+        return this.pauseTask(c.id)
+      case 'resumeTask':
+        return this.resumeTask(c.id)
+      case 'cancelTask':
+        return this.cancelTask(c.id)
+      case 'retryTask':
+        return this.retryTask(c.id)
+      case 'deleteTask':
+        return this.deleteTask(c.id)
+      case 'loadTaskEvents':
+        this.state.taskEvents[c.id] = this.store.taskEvents(c.id)
+        return this.changed()
+      case 'moveTask':
+        return this.moveTask(c.id, c.toIndex)
+      case 'setPriority':
+        this.updateTask(c.id, (t) => (t.priority = clampPriority(c.priority)))
+        return this.schedule()
+      case 'addDependency':
+        return this.addDependency(c.task, c.dependsOn)
+      case 'removeDependency':
+        this.store.removeDep(c.task, c.dependsOn)
+        this.state.deps = this.state.deps.filter(([a, b]) => !(a === c.task && b === c.dependsOn))
+        this.changed()
+        return this.schedule()
+      case 'assignTask':
+        return this.assignTask(c.id, c.session)
+      case 'startSession':
+        return this.startAdhocSession(c.repoId, c.title, c.prompt, c.workflow, c.useWorktree)
+      case 'sendMessage':
+        return this.sendMessage(c.session, c.text)
+      case 'stopSession':
+        return this.stopSession(c.id, 'user')
+      case 'answer':
+        return this.answer(c.questionId, c.answer)
+      case 'addRule':
+        this.state.rules.push(this.store.insertRule(c.scope, c.repoId, c.workflow, c.name.trim() || 'Untitled rule', c.body, 'Created'))
+        return this.changed()
+      case 'saveRule':
+        return this.saveRule(c.id, c.name, c.enabled, c.body, c.note)
+      case 'deleteRule':
+        this.store.deleteRule(c.id)
+        this.state.rules = this.state.rules.filter((r) => r.id !== c.id)
+        return this.changed()
+      case 'loadRuleVersions':
+        this.state.ruleVersions[c.id] = this.store.ruleVersions(c.id)
+        return this.changed()
+      case 'importRepoRules':
+        return this.importRepoRules(c.repoId)
+      case 'importRuleFile':
+        return this.importRuleFile(c.path, c.scope, c.repoId, c.workflow)
+      case 'addWorkflow':
+        return this.addWorkflow(c.name, c.description)
+      case 'refreshGithub':
+        return this.refreshGithub(c.repoId)
+      case 'loadPrDetail':
+        return void this.loadPrDetail(c.repoId, c.number)
+      case 'importFromGithub':
+        return this.importFromGithub(c.repoId, c.number, c.isPr, c.workflow, c.startNow)
+      case 'githubWrite':
+        return void this.githubWrite(c.repoId, c.op)
+      case 'updateSettings':
+        return this.updateSettings(c.settings)
+      case 'setSchedulerPaused':
+        this.updateSettings({ ...this.state.settings, schedulerPaused: c.paused })
+        return this.log('manual', 'info', c.paused ? 'Queue paused: no new tasks will start' : 'Queue resumed')
+    }
+  }
+
+  private updateSettings(next: Settings) {
+    const claudeChanged = next.claudePath !== this.state.settings.claudePath
+    this.store.saveSettings(next)
+    this.state.settings = next
+    this.changed()
+    if (claudeChanged) void this.checkEnvironment()
+    this.schedule()
+  }
+
+  // ----- tasks --------------------------------------------------------------------------
+
+  private taskRefs(id: Id): Refs {
+    const t = this.task(id)
+    return { session: t?.sessionId, task: id, repo: t?.repoId }
+  }
+
+  private updateTask(id: Id, f: (t: Task) => void): Task | undefined {
+    const t = this.task(id)
+    if (!t) return undefined
+    f(t)
+    t.updatedAt = now()
+    this.store.updateTask(t)
+    this.changed()
+    return t
+  }
+
+  /** Validated status change with history. Returns false if not allowed. */
+  private setTaskStatus(id: Id, to: TaskStatus, note: string): boolean {
+    const t = this.task(id)
+    if (!t || !canTransition(t.status, to)) return false
+    const at = now()
+    this.updateTask(id, (x) => {
+      x.status = to
+      if (to === 'running' && x.startedAt == null) x.startedAt = at
+      x.finishedAt = isTerminal(to) ? at : null
+    })
+    const ev = this.store.addTaskEvent(id, to, note)
+    this.state.taskEvents[id]?.push(ev)
+    if (to !== 'blocked') {
+      const level: Level = to === 'completed' ? 'success' : to === 'failed' ? 'error' : 'info'
+      this.log('task', level, `Task #${id} ${TASK_STATUS_LABEL[to].toLowerCase()}: ${t.title}`, this.taskRefs(id))
+    }
+    return true
+  }
+
+  private createTask(n: NewTask): Id | null {
+    const title = n.title.trim()
+    if (!title) return null
+    const dup = findDuplicate(this.state.tasks, n.repoId, n.source, n.sourceNumber)
+    if (dup) {
+      const what = n.source === 'pr' ? 'Pull request' : 'Issue'
+      this.log('task', 'warning', `${what} #${n.sourceNumber} is already tracked by task #${dup.id}`, { task: dup.id })
+      return null
+    }
+    const t0 = now()
+    const status: TaskStatus = n.approved || !this.state.settings.requireApproval ? 'queued' : 'draft'
+    const task = this.store.insertTask({
+      id: 0, title, description: n.description, repoId: n.repoId, workflow: n.workflow || null, source: n.source,
+      sourceNumber: n.sourceNumber, sourceUrl: n.sourceUrl, priority: clampPriority(n.priority), position: 0, status,
+      assignedSession: null, sessionId: null, branch: null, worktree: null, attempts: 0, error: null, result: null,
+      createdAt: t0, updatedAt: t0, startedAt: null, finishedAt: null,
+    })
+    this.store.addTaskEvent(task.id, status, status === 'queued' ? 'Created and queued' : 'Created; awaiting approval')
+    this.state.tasks.push(task)
+    for (const d of n.dependsOn) this.addDependency(task.id, d)
+    this.log('task', 'info', `Task #${task.id} created: ${title}`, this.taskRefs(task.id))
+    this.schedule()
+    return task.id
+  }
+
+  private updateTaskFields(c: Extract<Command, { type: 'updateTask' }>) {
+    const t = this.task(c.id)
+    if (!t || !c.title.trim()) return
+    const repoLocked = isActive(t.status) || t.worktree != null
+    this.updateTask(c.id, (x) => {
+      x.title = c.title.trim()
+      x.description = c.description
+      x.workflow = c.workflow || null
+      x.priority = clampPriority(c.priority)
+      if (!repoLocked) x.repoId = c.repoId
+    })
+  }
+
+  private pauseTask(id: Id) {
+    const t = this.task(id)
+    if (!t) return
+    if (isActive(t.status) && t.sessionId && this.live.has(t.sessionId)) this.stopSession(t.sessionId, 'pause')
+    else this.setTaskStatus(id, 'paused', 'Paused')
+  }
+
+  private resumeTask(id: Id) {
+    const t = this.task(id)
+    if (!t || t.status !== 'paused') return
+    if (t.sessionId) this.resumeNext.add(id)
+    if (this.setTaskStatus(id, 'queued', 'Resumed')) this.schedule()
+  }
+
+  private cancelTask(id: Id) {
+    const t = this.task(id)
+    if (!t) return
+    if (isActive(t.status) && t.sessionId && this.live.has(t.sessionId)) this.stopSession(t.sessionId, 'cancel')
+    else this.setTaskStatus(id, 'cancelled', 'Cancelled')
+    this.resumeNext.delete(id)
+  }
+
+  private retryTask(id: Id) {
+    const t = this.task(id)
+    if (!t || !isTerminal(t.status)) return
+    if (t.error) this.prevErrors.set(id, t.error)
+    this.resumeNext.delete(id)
+    if (this.setTaskStatus(id, 'queued', 'Retry requested')) {
+      this.updateTask(id, (x) => {
+        x.error = null
+        x.finishedAt = null
+      })
+      this.schedule()
+    }
+  }
+
+  private deleteTask(id: Id) {
+    const t = this.task(id)
+    if (!t) return
+    if (isActive(t.status) || this.preparing.has(id)) return this.log('task', 'warning', 'Stop a running task before deleting it')
+    this.store.deleteTask(id)
+    this.state.tasks = this.state.tasks.filter((x) => x.id !== id)
+    this.state.deps = this.state.deps.filter(([a, b]) => a !== id && b !== id)
+    delete this.state.taskEvents[id]
+    this.log('manual', 'info', `Deleted task #${id}: ${t.title}`)
+  }
+
+  /** Moves a waiting task; it adopts its new neighbour's priority so visible and scheduling order agree. */
+  private moveTask(id: Id, toIndex: number) {
+    const waiting = [...this.state.tasks].sort(queueOrder).filter((t) => isWaiting(t.status))
+    const ids = waiting.map((t) => t.id).filter((x) => x !== id)
+    if (ids.length === waiting.length) return
+    const to = Math.min(toIndex, ids.length)
+    const neighbour = waiting.find((t) => t.id === (ids[to] ?? ids[to - 1]))
+    if (neighbour) this.updateTask(id, (t) => (t.priority = neighbour.priority))
+    for (const [tid, position] of reorder(waiting.map((t) => [t.id, t.position]), id, toIndex)) this.updateTask(tid, (t) => (t.position = position))
+  }
+
+  private addDependency(task: Id, dependsOn: Id) {
+    if (wouldCycle(this.state.deps, task, dependsOn)) {
+      return this.log('task', 'warning', `Task #${task} cannot depend on #${dependsOn}: that would create a cycle`)
+    }
+    this.store.addDep(task, dependsOn)
+    if (!this.state.deps.some(([a, b]) => a === task && b === dependsOn)) this.state.deps.push([task, dependsOn])
+    this.changed()
+  }
+
+  /** A session can own only one unfinished task, which prevents duplicate assignments. */
+  private assignTask(id: Id, sessionId: string | null) {
+    if (sessionId) {
+      if (!this.session(sessionId)) return
+      const other = this.state.tasks.find((t) => t.id !== id && !isTerminal(t.status) && t.assignedSession === sessionId)
+      if (other) return this.log('task', 'warning', `That session is already assigned to task #${other.id}`)
+    }
+    if (isActive(this.task(id)?.status ?? 'draft')) return
+    this.updateTask(id, (t) => (t.assignedSession = sessionId))
+  }
+
+  /** Starts queued tasks while there are free slots. */
+  private schedule() {
+    const s = this.state.settings
+    if (s.schedulerPaused) return
+    for (;;) {
+      const busy = new Set(this.live.keys())
+      const next = nextRunnable(this.state.tasks, this.state.deps, this.live.size + this.preparing.size, Math.max(1, s.maxConcurrent), busy)
+      if (!next) break
+      this.launchTask(next.id)
+    }
+  }
+
+  /** Moves a queued task to Running and starts it. Always leaves `queued`, so `schedule` ends. */
+  private launchTask(id: Id) {
+    if (!this.setTaskStatus(id, 'running', 'Starting')) return
+    const task = this.updateTask(id, (t) => t.attempts++)!
+    const repo = this.repo(task.repoId) ?? null
+    const pinned = task.assignedSession ? this.session(task.assignedSession) : undefined
+    if (pinned) {
+      const message = taskMessage(task, repo, null, pinned.cwd, this.takePrevError(id))
+      return this.finishLaunch(id, pinned.id, {
+        sessionId: pinned.id, resume: true, taskId: id, repoId: pinned.repoId, cwd: pinned.cwd, title: pinned.title, message, workflow: task.workflow, branch: null,
+      })
+    }
+    if (!repo) return this.failTask(id, 'The task has no repository. Edit it and choose one.')
+    const worktreeExists = task.worktree != null && fs.existsSync(task.worktree)
+    if (worktreeExists && this.resumeNext.delete(id) && task.sessionId && this.session(task.sessionId)) {
+      return this.finishLaunch(id, task.sessionId, {
+        sessionId: task.sessionId, resume: true, taskId: id, repoId: repo.id, cwd: task.worktree!, title: `#${id} ${task.title}`,
+        message: 'Continue working on this task from where you left off.', workflow: task.workflow, branch: task.branch,
+      })
+    }
+    if (worktreeExists) return this.startTaskSession(id)
+    void this.prepareWorktree(task, repo)
+  }
+
+  private takePrevError(id: Id): string | null {
+    const e = this.prevErrors.get(id) ?? null
+    this.prevErrors.delete(id)
+    return e
+  }
+
+  private async prepareWorktree(task: Task, repo: Repo) {
+    const id = task.id
+    this.preparing.add(id)
+    const s = this.state.settings
+    const root = s.worktreeRoot.trim() || path.join(this.state.dataDir, 'worktrees')
+    const slug = slugify(task.title, 32)
+    const pr = task.source === 'pr' ? task.sourceNumber : null
+    const branch = task.branch ?? (pr != null ? `cp/pr-${pr}-${id}` : `cp/${id}-${slug}`)
+    const wtPath = path.join(root, slugify(repo.name, 40), `${id}-${slug}`)
+    const log: git.GitRun[] = []
+    let error: string | null = null
+    try {
+      const base = await git.prepareBase(repo.path, repo.defaultBranch, pr, log)
+      await git.createWorktree(repo.path, wtPath, branch, base, repo.defaultBranch, log)
+    } catch (e) {
+      error = (e as Error).message
+    }
+    this.preparing.delete(id)
+    this.audit(repo.id, 'app', log)
+    this.inspectRepo(repo.id)
+    const stillRunning = this.task(id)?.status === 'running'
+    if (error) {
+      if (stillRunning) this.failTask(id, `Could not prepare the worktree: ${error}`)
+      else this.log('git', 'warning', `Worktree preparation failed: ${error}`, this.taskRefs(id))
+    } else {
+      this.updateTask(id, (t) => {
+        t.worktree = wtPath
+        t.branch = branch
+      })
+      this.log('git', 'info', `Created worktree on branch ${branch}`, this.taskRefs(id))
+      if (stillRunning) this.startTaskSession(id)
+    }
+    this.schedule()
+  }
+
+  private startTaskSession(id: Id) {
+    const task = this.task(id)
+    if (!task) return
+    const repo = this.repo(task.repoId) ?? null
+    const cwd = task.worktree ?? ''
+    const sessionId = randomUUID()
+    this.finishLaunch(id, sessionId, {
+      sessionId, resume: false, taskId: id, repoId: task.repoId, cwd, title: `#${id} ${task.title}`,
+      message: taskMessage(task, repo, task.branch, cwd, this.takePrevError(id)), workflow: task.workflow, branch: task.branch,
+    })
+  }
+
+  private finishLaunch(id: Id, sessionId: string, spec: LaunchSpec) {
+    try {
+      this.launch(spec)
+      this.updateTask(id, (t) => (t.sessionId = sessionId))
+    } catch (e) {
+      this.failTask(id, `Could not start Claude Code: ${(e as Error).message}`)
+    }
+  }
+
+  private failTask(id: Id, error: string) {
+    this.setTaskStatus(id, 'failed', truncate(error, 300))
+    this.updateTask(id, (t) => (t.error = error))
+    this.notify('Task failed', `#${id} ${this.task(id)?.title ?? ''}: ${truncate(error, 120)}`)
+  }
+
+  // ----- sessions -----------------------------------------------------------------------
+
+  private sessionRefs(sid: string): Refs {
+    const s = this.session(sid)
+    return { session: sid, task: s?.taskId, repo: s?.repoId }
+  }
+
+  private launch(spec: LaunchSpec) {
+    const s = this.state.settings
+    if (!fs.existsSync(spec.cwd)) throw new Error(`working directory ${spec.cwd} does not exist`)
+    if (this.live.has(spec.sessionId)) throw new Error('session is already running')
+    const existing = this.session(spec.sessionId)
+    const task = this.task(spec.taskId) ?? null
+    const repo = this.repo(spec.repoId) ?? null
+
+    // On resume Claude Code reuses its recorded system prompt, so keep the original record.
+    let instructions: string
+    let rulesUsed: Session['rulesUsed']
+    if (existing && spec.resume) {
+      instructions = existing.instructions
+      rulesUsed = existing.rulesUsed
+    } else {
+      const composed = compose(applicableRules(this.state.rules, spec.repoId, spec.workflow), templateVars(task, repo, spec.branch, spec.cwd, spec.workflow))
+      instructions = composed.text
+      rulesUsed = composed.used
+    }
+    const dir = path.join(this.state.dataDir, 'sessions', spec.sessionId)
+    fs.mkdirSync(dir, { recursive: true })
+    const settingsFile = path.join(dir, 'settings.json')
+    fs.writeFileSync(settingsFile, gitGuard(s.mergePolicy))
+    let promptFile: string | undefined
+    if (instructions.trim()) {
+      promptFile = path.join(dir, 'instructions.md')
+      fs.writeFileSync(promptFile, instructions)
+    }
+
+    const generation = ++this.generation
+    const sid = spec.sessionId
+    const proc = new claude.ClaudeProcess(
+      {
+        program: this.claudeProgram(),
+        cwd: spec.cwd,
+        mode: spec.resume ? { resume: sid } : { new: sid },
+        model: s.model,
+        permissionMode: s.permissionMode,
+        effort: s.effort,
+        appendSystemPromptFile: promptFile,
+        settingsFile,
+        maxBudgetUsd: s.maxBudgetUsd,
+        env: s.buildJobs > 0 ? { CARGO_BUILD_JOBS: String(s.buildJobs) } : {},
+        lowPriority: s.lowPriorityAgents,
+      },
+      (ev) => this.onProcessEvent(sid, generation, ev),
+    )
+    if (proc.failedToStart) throw new Error(`\`${this.claudeProgram()}\` could not be started. Check the CLI path in Settings.`)
+    proc.send(claude.initialize(`init-${generation}`))
+    proc.send(claude.userMessage(spec.message))
+
+    const t = now()
+    const session: Session = existing
+      ? { ...existing, status: 'starting', endedAt: null, error: null, pid: proc.pid, lastActivity: t, taskId: spec.taskId ?? existing.taskId }
+      : {
+          id: sid, taskId: spec.taskId, repoId: spec.repoId, title: spec.title, cwd: spec.cwd, model: s.model || 'default', status: 'starting',
+          startedAt: t, endedAt: null, lastActivity: t, costUsd: 0, inputTokens: 0, outputTokens: 0, turns: 0, instructions, rulesUsed, pid: proc.pid, error: null,
+        }
+    this.live.set(sid, {
+      proc, generation, pending: new Map(), segment: null,
+      base: { cost: session.costUsd, input: session.inputTokens, output: session.outputTokens, turns: session.turns },
+      stop: null, turnOk: null, lastResult: null, unanswered: 1, started: t, stderr: [], tools: new Map(),
+    })
+    this.saveSession(session)
+    if (!this.transcripts.has(sid)) this.transcripts.set(sid, this.store.transcript(sid, TRANSCRIPT_CAP))
+    this.addEntry(sid, 'user', null, spec.message, false)
+    this.setSegment(sid, 'Starting', 'running')
+    this.log('session', 'info', `Session ${spec.resume ? 'resumed' : 'started'}: ${spec.title}`, this.sessionRefs(sid))
+  }
+
+  private saveSession(x: Session) {
+    this.store.upsertSession(x)
+    const i = this.state.sessions.findIndex((s) => s.id === x.id)
+    if (i >= 0) this.state.sessions[i] = x
+    else this.state.sessions.unshift(x)
+    this.changed()
+  }
+
+  private updateSession(sid: string, f: (s: Session) => void): Session | undefined {
+    const s = this.session(sid)
+    if (!s) return undefined
+    f(s)
+    this.store.upsertSession(s)
+    this.changed()
+    return s
+  }
+
+  private addEntry(sid: string, kind: EntryKind, tool: string | null, text: string, isError: boolean) {
+    const e = { sessionId: sid, at: now(), kind, tool, text, isError }
+    const entry: TranscriptEntry = { ...e, id: this.store.addTranscript(e) }
+    const list = this.transcripts.get(sid)
+    if (list) {
+      list.push(entry)
+      if (list.length > TRANSCRIPT_CAP) list.splice(0, list.length - TRANSCRIPT_CAP)
+    }
+    this.hooks.onTranscript(entry)
+  }
+
+  /** Switches the session's current timeline segment (no-op when unchanged). */
+  private setSegment(sid: string, label: string, state: SegmentState) {
+    const live = this.live.get(sid)
+    if (!live || (live.segment?.label === label && live.segment.state === state)) return
+    const t = now()
+    if (live.segment) this.closeSegment(live.segment.id, t, live.segment.state)
+    const seg = { sessionId: sid, taskId: this.session(sid)?.taskId ?? null, label, state, start: t, end: null }
+    const id = this.store.insertSegment(seg)
+    this.state.segments.push({ ...seg, id })
+    live.segment = { id, label, state }
+    this.changed()
+  }
+
+  private closeSegment(id: Id, end: number, state: SegmentState) {
+    this.store.closeSegment(id, end, state)
+    const seg = this.state.segments.find((g) => g.id === id)
+    if (seg) {
+      seg.end = end
+      seg.state = state
+    }
+    this.changed()
+  }
+
+  private onProcessEvent(sid: string, generation: number, ev: claude.ProcessEvent) {
+    const live = this.live.get(sid)
+    if (!live || live.generation !== generation) return
+    switch (ev.kind) {
+      case 'message':
+        return this.onMessage(sid, live, ev.msg)
+      case 'stderr':
+        live.stderr.push(ev.line)
+        if (live.stderr.length > 30) live.stderr.shift()
+        return
+      case 'exited':
+        return this.onExit(sid, ev.code)
+      case 'unparsed':
+        return
+    }
+  }
+
+  private onMessage(sid: string, live: Live, msg: claude.Incoming) {
+    this.state.stalled = this.state.stalled.filter((x) => x !== sid)
+    const sess = this.session(sid)
+    if (sess) {
+      sess.lastActivity = now()
+      if (sess.status === 'starting') sess.status = 'working'
+    }
+    switch (msg.kind) {
+      case 'init':
+        if (msg.model) this.updateSession(sid, (s) => (s.model = msg.model))
+        return this.setSegment(sid, 'Thinking', 'running')
+      case 'assistant':
+        for (const b of msg.blocks) this.onBlock(sid, live, b, msg.subagent)
+        return
+      case 'tool_results':
+        for (const r of msg.results) {
+          const tool = live.tools.get(r.toolUseId)
+          const cmd = tool?.[1]
+          if (cmd && isMergeCommand(cmd)) this.onAgentMerge(sid, cmd, r.isError)
+          if (cmd && isBuildCommand(cmd)) {
+            this.log('build', r.isError ? 'error' : 'success', `\`${truncate(cmd, 80)}\` ${r.isError ? 'failed' : 'passed'}`, this.sessionRefs(sid))
+          }
+          this.addEntry(sid, 'tool_result', tool?.[0] ?? null, truncate(r.content, TOOL_RESULT_MAX), r.isError)
+        }
+        return
+      case 'permission':
+        return this.onPermission(sid, live, msg.request)
+      case 'other_control':
+        live.proc.send(claude.controlError(msg.requestId, `Craft Pilot does not handle \`${msg.subtype}\` requests`))
+        return
+      case 'result':
+        return this.onResult(sid, live, msg.result)
+      case 'status':
+        if (msg.subtype === 'permission_denied') this.addEntry(sid, 'error', null, msg.detail ?? 'A tool call was denied by a permission rule', true)
+        return
+      case 'other':
+        return
+    }
+  }
+
+  private onBlock(sid: string, live: Live, b: claude.Block, subagent: boolean) {
+    const prefix = subagent ? '↳ ' : ''
+    if (b.type === 'text' && b.text.trim()) {
+      this.addEntry(sid, 'assistant', null, prefix + b.text, false)
+      if (!subagent) this.setSegment(sid, 'Responding', 'running')
+    } else if (b.type === 'thinking' && !subagent) {
+      this.setSegment(sid, 'Thinking', 'running')
+    } else if (b.type === 'tool_use') {
+      const summary = claude.summarizeTool(b.name, b.input)
+      const cmd = claude.shellCommand(b.name, b.input)
+      if (cmd && isGitCommand(cmd)) {
+        const s = this.session(sid)
+        this.pushAudit({ at: now(), repoId: s?.repoId ?? null, actor: `agent:${sid.slice(0, 8)}`, command: cmd, cwd: s?.cwd ?? '', exitCode: null, output: '' })
+      }
+      live.tools.set(b.id, [b.name, cmd])
+      this.addEntry(sid, 'tool_use', b.name, prefix + summary, false)
+      if (!subagent) this.setSegment(sid, truncate(summary, 48), 'running')
+    }
+  }
+
+  /** Records a `gh pr merge` an agent ran (allowed by the merge policy) and refreshes GitHub. */
+  private onAgentMerge(sid: string, cmd: string, failed: boolean) {
+    const refs = this.sessionRefs(sid)
+    const command = truncate(cmd.split('\n')[0], 100)
+    if (failed) this.log('github', 'error', `Agent merge failed: \`${command}\``, refs)
+    else {
+      this.log('github', 'success', `Agent merged: \`${command}\``, refs)
+      this.notify('Pull request merged by an agent', command)
+    }
+    if (refs.repo != null) this.refreshGithub(refs.repo)
+  }
+
+  private onPermission(sid: string, live: Live, req: claude.PermissionRequest) {
+    const s = this.session(sid)
+    const kind: QuestionKind = req.toolName === 'AskUserQuestion' ? 'question' : req.toolName === 'ExitPlanMode' ? 'plan' : 'permission'
+    const summary = claude.summarizeTool(req.toolName, req.input)
+    let context = ''
+    if (kind === 'plan') context = String((req.input as { plan?: unknown } | null)?.plan ?? '')
+    if (kind === 'permission') context = [req.description, truncate(JSON.stringify(req.input, null, 2), 3000)].filter(Boolean).join('\n\n')
+    const q: Omit<Question, 'id'> = {
+      sessionId: sid, taskId: s?.taskId ?? null, repoId: s?.repoId ?? null, kind, toolName: req.toolName, requestId: req.requestId,
+      input: req.input, context, createdAt: now(), status: 'pending', answer: null, resolvedAt: null,
+    }
+    let id: Id
+    try {
+      id = this.store.insertQuestion(q)
+    } catch {
+      // Without a stored question nobody could answer; reject so the session isn't stuck.
+      live.proc.send(claude.deny(req.requestId, 'Craft Pilot could not record this request.'))
+      return
+    }
+    this.state.questions.unshift({ ...q, id })
+    live.pending.set(req.requestId, id)
+    this.updateSession(sid, (x) => (x.status = 'waiting'))
+    this.setSegment(sid, kind === 'question' ? 'Waiting: question' : kind === 'plan' ? 'Waiting: plan approval' : `Waiting: ${req.toolName}`, 'blocked')
+    if (s?.taskId != null) this.setTaskStatus(s.taskId, 'blocked', 'Waiting for input')
+    const what = kind === 'question' ? 'has a question' : kind === 'plan' ? 'wants a plan approved' : `asks to run ${summary}`
+    this.log('question', 'warning', `${s?.title ?? 'A session'} ${what}`, this.sessionRefs(sid))
+    this.notify('Claude needs your input', `${s?.title ?? ''} ${truncate(what, 120)}`)
+  }
+
+  private answer(questionId: Id, answer: Answer) {
+    const q = this.state.questions.find((x) => x.id === questionId && x.status === 'pending')
+    if (!q) return
+    const line =
+      answer.kind === 'allow' ? claude.allow(q.requestId, q.input)
+      : answer.kind === 'deny' ? claude.deny(q.requestId, answer.message.trim() || 'The developer declined this action.')
+      : claude.allow(q.requestId, claude.withAnswers(q.input, answer.answers))
+    const live = this.live.get(q.sessionId)
+    const t = now()
+    if (!live || !live.pending.delete(q.requestId)) {
+      this.resolveQuestion(q, 'expired', null, t)
+      return this.log('question', 'warning', 'That session has ended; the answer could not be delivered')
+    }
+    live.proc.send(line)
+    const text =
+      answer.kind === 'allow' ? 'Allowed'
+      : answer.kind === 'deny' ? (answer.message.trim() ? `Denied: ${answer.message.trim()}` : 'Denied')
+      : answer.answers.map(([qq, a]) => `${qq} → ${a}`).join('\n')
+    this.resolveQuestion(q, 'answered', text, t)
+    if (live.pending.size === 0) {
+      this.updateSession(q.sessionId, (s) => (s.status = 'working'))
+      this.setSegment(q.sessionId, 'Continuing', 'running')
+      if (q.taskId != null) this.setTaskStatus(q.taskId, 'running', 'Input received')
+    }
+    this.log('decision', 'info', `${q.kind === 'plan' ? 'Plan' : q.kind === 'question' ? 'Question' : 'Permission'}: ${truncate(text, 140)}`, this.sessionRefs(q.sessionId))
+  }
+
+  private resolveQuestion(q: Question, status: QuestionStatus, answer: string | null, at: number) {
+    q.status = status
+    q.answer = answer
+    q.resolvedAt = at
+    this.store.updateQuestion(q)
+    this.changed()
+  }
+
+  private onResult(sid: string, live: Live, r: claude.TurnResult) {
+    live.unanswered = Math.max(0, live.unanswered - 1)
+    live.turnOk = !r.isError
+    live.lastResult = r.result
+    // One turn per process: EOF lets the CLI exit cleanly; follow-ups resume the session.
+    if (live.unanswered === 0 && live.pending.size === 0) live.proc.closeStdin()
+    const s = this.updateSession(sid, (x) => {
+      x.costUsd = live.base.cost + r.totalCostUsd
+      x.inputTokens = live.base.input + r.inputTokens
+      x.outputTokens = live.base.output + r.outputTokens
+      x.turns = live.base.turns + r.numTurns
+      x.lastActivity = now()
+    })
+    const text = r.result?.trim() ? r.result : r.isError ? `Turn ended with an error (${r.subtype})` : 'Turn finished'
+    this.addEntry(sid, 'result', null, text, r.isError)
+    if (s?.taskId != null && r.result?.trim()) this.updateTask(s.taskId, (t) => (t.result = r.result))
+  }
+
+  private onExit(sid: string, code: number | null) {
+    const live = this.live.get(sid)
+    if (!live) return
+    this.live.delete(sid)
+    const t = now()
+    for (const qid of live.pending.values()) {
+      const q = this.state.questions.find((x) => x.id === qid)
+      if (q) this.resolveQuestion(q, 'expired', null, t)
+    }
+    const stderr = live.stderr.slice(-6).join('\n')
+    let status: SessionStatus
+    let segState: SegmentState
+    let taskStatus: TaskStatus
+    let error: string | null = null
+    if (live.stop === 'pause' || live.stop === 'user') [status, segState, taskStatus] = ['stopped', 'paused', 'paused']
+    else if (live.stop === 'cancel') [status, segState, taskStatus] = ['stopped', 'paused', 'cancelled']
+    else if (live.stop === 'timeLimit') {
+      ;[status, segState, taskStatus] = ['failed', 'failed', 'failed']
+      error = 'Session exceeded the configured time limit'
+    } else if (live.turnOk === true) [status, segState, taskStatus] = ['ended', 'completed', 'completed']
+    else if (live.turnOk === false) {
+      ;[status, segState, taskStatus] = ['failed', 'failed', 'failed']
+      error = live.lastResult?.trim() || 'The turn ended with an error'
+    } else {
+      ;[status, segState, taskStatus] = ['failed', 'failed', 'failed']
+      error = `Claude Code exited before finishing (exit code ${code ?? 'unknown'})${stderr ? `:\n${stderr}` : ''}`
+    }
+    if (live.segment) this.closeSegment(live.segment.id, t, segState)
+    if (error) this.addEntry(sid, 'error', null, error, true)
+    const s = this.updateSession(sid, (x) => {
+      x.status = status
+      x.endedAt = t
+      x.error = error
+      x.pid = null
+    })
+    this.state.stalled = this.state.stalled.filter((x) => x !== sid)
+    delete this.state.resources.perSession[sid]
+    if (!s) return
+    const refs = this.sessionRefs(sid)
+    // Only a session that currently owns its task decides the task's outcome.
+    const owner = s.taskId != null && isActive(this.task(s.taskId)?.status ?? 'draft')
+    if (owner && s.taskId != null) {
+      this.setTaskStatus(s.taskId, taskStatus, truncate(error ?? SESSION_STATUS_LABEL[status], 300))
+      if (error) this.updateTask(s.taskId, (x) => (x.error = error))
+    }
+    if (status === 'ended') {
+      this.log('session', 'success', `Session finished: ${s.title}`, refs)
+      if (s.taskId != null) this.notify('Task finished', s.title)
+    } else if (status === 'failed') {
+      this.log('session', 'error', `Session failed: ${s.title} — ${truncate(error ?? '', 200)}`, refs)
+      this.notify('Session failed', `${s.title}: ${truncate(error ?? '', 120)}`)
+    } else this.log('session', 'info', `Session stopped: ${s.title}`, refs)
+    this.schedule()
+  }
+
+  /** Interrupt + EOF; kill (with child processes) if it hasn't exited after 5 s. */
+  private stopSession(sid: string, reason: StopReason) {
+    const live = this.live.get(sid)
+    if (!live) return
+    live.stop = reason
+    live.proc.send(claude.interrupt(`stop-${live.generation}`))
+    live.proc.closeStdin()
+    const gen = live.generation
+    setTimeout(() => {
+      const l = this.live.get(sid)
+      if (l && l.generation === gen) l.proc.kill()
+    }, 5000)
+    if (reason === 'user') this.log('manual', 'info', 'Stopped a session', this.sessionRefs(sid))
+  }
+
+  /** Follow-up instruction; resumes the Claude conversation if its process has ended. */
+  private sendMessage(sid: string, text: string) {
+    if (!text.trim()) return
+    const live = this.live.get(sid)
+    if (live) {
+      if (live.proc.stdinIsOpen) {
+        live.proc.send(claude.userMessage(text))
+        live.unanswered++
+        this.addEntry(sid, 'user', null, text, false)
+      } else this.log('session', 'warning', 'That session is finishing its turn; send again in a moment')
+      return
+    }
+    const s = this.session(sid)
+    if (!s) return
+    try {
+      this.launch({ sessionId: s.id, resume: true, taskId: s.taskId, repoId: s.repoId, cwd: s.cwd, title: s.title, message: text, workflow: null, branch: null })
+    } catch (e) {
+      this.log('error', 'error', `Could not resume ${s.title}: ${(e as Error).message}`)
+    }
+  }
+
+  private startAdhocSession(repoId: Id | null, title: string, prompt: string, workflow: string | null, useWorktree: boolean) {
+    if (!prompt.trim()) return
+    const name = title.trim() || truncate(prompt.split('\n')[0], 60)
+    // A worktree-backed ad-hoc session is an approved task, so it gets the same isolation.
+    if (useWorktree && repoId != null) {
+      const id = this.createTask({ title: name, description: prompt, repoId, workflow, priority: 2, source: 'manual', sourceNumber: null, sourceUrl: null, approved: true, dependsOn: [] })
+      // Explicit "start now": jump the queue even when all slots are busy.
+      if (id != null && this.task(id)?.status === 'queued') this.launchTask(id)
+      return
+    }
+    try {
+      this.launch({
+        sessionId: randomUUID(), resume: false, taskId: null, repoId, cwd: this.repo(repoId)?.path ?? (process.env.USERPROFILE || process.env.HOME || '.'),
+        title: name, message: prompt, workflow, branch: null,
+      })
+    } catch (e) {
+      this.log('error', 'error', `Could not start session: ${(e as Error).message}`)
+    }
+  }
+
+  /** Stall detection and time limits; runs every tick. */
+  private checkLiveSessions() {
+    const s = this.state.settings
+    const t = now()
+    for (const [sid, live] of this.live) {
+      const sess = this.session(sid)
+      if (!sess) continue
+      const stallMs = s.stallMinutes * 60_000
+      if (stallMs > 0 && sess.status === 'working' && t - sess.lastActivity > stallMs && !this.state.stalled.includes(sid)) {
+        this.state.stalled.push(sid)
+        const msg = `${sess.title} has produced no output for ${s.stallMinutes} min — it may be stalled`
+        this.log('session', 'warning', msg, this.sessionRefs(sid))
+        this.notify('Session may be stalled', msg)
+      }
+      const limitMs = s.maxSessionMinutes * 60_000
+      if (limitMs > 0 && live.stop == null && t - live.started > limitMs) this.stopSession(sid, 'timeLimit')
+    }
+  }
+
+  // ----- repositories -------------------------------------------------------------------
+
+  private async addRepo(p: string, projectId: Id | null) {
+    let info: RepoInfo
+    try {
+      info = await git.inspect(p)
+    } catch (e) {
+      return this.log('error', 'error', `Could not add ${p}: ${(e as Error).message}`)
+    }
+    const root = path.normalize(info.root)
+    if (this.state.repos.some((r) => git.samePath(r.path, root))) return this.log('system', 'warning', `${root} is already registered`)
+    const repo = this.store.insertRepo({ projectId, name: path.basename(root), path: root, github: info.github, defaultBranch: info.defaultBranch, createdAt: now() })
+    this.state.repos = [...this.state.repos, repo].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
+    this.state.repoInfo[repo.id] = { status: 'ready', value: info }
+    this.log('system', 'success', `Registered repository ${repo.name}`, { repo: repo.id })
+    this.refreshGithub(repo.id)
+  }
+
+  private inspectRepo(id: Id) {
+    const repo = this.repo(id)
+    if (!repo) return
+    this.state.repoInfo[id] ??= { status: 'loading' }
+    git.inspect(repo.path).then(
+      (info) => {
+        if (repo.github !== info.github || repo.defaultBranch !== info.defaultBranch) {
+          repo.github = info.github
+          repo.defaultBranch = info.defaultBranch
+          this.store.updateRepo(repo)
+        }
+        this.state.repoInfo[id] = { status: 'ready', value: info }
+        this.changed()
+      },
+      (e: Error) => {
+        this.state.repoInfo[id] = { status: 'failed', error: e.message }
+        this.changed()
+      },
+    )
+  }
+
+  private removeRepo(id: Id) {
+    const busy = this.state.tasks.some((t) => t.repoId === id && (isActive(t.status) || this.preparing.has(t.id)))
+    if (busy) return this.log('system', 'warning', "Stop this repository's running tasks before removing it")
+    const repo = this.repo(id)
+    if (!repo) return
+    this.store.deleteRepo(id)
+    this.state.repos = this.state.repos.filter((r) => r.id !== id)
+    delete this.state.repoInfo[id]
+    delete this.state.github[id]
+    this.state.rules = this.state.rules.filter((r) => r.repoId !== id)
+    for (const t of this.state.tasks) if (t.repoId === id) t.repoId = null
+    this.log('manual', 'info', `Removed repository ${repo.name} (files on disk untouched)`)
+  }
+
+  private async removeWorktree(repoId: Id, wtPath: string, force: boolean) {
+    const inUse =
+      this.state.sessions.some((s) => isLive(s.status) && git.samePath(s.cwd, wtPath)) ||
+      this.state.tasks.some((t) => (isActive(t.status) || this.preparing.has(t.id)) && t.worktree != null && git.samePath(t.worktree, wtPath))
+    if (inUse) return this.log('git', 'warning', 'That worktree is in use by a running session')
+    const repo = this.repo(repoId)
+    if (!repo || git.samePath(repo.path, wtPath)) return // never remove the main checkout
+    const log: git.GitRun[] = []
+    try {
+      await git.removeWorktree(repo.path, wtPath, force, log)
+      // Forget worktree paths that no longer exist so a retry creates a fresh one.
+      for (const t of this.state.tasks) if (t.worktree && !fs.existsSync(t.worktree)) this.updateTask(t.id, (x) => (x.worktree = null))
+      this.log('git', 'success', `Removed worktree ${wtPath}`, { repo: repoId })
+    } catch (e) {
+      this.log('git', 'error', `Remove worktree ${wtPath} failed: ${(e as Error).message}`, { repo: repoId })
+    }
+    this.audit(repoId, 'app', log)
+    this.inspectRepo(repoId)
+  }
+
+  // ----- rules --------------------------------------------------------------------------
+
+  private saveRule(id: Id, name: string, enabled: boolean, body: string, note: string) {
+    this.store.updateRuleMeta(id, name.trim() || 'Untitled rule', enabled)
+    const rule = this.store.saveRuleBody(id, body, note.trim() || 'Edited')
+    this.state.rules = this.state.rules.map((r) => (r.id === id ? rule : r))
+    if (this.state.ruleVersions[id]) this.state.ruleVersions[id] = this.store.ruleVersions(id)
+    this.changed()
+  }
+
+  private upsertImportedRule(scope: RuleScope, repoId: Id | null, workflow: string | null, name: string, body: string, enabled: boolean) {
+    const existing = this.state.rules.find((r) => r.scope === scope && r.repoId === repoId && r.workflow === workflow && r.name === name)
+    if (existing) return this.saveRule(existing.id, name, existing.enabled, body, 'Re-imported')
+    const rule = this.store.insertRule(scope, repoId, workflow, name, body, 'Imported')
+    if (!enabled) {
+      this.store.updateRuleMeta(rule.id, rule.name, false)
+      rule.enabled = false
+    }
+    this.state.rules.push(rule)
+    this.changed()
+  }
+
+  private importRepoRules(repoId: Id) {
+    const repo = this.repo(repoId)
+    if (!repo) return
+    const imported: string[] = []
+    for (const file of RULE_FILES) {
+      let body: string
+      try {
+        body = fs.readFileSync(path.join(repo.path, file), 'utf8')
+      } catch {
+        continue
+      }
+      if (!body.trim()) continue
+      // Claude Code already loads CLAUDE.md from the worktree; keep this copy off by default.
+      this.upsertImportedRule('repo', repoId, null, `Imported: ${file}`, body, file !== 'CLAUDE.md')
+      imported.push(file)
+    }
+    if (imported.length) this.log('system', 'success', `Imported ${imported.join(', ')} into ${repo.name} rules`, { repo: repoId })
+    else this.log('system', 'warning', `No CLAUDE.md, AGENTS.md or similar files found in ${repo.name}`, { repo: repoId })
+  }
+
+  private importRuleFile(file: string, scope: RuleScope, repoId: Id | null, workflow: string | null) {
+    try {
+      this.upsertImportedRule(scope, repoId, workflow, `Imported: ${path.basename(file)}`, fs.readFileSync(file, 'utf8'), true)
+      this.log('system', 'success', `Imported rule from ${path.basename(file)}`)
+    } catch (e) {
+      this.log('error', 'error', `Could not read ${file}: ${(e as Error).message}`)
+    }
+  }
+
+  private addWorkflow(name: string, description: string) {
+    const n = name.trim()
+    if (!n) return
+    const key = slugify(n, 40)
+    if (this.state.workflows.some((w) => w.key === key)) return this.log('system', 'warning', `A workflow with key \`${key}\` already exists`)
+    const wf = { key, name: n, description }
+    this.store.upsertWorkflow(wf)
+    this.state.workflows.push(wf)
+    this.state.rules.push(this.store.insertRule('workflow', null, key, `${n} directives`, '', 'Created'))
+    this.changed()
+  }
+
+  // ----- GitHub -------------------------------------------------------------------------
+
+  private refreshGithub(only: Id | null) {
+    for (const repo of this.state.repos) {
+      if ((only != null && repo.id !== only) || !repo.github || this.state.github[repo.id]?.loading) continue
+      const slug = repo.github
+      const g = (this.state.github[repo.id] ??= { issues: [], prs: [], loading: false, error: null, fetchedAt: null })
+      g.loading = true
+      this.changed()
+      void Promise.allSettled([github.listIssues(slug), github.listPrs(slug)]).then(([issues, prs]) => this.onGithubFetched(repo.id, issues, prs))
+    }
+  }
+
+  private autoRefreshGithub() {
+    const minutes = this.state.settings.githubRefreshMinutes
+    if (!minutes) return
+    const cutoff = now() - minutes * 60_000
+    for (const r of this.state.repos) {
+      const g = this.state.github[r.id]
+      if (r.github && (!g || (!g.loading && (g.fetchedAt ?? 0) < cutoff))) this.refreshGithub(r.id)
+    }
+  }
+
+  private onGithubFetched(repoId: Id, issues: PromiseSettledResult<Issue[]>, prs: PromiseSettledResult<PullRequest[]>) {
+    const g = this.state.github[repoId]
+    if (!g) return
+    const errors = [issues, prs].filter((r): r is PromiseRejectedResult => r.status === 'rejected').map((r) => (r.reason as Error).message)
+    g.loading = false
+    g.error = errors[0] ?? null
+    if (issues.status === 'fulfilled') g.issues = issues.value
+    if (prs.status === 'fulfilled') {
+      g.prs = prs.value
+      // Report CI / review / conflict changes on PRs seen before.
+      for (const pr of prs.value) {
+        const sum = summarizeChecks(pr.statusCheckRollup)
+        const total = sum.passed + sum.failed + sum.pending
+        const checks = sum.failed ? 'checks failing' : sum.pending ? 'checks running' : total ? 'checks passing' : 'no checks'
+        const review = (pr.reviewDecision || 'no review').toLowerCase().replace(/_/g, ' ')
+        const key = `${checks}, ${review}${hasConflicts(pr) ? ', has conflicts' : ''}`
+        const k = prKey(repoId, pr.number)
+        const old = this.prState.get(k)
+        this.prState.set(k, key)
+        if (old && old !== key) {
+          this.log('github', sum.failed || hasConflicts(pr) ? 'warning' : 'info', `PR #${pr.number} ${truncate(pr.title, 60)}: ${key}`, { repo: repoId })
+        }
+      }
+    }
+    g.fetchedAt = now()
+    this.changed()
+  }
+
+  private async loadPrDetail(repoId: Id, n: number) {
+    const slug = this.repo(repoId)?.github
+    if (!slug) return
+    const k = prKey(repoId, n)
+    this.state.prDetails[k] = { status: 'loading' }
+    this.changed()
+    try {
+      this.state.prDetails[k] = { status: 'ready', value: await github.prDetail(slug, n) }
+    } catch (e) {
+      this.state.prDetails[k] = { status: 'failed', error: (e as Error).message }
+    }
+    this.changed()
+  }
+
+  private importFromGithub(repoId: Id, n: number, isPr: boolean, workflow: string | null, startNow: boolean) {
+    const g = this.state.github[repoId]
+    const item = isPr ? g?.prs.find((p) => p.number === n) : g?.issues.find((i) => i.number === n)
+    if (!item) return
+    this.createTask({
+      title: `#${n} ${item.title}`, description: item.body, repoId, workflow, priority: 1, source: isPr ? 'pr' : 'issue',
+      sourceNumber: n, sourceUrl: item.url, approved: startNow, dependsOn: [],
+    })
+  }
+
+  private async githubWrite(repoId: Id, op: WriteOp) {
+    const repo = this.repo(repoId)
+    if (!repo?.github) return
+    const what = describeWriteOp(op)
+    if (this.state.githubWrites.includes(what)) return
+    this.state.githubWrites.push(what)
+    this.changed()
+    let out: string
+    let ok = true
+    try {
+      out = await github.execute(repo.github, op)
+    } catch (e) {
+      ok = false
+      out = (e as Error).message
+    }
+    this.state.githubWrites = this.state.githubWrites.filter((w) => w !== what)
+    // Bodies can be long; the audit keeps the command shape, not the full text.
+    const command = `gh ${writeOpArgs(op, repo.github).map((a) => truncate(a, 60)).join(' ')}`
+    this.pushAudit({ at: now(), repoId, actor: 'app', command, cwd: repo.path, exitCode: ok ? 0 : 1, output: truncate(out, 2000) })
+    this.log('github', ok ? 'success' : 'error', ok ? `${what} on ${repo.github}` : `${what} failed: ${out}`, { repo: repoId })
+    this.refreshGithub(repoId)
+  }
+}
+
+const clampPriority = (p: number) => Math.max(0, Math.min(3, Math.round(p)))

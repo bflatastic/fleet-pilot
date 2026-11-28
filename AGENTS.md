@@ -4,53 +4,55 @@ Guidance for AI coding agents (Claude Code, Codex, …) working on Craft Pilot i
 
 ## Project
 
-Native Windows desktop app in Rust (egui/eframe 0.37, Tokio, SQLite via rusqlite) that orchestrates
-Claude Code sessions, tasks, git worktrees and GitHub issues/PRs. Read `docs/ARCHITECTURE.md`
-first, and `docs/CLAUDE_CODE_INTEGRATION.md` before touching `cp-claude` or session logic.
+Electron desktop app in TypeScript: a React + Tailwind CSS + daisyUI renderer, and an engine in
+the main process (Node child processes for `claude`, `git`, `gh`; SQLite via `node:sqlite`). It
+orchestrates Claude Code sessions, tasks, git worktrees and GitHub issues/PRs. Read
+`docs/ARCHITECTURE.md` first, and `docs/CLAUDE_CODE_INTEGRATION.md` before touching
+`src/main/engine/claude.ts` or session logic in `engine.ts`.
 
 ## Commands
 
 ```
-cargo build                          # builds the app (default member)
-cargo run                            # runs Craft Pilot (debug)
-cargo test --workspace               # all unit + integration tests
-cargo clippy --workspace --all-targets
-cargo fmt --all
-cargo build --release                # optimized build: target/release/craft-pilot.exe
+npm install
+npm run dev          # Electron with hot reload
+npm test             # Vitest: core, integrations, end-to-end engine
+npm run typecheck    # tsc for main/preload/shared and renderer
+npm run build        # production bundles in out/
+npm run dist         # Windows installer in dist/
 ```
 
 Set `CRAFT_PILOT_DATA=<dir>` to run against a throwaway database and worktree folder.
 
-## Layout and boundaries
+## Boundaries
 
-- `cp-core`: pure logic only (no I/O). Put queue/rule/status logic here, with tests.
-- `cp-store`: SQL only. Add schema changes as a new migration step (bump `user_version`); never
-  edit an existing migration.
-- `cp-claude`, `cp-git`, `cp-github`, `cp-monitor`: thin wrappers over external tools. Every
-  child process uses `cp_core::sys::hide_window`.
-- `cp-engine`: the only place that mutates state. All mutations go through the actor
-  (`Engine::mutate`) and are persisted before they are shown. Slow work goes in `spawn_blocking`
-  and reports back via `Msg`.
-- `craft-pilot`: UI only. Pages read `AppState` and push `Command`s through `Ctx`; they never call
-  the store, git or gh directly.
+- `src/shared`: types and pure logic used by both processes. No Node or DOM APIs.
+- `src/main/engine`: the only place that mutates state. Persist first (`Store`), then update
+  `state` and call `changed()`. Slow work stays async; never block the event loop.
+- `src/main/engine/store.ts`: SQL only. Schema changes go in a new migration step (bump
+  `user_version`); never edit an existing one. Keep the schema compatible with existing databases.
+- `src/renderer`: UI only. Pages read `AppState` and call `send(Command)`; they never reach Node.
+- `src/preload`: the typed bridge. Add a channel there and in `shared/api.ts` together.
 
-## Conventions
+## UI conventions
 
-- Reuse the design system: `theme.rs` tokens and the `widgets.rs` components (`card`, `pill`,
-  `list_row`, `split_row`, `primary_button`, `empty_state`, …). No raw colours or ad-hoc styling
-  in pages.
+- Use daisyUI components and the shared building blocks in `components/ui.tsx` (`Badge`,
+  `Card`, `Row`, `SplitView`, `EmptyState`, `Banner`, `Segmented`, …). No ad-hoc colours: use
+  theme tokens (`primary`, `base-*`, `text-base-content/60`, …) so both themes work.
 - Every list needs empty, loading and error states.
-- GitHub writes and destructive git operations need a confirmation dialog (`Ctx::confirm` or
-  `Dialog::Github`).
-- Never add a webview, Electron, or a network service dependency.
-- Keep frames cheap: no blocking calls, no per-frame allocations of large collections, no locks
-  held outside the frame's read guard.
-- Test new core logic. Engine behaviour is covered end-to-end by `crates/cp-engine/tests/engine.rs`
-  with the fake CLI in `tests/support/fake_claude.rs`; extend the fake when you add protocol
-  handling.
+- GitHub writes and destructive git operations need a confirmation dialog (`confirmThen` or a
+  `Dialog`).
+- Keep renders cheap: derive with `useMemo` when lists are large, and don't add effects that
+  could be plain derivations.
+
+## Tests
+
+- Test new pure logic in `tests/core.test.ts`. Integration behaviour (git, store, protocol) goes
+  in `tests/integrations.test.ts`.
+- Engine behaviour is covered end-to-end by `tests/engine.test.ts` against `tests/fake-claude.mjs`;
+  extend the fake when you add protocol handling.
 
 ## Git
 
 - Never commit directly to `main`. Work on a branch and open a PR.
-- Don't merge PRs; the maintainer does.
+- Land your own PR (squash) once the tests, typecheck and build pass and nothing crashes.
 - Don't rewrite published history or force-push shared branches.

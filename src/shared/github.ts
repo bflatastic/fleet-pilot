@@ -1,0 +1,143 @@
+// GitHub data as returned by `gh ... --json` (camelCase fields), plus pure helpers.
+
+export interface Login {
+  login: string
+}
+export interface Label {
+  name: string
+  color: string
+}
+
+export interface Issue {
+  number: number
+  title: string
+  body: string
+  state: string
+  url: string
+  author: Login | null
+  labels: Label[]
+  assignees: Login[]
+  updatedAt: string
+  createdAt: string
+}
+
+/** A CI check: GitHub Actions `CheckRun` or commit `StatusContext`. */
+export interface Check {
+  name?: string | null
+  context?: string | null
+  workflowName?: string | null
+  status?: string | null
+  conclusion?: string | null
+  state?: string | null
+  detailsUrl?: string | null
+  targetUrl?: string | null
+}
+
+export interface PullRequest {
+  number: number
+  title: string
+  body: string
+  url: string
+  author: Login | null
+  labels: Label[]
+  headRefName: string
+  baseRefName: string
+  isDraft: boolean
+  /** MERGEABLE, CONFLICTING or UNKNOWN. */
+  mergeable: string
+  reviewDecision: string | null
+  statusCheckRollup: Check[] | null
+  additions: number
+  deletions: number
+  changedFiles: number
+  updatedAt: string
+}
+
+export interface PrDetail {
+  files: { path: string; additions: number; deletions: number }[]
+  reviews: { author: Login | null; state: string; submittedAt: string | null; body: string }[]
+  closingIssuesReferences: { number: number; title?: string | null; url?: string | null }[]
+  mergeStateStatus: string
+  statusCheckRollup: Check[] | null
+}
+
+export type CheckState = 'passed' | 'failed' | 'pending'
+
+export function checkState(c: Check): CheckState {
+  const v = (c.conclusion || c.state || '').toUpperCase()
+  if (['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(v)) return 'passed'
+  if (['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE'].includes(v)) return 'failed'
+  return 'pending'
+}
+
+export function checkLabel(c: Check): string {
+  const name = c.name || c.context || 'check'
+  return c.workflowName && c.workflowName !== name ? `${c.workflowName} / ${name}` : name
+}
+
+export const checkUrl = (c: Check) => c.detailsUrl || c.targetUrl || null
+
+export interface CheckSummary {
+  passed: number
+  failed: number
+  pending: number
+}
+
+export function summarizeChecks(checks: Check[] | null | undefined): CheckSummary {
+  const s = { passed: 0, failed: 0, pending: 0 }
+  for (const c of checks ?? []) s[checkState(c)]++
+  return s
+}
+
+export const hasConflicts = (pr: PullRequest) => pr.mergeable?.toUpperCase() === 'CONFLICTING'
+
+export type MergeMethod = 'squash' | 'merge' | 'rebase'
+export const MERGE_METHOD_LABEL: Record<MergeMethod, string> = {
+  squash: 'Squash and merge',
+  merge: 'Merge commit',
+  rebase: 'Rebase and merge',
+}
+
+/** A GitHub write. Only sent after the developer confirmed it in the UI. */
+export type WriteOp =
+  | { kind: 'merge'; number: number; method: MergeMethod; deleteBranch: boolean }
+  | { kind: 'approve'; number: number; body: string }
+  | { kind: 'closePr'; number: number; comment: string }
+  | { kind: 'closeIssue'; number: number; comment: string }
+  | { kind: 'comment'; number: number; isPr: boolean; body: string }
+
+export function writeOpArgs(op: WriteOp, repo: string): string[] {
+  const n = String(op.number)
+  let a: string[]
+  switch (op.kind) {
+    case 'merge':
+      a = ['pr', 'merge', n, `--${op.method}`, ...(op.deleteBranch ? ['--delete-branch'] : [])]
+      break
+    case 'approve':
+      a = ['pr', 'review', n, '--approve', ...(op.body.trim() ? ['--body', op.body] : [])]
+      break
+    case 'closePr':
+    case 'closeIssue':
+      a = [op.kind === 'closePr' ? 'pr' : 'issue', 'close', n, ...(op.comment.trim() ? ['--comment', op.comment] : [])]
+      break
+    case 'comment':
+      a = [op.isPr ? 'pr' : 'issue', 'comment', n, '--body', op.body]
+      break
+  }
+  return [...a, '--repo', repo]
+}
+
+export function describeWriteOp(op: WriteOp): string {
+  switch (op.kind) {
+    case 'merge':
+      return `${MERGE_METHOD_LABEL[op.method]} PR #${op.number}`
+    case 'approve':
+      return `Approve PR #${op.number}`
+    case 'closePr':
+      return `Close PR #${op.number}`
+    case 'closeIssue':
+      return `Close issue #${op.number}`
+    case 'comment':
+      return `Comment on ${op.isPr ? 'PR' : 'issue'} #${op.number}`
+  }
+}

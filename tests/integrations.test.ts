@@ -1,0 +1,119 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+import { describe, expect, it } from 'vitest'
+
+import { buildArgs, parseLine, summarizeTool, withAnswers, allow, deny } from '../src/main/engine/claude'
+import { gitGuard } from '../src/main/engine/engine'
+import * as git from '../src/main/engine/git'
+import { treeStat, type ProcInfo } from '../src/main/engine/monitor'
+import { Store } from '../src/main/engine/store'
+import { tempRepo } from './helpers'
+
+describe('claude protocol', () => {
+  it('parses init, assistant, tool results and results', () => {
+    expect(parseLine('{"type":"system","subtype":"init","session_id":"abc","model":"m"}')).toEqual({ kind: 'init', sessionId: 'abc', model: 'm' })
+    const a = parseLine('{"type":"assistant","message":{"content":[{"type":"text","text":"hi"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]},"parent_tool_use_id":null}')
+    expect(a).toMatchObject({ kind: 'assistant', subagent: false, blocks: [{ type: 'text', text: 'hi' }, { type: 'tool_use', name: 'Bash' }] })
+    const u = parseLine('{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":[{"type":"text","text":"bad"},{"type":"image"}]}]}}')
+    expect(u).toEqual({ kind: 'tool_results', results: [{ toolUseId: 't2', content: 'bad\n[image]', isError: true }] })
+    const r = parseLine('{"type":"result","subtype":"success","is_error":false,"num_turns":3,"result":"done","total_cost_usd":0.0122,"usage":{"input_tokens":6,"cache_creation_input_tokens":100,"cache_read_input_tokens":50,"output_tokens":603}}')
+    expect(r).toMatchObject({ kind: 'result', result: { inputTokens: 156, outputTokens: 603, result: 'done', totalCostUsd: 0.0122 } })
+  })
+  it('parses permission requests and answers them', () => {
+    const p = parseLine('{"type":"control_request","request_id":"f7","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which?"}]}}}')
+    expect(p).toMatchObject({ kind: 'permission', request: { requestId: 'f7', toolName: 'AskUserQuestion' } })
+    const input = p.kind === 'permission' ? p.request.input : null
+    expect(withAnswers(input, [['Which?', 'Red']])).toMatchObject({ answers: { 'Which?': 'Red' }, questions: [{ question: 'Which?' }] })
+    expect(JSON.parse(deny('r1', 'no'))).toMatchObject({ type: 'control_response', response: { request_id: 'r1', response: { behavior: 'deny', message: 'no' } } })
+    expect(allow('r', { a: 1 })).not.toContain('\n')
+    expect(parseLine('{"type":"control_request","request_id":"x","request":{"subtype":"hook_callback"}}')).toEqual({ kind: 'other_control', requestId: 'x', subtype: 'hook_callback' })
+    expect(() => parseLine('not json')).toThrow()
+  })
+  it('builds the CLI command line', () => {
+    const a = buildArgs({ program: 'claude', cwd: '.', mode: { new: 'id-1' }, model: 'opus', permissionMode: '  ', maxBudgetUsd: 2.5, lowPriority: true })
+    expect(a.join(' ')).toContain('--session-id id-1')
+    expect(a.join(' ')).toContain('--permission-prompt-tool stdio')
+    expect(a.join(' ')).toContain('--max-budget-usd 2.50')
+    expect(a).not.toContain('--permission-mode')
+    expect(buildArgs({ program: 'claude', cwd: '.', mode: { resume: 'x' }, lowPriority: true }).join(' ')).toContain('--resume x')
+    expect(summarizeTool('Bash', { command: 'cargo test\nmore' })).toBe('Bash: cargo test')
+  })
+  it('generates the git guard from the merge policy', () => {
+    const rules = (policy: 'allow' | 'ask' | 'deny') => JSON.parse(gitGuard(policy)).permissions
+    expect([...rules('allow').deny, ...rules('allow').ask]).not.toContain('Bash(gh pr merge:*)')
+    expect(rules('ask').ask).toContain('Bash(gh pr merge:*)')
+    expect(rules('deny').deny).toContain('PowerShell(gh pr merge:*)')
+    expect(rules('allow').deny).toContain('Bash(git push origin main:*)')
+  })
+})
+
+describe('git', () => {
+  it('parses slugs and worktree listings', () => {
+    expect(git.parseGithubSlug('https://github.com/owner/repo.git')).toBe('owner/repo')
+    expect(git.parseGithubSlug('git@github.com:a/b.git')).toBe('a/b')
+    expect(git.parseGithubSlug('https://gitlab.com/a/b.git')).toBeNull()
+    const w = git.parseWorktrees('worktree C:/r\nHEAD abc\nbranch refs/heads/main\n\nworktree C:/w/1\nHEAD def\ndetached\nlocked reason\n')
+    expect(w[0].branch).toBe('main')
+    expect(w[1]).toMatchObject({ detached: true, locked: true, branch: null })
+  })
+  it('creates worktrees and never discards uncommitted work without force', async () => {
+    const repo = tempRepo()
+    const wt = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cp-wt-')), 'task-1')
+    const log: git.GitRun[] = []
+    await expect(git.createWorktree(repo, wt, 'main', 'main', 'main', log)).rejects.toThrow(/protected/)
+    await git.createWorktree(repo, wt, 'cp/1-fix', 'main', 'main', log)
+    const info = await git.inspect(repo)
+    expect(info.defaultBranch).toBe('main')
+    expect(info.worktrees).toHaveLength(2)
+    fs.writeFileSync(path.join(wt, 'b.txt'), 'wip')
+    await expect(git.removeWorktree(repo, wt, false, log)).rejects.toThrow()
+    expect(fs.existsSync(path.join(wt, 'b.txt'))).toBe(true)
+    await git.removeWorktree(repo, wt, true, log)
+    expect(fs.existsSync(wt)).toBe(false)
+    await git.createWorktree(repo, wt, 'cp/1-fix', 'main', 'main', log)
+    expect(log.some((r) => r.code !== 0)).toBe(true)
+  })
+})
+
+describe('monitor', () => {
+  it('sums process trees and survives pid cycles', () => {
+    const procs: ProcInfo[] = [[1, null, 1, 10], [2, 1, 2, 20], [3, 2, 3, 30], [4, null, 50, 500]]
+    expect(treeStat(procs, 1)).toEqual({ cpu: 6, memory: 60, processes: 3 })
+    expect(treeStat([[1, 2, 1, 1], [2, 1, 1, 1]], 1).processes).toBe(2)
+  })
+})
+
+describe('store', () => {
+  it('seeds workflows and the git safety rule', () => {
+    const s = new Store()
+    expect(s.workflows().map((w) => w.key)).toContain('pr-review')
+    const rules = s.rules()
+    expect(rules.some((r) => r.scope === 'global' && r.body.includes('main'))).toBe(true)
+    expect(rules.filter((r) => r.scope === 'workflow')).toHaveLength(s.workflows().length)
+  })
+  it('versions rules only when they change', () => {
+    const s = new Store()
+    const r = s.insertRule('global', null, null, 'Style', 'v1', 'created')
+    expect(s.saveRuleBody(r.id, 'v1', 'noop').version).toBe(1)
+    expect(s.saveRuleBody(r.id, 'v2', 'edit').version).toBe(2)
+    expect(s.ruleVersions(r.id).map((v) => v.version)).toEqual([2, 1])
+  })
+  it('recovers live sessions and fills new settings with defaults', () => {
+    const s = new Store()
+    s.upsertSession({
+      id: 'abc', taskId: null, repoId: null, title: 't', cwd: '.', model: '', status: 'working', startedAt: 1, endedAt: null, lastActivity: 1,
+      costUsd: 0.5, inputTokens: 1, outputTokens: 2, turns: 1, instructions: '', rulesUsed: [{ ruleId: 1, version: 3, name: 'x' }], pid: 42, error: null,
+    })
+    expect(s.recoverAfterRestart()).toBe(1)
+    expect(s.sessions(10)[0]).toMatchObject({ status: 'stopped', rulesUsed: [{ version: 3 }] })
+    expect(s.settings().mergePolicy).toBe('allow')
+    // Databases from the Rust app: snake_case settings and rule refs.
+    s.saveSettings({ max_concurrent: 3, theme: 'light', bogus: 1 } as never)
+    expect(s.settings()).toMatchObject({ maxConcurrent: 3, theme: 'light', stallMinutes: 10 })
+    expect('bogus' in s.settings()).toBe(false)
+    s.saveSettings({ ...s.settings(), maxConcurrent: 4 })
+    expect(s.settings().maxConcurrent).toBe(4)
+  })
+})

@@ -1,0 +1,187 @@
+import { CircleCheck, CircleX, FolderGit2, GitPullRequest, Inbox, ListTodo, Plus, SquareTerminal } from 'lucide-react'
+
+import type { AppState } from '../../../shared/api'
+import { summarizeChecks } from '../../../shared/github'
+import { isLive, questionSummary } from '../../../shared/model'
+import { ActivityRow } from './Activity'
+import { CheckIcon } from './Github'
+import { Badge, Banner, Card, Dot, EmptyState, PageHeader, Row, SESSION_TONE, Sparkline, Spinner, Stat } from '../components/ui'
+import { ago, bytes, duration, startOfToday } from '../lib/format'
+import { go, openDialog, openGithub, openSession, openTask, send } from '../lib/store'
+
+function greeting() {
+  const h = new Date().getHours()
+  return `${h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'}. Here's what your agents are up to.`
+}
+
+export function EnvironmentBanners({ s }: { s: AppState }) {
+  const items = [
+    s.env.claude?.ok === false && <Banner key="c" tone="error">Claude Code CLI unavailable: {s.env.claude.detail}</Banner>,
+    s.env.gh?.ok === false && <Banner key="g" tone="warning">GitHub CLI not ready ({s.env.gh.detail}). Run `gh auth login` to see issues and pull requests.</Banner>,
+    s.env.git?.ok === false && <Banner key="t" tone="error">Git unavailable: {s.env.git.detail}</Banner>,
+    s.settings.schedulerPaused && (
+      <Banner key="p" tone="info" action={<button className="btn btn-xs btn-ghost" onClick={() => send({ type: 'setSchedulerPaused', paused: false })}>Resume</button>}>
+        The queue is paused. Running sessions continue, but no new tasks start.
+      </Banner>
+    ),
+  ].filter(Boolean)
+  return items.length ? <div className="mb-5 space-y-2">{items}</div> : null
+}
+
+export function OverviewPage({ s }: { s: AppState }) {
+  const today = startOfToday()
+  const live = s.sessions.filter((x) => isLive(x.status))
+  const pending = s.questions.filter((q) => q.status === 'pending')
+  const queued = s.tasks.filter((t) => t.status === 'queued' || t.status === 'draft').length
+  const drafts = s.tasks.filter((t) => t.status === 'draft').length
+  const doneToday = s.tasks.filter((t) => t.status === 'completed' && (t.finishedAt ?? 0) >= today).length
+  const failed = s.tasks.filter((t) => t.status === 'failed')
+  const prs = Object.entries(s.github).flatMap(([rid, g]) => g.prs.map((pr) => ({ rid: Number(rid), pr })))
+  const r = s.resources
+
+  return (
+    <div className="scroll-thin -mr-4 flex-1 overflow-y-auto pr-4">
+      <PageHeader
+        title="Overview"
+        subtitle={greeting()}
+        actions={
+          <>
+            <button className="btn btn-sm" onClick={() => openDialog({ kind: 'newSession' })}>
+              <SquareTerminal size={15} /> New session
+            </button>
+            <button className="btn btn-sm btn-primary" onClick={() => openDialog({ kind: 'newTask' })}>
+              <Plus size={15} /> New task
+            </button>
+          </>
+        }
+      />
+      <EnvironmentBanners s={s} />
+      {!s.repos.length ? (
+        <div className="surface">
+          <EmptyState
+            icon={FolderGit2}
+            title="Register your first repository"
+            body="Craft Pilot works on local Git checkouts. Add one to import its issues and pull requests and run Claude Code sessions in isolated worktrees."
+            action={
+              <button className="btn btn-primary btn-sm" onClick={() => go('repos')}>
+                <Plus size={15} /> Add repository
+              </button>
+            }
+          />
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 2xl:grid-cols-6">
+            <Stat icon={SquareTerminal} label="Active sessions" value={live.length} sub={`of ${s.settings.maxConcurrent} slots`} tone="primary" onClick={() => go('sessions')} />
+            <Stat icon={Inbox} label="Needs your input" value={pending.length} sub={pending.length ? 'waiting on you' : 'all clear'} tone="warning" onClick={() => go('inbox')} />
+            <Stat icon={ListTodo} label="Queued" value={queued} sub={drafts ? `${drafts} awaiting approval` : ''} tone="info" onClick={() => go('tasks')} />
+            <Stat icon={CircleCheck} label="Completed today" value={doneToday} tone="success" onClick={() => go('tasks')} />
+            <Stat icon={CircleX} label="Failed" value={failed.length} sub={failed.length ? 'retry from Tasks' : ''} tone="error" onClick={() => go('tasks')} />
+            <Stat icon={GitPullRequest} label="Open pull requests" value={prs.length} sub={`${s.repos.length} repositories`} tone="neutral" onClick={() => go('github')} />
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+            <div className="min-w-0 space-y-4">
+              <Card list title="Active sessions" action={<button className="btn btn-ghost btn-xs" onClick={() => go('sessions')}>View all</button>}>
+                {!live.length && <p className="muted px-3 text-sm">No agents are running. Queue a task or start a session to get going.</p>}
+                {live.map((sess) => {
+                  const current = [...s.segments].reverse().find((g) => g.sessionId === sess.id && g.end == null)?.label ?? ''
+                  const stalled = s.stalled.includes(sess.id)
+                  const res = s.resources.perSession[sess.id]
+                  return (
+                    <Row key={sess.id} onClick={() => openSession(sess.id)}>
+                      <Dot tone={stalled ? 'warning' : SESSION_TONE[sess.status]} pulse={sess.status === 'working' && !stalled} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium">{sess.title}</div>
+                        <div className="faint truncate text-xs">
+                          {s.repos.find((x) => x.id === sess.repoId)?.name ?? 'No repository'} · {stalled ? 'No output for a while — may be stalled' : current}
+                        </div>
+                      </div>
+                      {sess.status === 'waiting' && <Badge tone="warning">Needs input</Badge>}
+                      {res && res.processes > 0 && <span className="faint text-xs tabular-nums">{Math.round(res.cpu / r.cores)}% · {bytes(res.memory)}</span>}
+                      <span className="muted font-mono text-xs tabular-nums">{duration(Date.now() - sess.startedAt)}</span>
+                    </Row>
+                  )
+                })}
+              </Card>
+              <Card list title="Recent activity" action={<button className="btn btn-ghost btn-xs" onClick={() => go('activity')}>View all</button>}>
+                {!s.activity.length && <p className="muted px-3 text-sm">Nothing yet. Session, task and GitHub activity shows up here.</p>}
+                {s.activity.slice(0, 10).map((a) => (
+                  <ActivityRow key={a.id} a={a} s={s} />
+                ))}
+              </Card>
+            </div>
+
+            <div className="min-w-0 space-y-4">
+              {(pending.length > 0 || failed.length > 0) && (
+                <Card list title="Needs your attention">
+                  {pending.slice(0, 5).map((q) => (
+                    <Row key={q.id} onClick={() => go('inbox')}>
+                      <Inbox size={15} className="shrink-0 text-warning" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm">{questionSummary(q)}</div>
+                        <div className="faint truncate text-xs">
+                          {s.sessions.find((x) => x.id === q.sessionId)?.title} · {ago(q.createdAt)}
+                        </div>
+                      </div>
+                    </Row>
+                  ))}
+                  {failed.slice(0, 5).map((t) => (
+                    <Row key={t.id} onClick={() => openTask(t.id)}>
+                      <CircleX size={15} className="shrink-0 text-error" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm">
+                          #{t.id} {t.title}
+                        </div>
+                        <div className="faint truncate text-xs">{t.error ?? 'Failed'}</div>
+                      </div>
+                    </Row>
+                  ))}
+                </Card>
+              )}
+              <Card title="System" action={<button className="btn btn-ghost btn-xs" onClick={() => go('resources')}>Details</button>}>
+                {!r.available ? (
+                  <Spinner label="Sampling CPU and memory…" />
+                ) : (
+                  <div className="space-y-3">
+                    {[
+                      ['CPU', `${Math.round(r.cpu)}%`, r.history.map((h) => h.cpu), 'text-primary'],
+                      ['Memory', `${bytes(r.memUsed)} / ${bytes(r.memTotal)}`, r.history.map((h) => h.mem * 100), 'text-info'],
+                    ].map(([label, value, series, cls]) => (
+                      <div key={label as string} className="grid grid-cols-[150px_1fr] items-center gap-3">
+                        <div>
+                          <div className="faint text-xs">{label as string}</div>
+                          <div className="text-sm font-semibold whitespace-nowrap tabular-nums">{value as string}</div>
+                        </div>
+                        <Sparkline values={series as number[]} className={cls as string} height={36} />
+                      </div>
+                    ))}
+                    <p className="faint text-xs">Agents use {Math.round(r.history.at(-1)?.agentsCpu ?? 0)}% of total CPU</p>
+                  </div>
+                )}
+              </Card>
+              <Card list title="Pending pull requests" action={<button className="btn btn-ghost btn-xs" onClick={() => go('github')}>Open</button>}>
+                {!prs.length && (Object.values(s.github).some((g) => g.loading) ? <div className="px-3"><Spinner label="Loading pull requests…" /></div> : <p className="muted px-3 text-sm">No open pull requests.</p>)}
+                {prs
+                  .filter(({ pr }) => !pr.isDraft)
+                  .sort((a, b) => b.pr.updatedAt.localeCompare(a.pr.updatedAt))
+                  .slice(0, 6)
+                  .map(({ rid, pr }) => (
+                    <Row key={`${rid}-${pr.number}`} onClick={() => openGithub(rid, pr.number, true)}>
+                      <CheckIcon sum={summarizeChecks(pr.statusCheckRollup)} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm">{pr.title}</div>
+                        <div className="faint truncate text-xs">
+                          {s.repos.find((x) => x.id === rid)?.name} #{pr.number} · {(pr.reviewDecision || 'no review').toLowerCase().replace(/_/g, ' ')}
+                        </div>
+                      </div>
+                    </Row>
+                  ))}
+              </Card>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

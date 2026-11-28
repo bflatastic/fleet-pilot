@@ -1,0 +1,36 @@
+// The only bridge between the renderer and Node: a small, typed API on `window.api`.
+
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+
+import type { Api, AppState } from '../shared/api'
+import type { TranscriptEntry } from '../shared/model'
+
+function subscribe<T>(channel: string, cb: (v: T) => void) {
+  const handler = (_e: IpcRendererEvent, v: T) => cb(v)
+  ipcRenderer.on(channel, handler)
+  return () => void ipcRenderer.removeListener(channel, handler)
+}
+
+const api: Api = {
+  send: (cmd) => ipcRenderer.send('command', cmd),
+  onState: (cb) => {
+    void ipcRenderer.invoke('state').then((s: AppState | undefined) => s && cb(s))
+    return subscribe('state', cb)
+  },
+  transcript: (id) => ipcRenderer.invoke('transcript', id),
+  onTranscript: (cb) => subscribe<TranscriptEntry>('transcript', cb),
+  pickFolder: () => ipcRenderer.invoke('pickFolder'),
+  pickFile: (filters) => ipcRenderer.invoke('pickFile', filters),
+  openPath: (p) => ipcRenderer.send('openPath', p),
+  openExternal: (url) => ipcRenderer.send('openExternal', url),
+  copy: (text) => ipcRenderer.send('copy', text),
+  window: {
+    minimize: () => ipcRenderer.send('window:minimize'),
+    toggleMaximize: () => ipcRenderer.send('window:toggleMaximize'),
+    close: () => ipcRenderer.send('window:close'),
+    isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+    onMaximized: (cb) => subscribe<boolean>('window:maximized', cb),
+  },
+}
+
+contextBridge.exposeInMainWorld('api', api)

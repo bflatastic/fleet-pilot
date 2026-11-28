@@ -1,102 +1,115 @@
 # Architecture
 
-Craft Pilot is a native Windows desktop app (Rust, egui/eframe) that orchestrates Claude Code
-sessions across repositories. Everything runs locally: one process, one SQLite file, and child
-processes for `claude`, `git` and `gh`.
+Craft Pilot is an Electron desktop app (TypeScript, React, Tailwind CSS + daisyUI) that orchestrates
+Claude Code sessions across repositories. Everything runs locally: one app, one SQLite file, and
+child processes for `claude`, `git` and `gh`.
 
-## Crates
+## Layout
 
 ```
-crates/
-  cp-core      Domain model + pure logic: task queue rules, dependency cycles, duplicate
-               detection, status transitions, rule composition and templating. No I/O.
-  cp-store     SQLite persistence (rusqlite, WAL). Schema migrations, seed data, CRUD.
-  cp-claude    Claude Code CLI integration: stream-json protocol, CLI args, child process
-               management (Job Object, low priority, no console window).
-  cp-git       git CLI wrapper: repository inspection, worktrees, protected branches, audit log.
-  cp-github    gh CLI wrapper: issues, PRs, checks, reviews, and approved write operations.
-  cp-monitor   CPU/RAM sampling, including per-session process-tree aggregation.
-  cp-engine    The orchestrator: actor, scheduler, session lifecycle, Inbox, GitHub sync,
-               rules, notifications, activity log. Exposes Command + AppState.
-  craft-pilot  The desktop app: design system, shell, command palette, pages.
+src/
+  shared/          Types and pure logic used by both processes
+    model.ts       Domain model, status labels, settings defaults, question helpers
+    api.ts         The main ↔ renderer contract: AppState, Command, Api
+    github.ts      gh JSON types, check summaries, write-operation arguments
+    rules.ts       Rule composition (global → repo → workflow) and {{templating}}
+  main/            Electron main process
+    index.ts       Window, IPC handlers, native dialogs and notifications
+    engine/
+      engine.ts    The orchestrator: scheduler, sessions, Inbox, GitHub sync, rules, activity
+      core.ts      Pure queue logic: ordering, dependencies, duplicates, transitions, prompts
+      store.ts     SQLite persistence (built-in node:sqlite, WAL)
+      claude.ts    Claude Code stream-json protocol, command line, child process
+      git.ts       git CLI: inspection, worktrees, protected branches, audit log
+      github.ts    gh CLI: issues, PRs, checks, approved write operations
+      monitor.ts   CPU / memory sampling, including per-session process trees
+  preload/         contextBridge: the typed `window.api`
+  renderer/        React UI
+    src/lib/       store.ts (state + UI state), format.ts, pages.ts
+    src/components ui.tsx (design system), TitleBar (frameless window chrome), CommandPalette,
+                   Dialogs, Toasts
+    src/pages/     One file per page
+tests/             Vitest: core logic, integrations, end-to-end engine with a fake CLI
 ```
 
-Dependencies only point downwards: `craft-pilot → cp-engine → {cp-store, cp-claude, cp-git,
-cp-github, cp-monitor} → cp-core`. The UI never touches SQLite or child processes directly.
+Dependencies point one way: `renderer → shared ← main`. The renderer never touches SQLite or
+child processes; it reads `AppState` and sends `Command`s through `window.api`.
 
 ## Runtime model
 
 ```
- ┌──────────── UI thread (eframe) ────────────┐        ┌──────── engine thread (tokio) ─────────┐
- │ pages read  Arc<RwLock<AppState>>  ◄────────┼─ write ┤ Engine actor (single owner)            │
- │ pages send  Command  ───────────────────────┼──────► │  ├─ scheduler tick (1 s)               │
- │ request_repaint() ◄─────────────────────────┼─────── │  ├─ ClaudeProcess per live session      │
- └─────────────────────────────────────────────┘        │  ├─ spawn_blocking: git, gh, sampling   │
-                                                         │  └─ Store (SQLite)                      │
-                                                         └─────────────────────────────────────────┘
+ ┌──────── renderer (React) ─────────┐  state (coalesced)  ┌──────── main process ─────────────┐
+ │ useAppState() ◄───────────────────┼──────────────────── │ Engine (single writer)            │
+ │ send(Command) ────────────────────┼────────────────────►│  ├─ scheduler tick (1 s)           │
+ │ transcript(id) / onTranscript ◄───┼──────────────────── │  ├─ ClaudeProcess per live session │
+ └───────────────────────────────────┘   ipcMain/Renderer  │  ├─ async git / gh / sampling      │
+                                                           │  └─ Store (SQLite)                 │
+                                                           └────────────────────────────────────┘
 ```
 
-- **Single writer.** The engine actor owns every mutation. It handles one `Msg` at a time:
-  UI commands, process events, blocking-job results, ticks. No locks are held across awaits.
-- **Read model.** `AppState` is what the UI renders. The UI takes a read lock for the duration of a
-  frame (about a millisecond), and the engine requests a repaint only when something changed.
-- **Nothing blocks the UI.** git, gh and process sampling run on blocking threads and report back
-  as messages. Folder and file pickers run on their own thread.
-- **Persistence first.** Every state change is written to SQLite before it appears in `AppState`.
-  On restart, interrupted sessions are marked stopped and their tasks paused, so you can resume them.
+- **Single writer.** Node's event loop gives the engine actor semantics: every mutation runs on
+  one thread, so it is persisted first and then published. No locks.
+- **Read model.** `AppState` is pushed to the renderer, coalesced to at most one update per
+  30 ms. Transcripts can be large, so they are fetched on demand and streamed as
+  `transcript` events.
+- **Nothing blocks the UI.** git, gh and sampling are async child processes. The renderer only
+  renders.
+- **Restart safety.** On startup, sessions that were running are marked stopped and their tasks
+  paused, ready to be resumed.
 
 ## Key flows
 
-**Task → session.** The scheduler picks the next runnable task with `queue::next_runnable`:
-approved, dependencies done, a free slot under the concurrency limit, highest priority, then
-manual order. It marks the task Running immediately (so the task can't be picked twice), prepares
-the worktree on a blocking thread (`git fetch` + `git worktree add -b cp/<id>-<slug>`), composes
-rules, and spawns Claude Code. A PR task branches from `refs/craft-pilot/pr-<n>`.
+**Task → session.** The scheduler picks the next runnable task (`core.nextRunnable`): approved,
+dependencies done, a free slot under the concurrency limit, highest priority, then manual
+order. It marks the task Running immediately, so it can't be picked twice. It then prepares a
+worktree (`git fetch` + `git worktree add -b cp/<id>-<slug>`; PR tasks branch from
+`refs/craft-pilot/pr-<n>`), composes rules, and spawns Claude Code.
 
-**Questions.** Each `can_use_tool` control request becomes a `Question` row. The session moves to
+**Questions.** Every `can_use_tool` control request becomes a `Question`. The session moves to
 Waiting, the task to Blocked, the timeline segment to Blocked, and a Windows notification fires.
-Answering sends the matching `control_response`. If the session has ended, the question expires.
+Answering sends the matching `control_response`; if the session has already ended, the
+question expires.
 
-**Completion.** A `result` records cost and Claude's summary. With no pending input the host closes
-stdin; the process exit then decides the session and task outcome (Ended/Completed, or Failed with
-stderr). The scheduler fills the freed slot.
+**Completion.** A `result` records cost and Claude's summary. With no pending input the host
+closes stdin and the CLI exits; the exit decides the outcome. Follow-ups resume with `--resume`.
 
-**GitHub.** Issues and PRs (with checks and review decisions) refresh every N minutes per repo.
-CI, review and conflict changes appear in the activity feed. Write operations (merge, approve,
-comment, close) are only sent after a confirmation dialog, and are audited.
+**GitHub.** Issues and PRs (with checks and review state) refresh every N minutes. Changes in
+CI, review or conflicts are logged. App-initiated writes (merge, approve, comment, close) only run
+after a confirmation dialog and are audited.
 
-## Data model (SQLite)
+## Data model
 
-`projects`, `repos`, `tasks`, `task_deps`, `task_events` (history), `sessions` (including the rule
-versions used and the composed instructions), `transcript`, `segments` (timeline stages),
-`questions`, `workflows`, `rules`, `rule_versions`, `activity`, `git_audit`, `kv` (settings).
-Timestamps are Unix milliseconds. Enums are stored as stable strings.
+SQLite tables: `projects`, `repos`, `tasks`, `task_deps`, `task_events`, `sessions` (including
+the rule versions used and the composed instructions), `transcript`, `segments`, `questions`,
+`workflows`, `rules`, `rule_versions`, `activity`, `git_audit`, `kv` (settings). Timestamps are
+Unix milliseconds. The schema is unchanged from 0.1 (Rust), and the app opens the same database
+file on Windows (`%LOCALAPPDATA%\CraftPilot\Craft Pilot\data`).
 
 ## Safety model
 
 - Agents work in isolated worktrees on `cp/…` branches; the main checkout is never modified.
-- `git worktree add` refuses protected branches. Worktree removal is never forced without
-  explicit confirmation, so uncommitted work is preserved.
-- Session settings deny `gh pr merge` and pushes to `main`/`master`, and route destructive git
-  operations to the Inbox (see `CLAUDE_CODE_INTEGRATION.md`).
-- Every git command Craft Pilot runs, and every git/gh command an agent runs, goes to `git_audit`.
-- Claude Code's own permission system stays in charge. Craft Pilot is only the place prompts are
-  answered.
+- Worktree removal is never forced without explicit confirmation, so uncommitted work is preserved.
+- Session permission rules (`engine.gitGuard`):
+  - pushes to `main`/`master` are always denied;
+  - destructive git operations go to the Inbox for approval;
+  - `gh pr merge` follows the **merge policy**: allow (default), ask in the Inbox, or deny.
+- Every git and gh command Craft Pilot runs, and every one an agent runs, is written to `git_audit`.
+- The renderer is sandboxed from Node: context isolation, a typed preload bridge, a strict CSP,
+  and external links open in the default browser.
 
 ## Resource management
 
 - Concurrency limit (default 2). Ad-hoc sessions the developer starts explicitly may exceed it;
   the queue never does.
-- Agents run at `BELOW_NORMAL_PRIORITY_CLASS`, which their builds inherit, so the desktop stays
-  responsive during Rust compiles. `CARGO_BUILD_JOBS` per agent is configurable.
-- A kill-on-close Job Object ends agents and their builds if Craft Pilot exits or crashes.
-- Stall detection (no output for N minutes while working), session time limits, and a
-  `--max-budget-usd` budget per session.
+- Agents run below normal priority, which their builds inherit on Windows. `CARGO_BUILD_JOBS` is
+  configurable per agent.
+- Stall detection, session time limits, and a `--max-budget-usd` budget per session.
+- On quit, running agents are killed together with their process trees (`taskkill /T`). Their
+  conversations stay resumable.
 
 ## Extending to more machines
 
-The engine's boundary is message-based: a session is "something that emits `ProcessEvent`s and
-accepts JSON lines". A remote worker becomes another producer of `Msg::Proc` events (for example
-over SSH or a small worker daemon). The scheduler would then pick a worker as well as a task. Task,
-session and segment records already carry everything the UI needs, so adding a `worker` column and
-a `Worker` trait in `cp-engine` is additive, not a rewrite. See `ROADMAP.md`.
+A session is "something that emits `ProcessEvent`s and accepts JSON lines". A remote worker
+becomes another producer of the same events (a small worker daemon over an authenticated
+connection), and the scheduler picks a worker as well as a task. The task, session and segment
+records already hold everything the UI needs. See `ROADMAP.md`.

@@ -1,0 +1,71 @@
+// Stand-in for `claude -p --input-format stream-json --output-format stream-json`.
+// Keywords in the user message drive behaviour: ASK asks an AskUserQuestion and waits for the
+// answer, FAIL ends the turn with an error, HANG produces no output until stdin closes, MERGE runs
+// `gh pr merge` instead of the test command.
+import readline from 'node:readline'
+
+const args = process.argv.slice(2)
+const i = args.findIndex((a) => a === '--session-id' || a === '--resume')
+const session = i >= 0 ? args[i + 1] : ''
+const emit = (v) => process.stdout.write(`${JSON.stringify(v)}\n`)
+const rl = readline.createInterface({ input: process.stdin })
+const lines = rl[Symbol.asyncIterator]()
+let cost = 0
+
+async function next() {
+  const r = await lines.next()
+  return r.done ? null : r.value
+}
+
+for (let line = await next(); line != null; line = await next()) {
+  let msg
+  try {
+    msg = JSON.parse(line)
+  } catch {
+    continue
+  }
+  if (msg.type === 'control_request') {
+    emit({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } })
+    continue
+  }
+  if (msg.type !== 'user') continue
+  const text = String(msg.message.content)
+  emit({ type: 'system', subtype: 'init', session_id: session, model: 'fake-model', cwd: process.cwd() })
+  if (text.includes('HANG')) continue
+  emit({ type: 'assistant', message: { content: [{ type: 'text', text: `Working on: ${text.split('\n')[0]}` }] }, parent_tool_use_id: null })
+  if (text.includes('ASK')) {
+    emit({
+      type: 'control_request',
+      request_id: 'req-1',
+      request: {
+        subtype: 'can_use_tool',
+        tool_name: 'AskUserQuestion',
+        input: { questions: [{ question: 'Proceed?', header: 'Go', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }] },
+      },
+    })
+    let answer = 'none'
+    for (let l = await next(); l != null; l = await next()) {
+      const v = JSON.parse(l)
+      if (v.type === 'control_response') {
+        answer = v.response?.response?.updatedInput?.answers?.['Proceed?'] ?? 'none'
+        break
+      }
+    }
+    emit({ type: 'assistant', message: { content: [{ type: 'text', text: `Answer was ${answer}` }] }, parent_tool_use_id: null })
+  }
+  const command = text.includes('MERGE') ? 'gh pr merge 7 --squash' : 'cargo test'
+  emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command } }] }, parent_tool_use_id: null })
+  emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'test result: ok' }] } })
+  cost += 0.01
+  const failed = text.includes('FAIL')
+  emit({
+    type: 'result',
+    subtype: failed ? 'error_during_execution' : 'success',
+    is_error: failed,
+    result: failed ? 'it broke' : 'all done',
+    total_cost_usd: cost,
+    num_turns: 2,
+    session_id: session,
+    usage: { input_tokens: 10, output_tokens: 20 },
+  })
+}

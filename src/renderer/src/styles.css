@@ -1,0 +1,148 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/figtree';
+@import '@fontsource-variable/jetbrains-mono';
+
+@plugin 'daisyui' {
+  themes: false;
+}
+
+/*
+ * Cool, slightly blue-tinted neutrals with a teal accent. Three surface levels:
+ *   base-300  window chrome (title bar + sidebar)
+ *   base-200  the content panel
+ *   base-100  cards and raised surfaces inside it
+ */
+@plugin 'daisyui/theme' {
+  name: 'craft-dark';
+  default: true;
+  prefersdark: true;
+  color-scheme: dark;
+  --color-base-100: #1c2024;
+  --color-base-200: #15181b;
+  --color-base-300: #0f1113;
+  --color-base-content: #e6e9ec;
+  --color-primary: #2bbfb0;
+  --color-primary-content: #03201d;
+  --color-secondary: #8b949e;
+  --color-secondary-content: #0f1113;
+  --color-accent: #5fe0d2;
+  --color-accent-content: #03201d;
+  --color-neutral: #262b30;
+  --color-neutral-content: #e6e9ec;
+  --color-info: #6ea8fe;
+  --color-info-content: #071a33;
+  --color-success: #4cc38a;
+  --color-success-content: #052414;
+  --color-warning: #f0b43c;
+  --color-warning-content: #2a1b02;
+  --color-error: #f2645f;
+  --color-error-content: #2a0605;
+  --radius-selector: 0.375rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@plugin 'daisyui/theme' {
+  name: 'craft-light';
+  default: false;
+  prefersdark: false;
+  color-scheme: light;
+  --color-base-100: #ffffff;
+  --color-base-200: #f6f8fa;
+  --color-base-300: #eaedf0;
+  --color-base-content: #1b1f24;
+  --color-primary: #0d9488;
+  --color-primary-content: #ffffff;
+  --color-secondary: #5b6470;
+  --color-secondary-content: #ffffff;
+  --color-accent: #14b8a6;
+  --color-accent-content: #ffffff;
+  --color-neutral: #262b30;
+  --color-neutral-content: #f6f8fa;
+  --color-info: #2563eb;
+  --color-info-content: #ffffff;
+  --color-success: #16a34a;
+  --color-success-content: #ffffff;
+  --color-warning: #c27c0e;
+  --color-warning-content: #ffffff;
+  --color-error: #dc2626;
+  --color-error-content: #ffffff;
+  --radius-selector: 0.375rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@theme {
+  --font-sans: 'Figtree Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'Cascadia Mono', Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-base-300 text-base-content font-sans antialiased;
+    font-size: 14px;
+    font-weight: 450;
+    letter-spacing: 0.005em;
+    overflow: hidden;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--color-primary) 35%, transparent);
+  }
+}
+
+@layer utilities {
+  .drag {
+    -webkit-app-region: drag;
+  }
+  .no-drag {
+    -webkit-app-region: no-drag;
+  }
+  .surface {
+    @apply bg-base-100 border border-base-content/8 rounded-box;
+  }
+  .hairline {
+    @apply border-base-content/8;
+  }
+  .muted {
+    @apply text-base-content/60;
+  }
+  .faint {
+    @apply text-base-content/40;
+  }
+  .section-label {
+    @apply text-[11px] font-semibold uppercase tracking-wider text-base-content/40;
+  }
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--color-base-content) 18%, transparent) transparent;
+  }
+  .animate-in {
+    animation: fade-in 160ms ease-out;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

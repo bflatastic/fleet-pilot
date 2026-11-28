@@ -1,0 +1,321 @@
+// Claude Code sessions: live output, conversation history, tool activity and follow-ups.
+
+import { CircleCheck, CircleX, Code, Copy, FolderOpen, ListTodo, Plus, Send, Square, SquareTerminal } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+
+import type { AppState } from '../../../shared/api'
+import type { Session, TranscriptEntry } from '../../../shared/model'
+import { isLive } from '../../../shared/model'
+import { QuestionCard } from './Inbox'
+import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Prose, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
+import { bytes, clockSecs, duration, money, shortModel, startOfToday, tokens } from '../lib/format'
+import { openDialog, openRule, openTask, send, toast, ui, useUi } from '../lib/store'
+
+export function SessionsPage({ s }: { s: AppState }) {
+  const selected = useUi((u) => u.selection.session)
+  const [liveOnly, setLiveOnly] = useState(false)
+  const [search, setSearch] = useState('')
+  const live = s.sessions.filter((x) => isLive(x.status)).length
+  const spend = s.sessions.filter((x) => x.startedAt >= startOfToday()).reduce((a, x) => a + x.costUsd, 0)
+  const session = s.sessions.find((x) => x.id === selected)
+  const q = search.toLowerCase()
+  const list = s.sessions
+    .filter((x) => (!liveOnly || isLive(x.status)) && (!q || x.title.toLowerCase().includes(q)))
+    .sort((a, b) => Number(isLive(b.status)) - Number(isLive(a.status)) || b.lastActivity - a.lastActivity)
+
+  return (
+    <>
+      <PageHeader
+        title="Sessions"
+        subtitle={`${live} running · ${money(spend)} spent today`}
+        actions={
+          <button className="btn btn-sm btn-primary" onClick={() => openDialog({ kind: 'newSession' })}>
+            <Plus size={15} /> New session
+          </button>
+        }
+      />
+      <div className="mb-4 flex items-center gap-2">
+        <Chip active={!liveOnly} onClick={() => setLiveOnly(false)} count={s.sessions.length}>All</Chip>
+        <Chip active={liveOnly} onClick={() => setLiveOnly(true)} count={live}>Running</Chip>
+        <div className="ml-auto">
+          <SearchInput value={search} onChange={setSearch} placeholder="Filter sessions" />
+        </div>
+      </div>
+      <SplitView
+        id="sessions"
+        list={
+          !s.sessions.length ? (
+            <div className="surface">
+              <EmptyState
+                icon={SquareTerminal}
+                title="No sessions yet"
+                body="Sessions are Claude Code conversations. They start automatically for queued tasks, or you can start one directly."
+                action={<button className="btn btn-primary btn-sm" onClick={() => openDialog({ kind: 'newSession' })}><Plus size={15} /> New session</button>}
+              />
+            </div>
+          ) : (
+            <div className="pb-4">
+              {list.map((x) => {
+                const stalled = s.stalled.includes(x.id)
+                return (
+                  <Row key={x.id} selected={selected === x.id} onClick={() => ui.set((u) => ({ selection: { ...u.selection, session: x.id } }))}>
+                    <Dot tone={stalled ? 'warning' : SESSION_TONE[x.status]} pulse={x.status === 'working' && !stalled} />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-medium">{x.title}</div>
+                      <div className="faint truncate text-xs">
+                        {s.repos.find((r) => r.id === x.repoId)?.name ?? 'No repository'} · {shortModel(x.model)} · {duration((x.endedAt ?? Date.now()) - x.startedAt)} · {money(x.costUsd)}
+                      </div>
+                    </div>
+                    {stalled ? <Badge tone="warning">Stalled?</Badge> : <SessionBadge status={x.status} />}
+                  </Row>
+                )
+              })}
+            </div>
+          )
+        }
+        detail={session ? <SessionDetail key={session.id} s={s} x={session} /> : null}
+      />
+    </>
+  )
+}
+
+/** Transcript of one session: initial load plus live appends from the engine. */
+function useTranscript(sessionId: string) {
+  const [entries, setEntries] = useState<TranscriptEntry[] | null>(null)
+  useEffect(() => {
+    let alive = true
+    let loaded = false
+    // Entries that arrive while the initial load is in flight are merged in afterwards.
+    const early: TranscriptEntry[] = []
+    const append = (list: TranscriptEntry[], e: TranscriptEntry) => (list.some((x) => x.id === e.id) ? list : [...list, e])
+    const off = window.api.onTranscript((e) => {
+      if (e.sessionId !== sessionId) return
+      if (loaded) setEntries((cur) => append(cur ?? [], e))
+      else early.push(e)
+    })
+    void window.api.transcript(sessionId).then((list) => {
+      if (!alive) return
+      loaded = true
+      setEntries(early.reduce(append, list))
+    })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [sessionId])
+  return entries
+}
+
+type Tab = 'conversation' | 'tools' | 'instructions'
+
+function SessionDetail({ s, x }: { s: AppState; x: Session }) {
+  const [tab, setTab] = useState<Tab>('conversation')
+  const entries = useTranscript(x.id)
+  const res = s.resources.perSession[x.id]
+  const pending = s.questions.filter((q) => q.sessionId === x.id && q.status === 'pending')
+  const close = () => ui.set((u) => ({ selection: { ...u.selection, session: null } }))
+
+  return (
+    <div className="flex h-full flex-col">
+      <DetailHeader title={x.title} onClose={close}>
+        <SessionBadge status={x.status} />
+        <span className="faint text-xs">
+          {shortModel(x.model)} · {duration((x.endedAt ?? Date.now()) - x.startedAt)} · {x.turns} turns
+        </span>
+      </DetailHeader>
+      <div className="stats stats-horizontal mb-3 w-full border hairline bg-base-200/50 text-sm">
+        {[
+          ['Cost', money(x.costUsd)],
+          ['Input', tokens(x.inputTokens)],
+          ['Output', tokens(x.outputTokens)],
+          ...(res ? [['CPU', `${Math.round(res.cpu / s.resources.cores)}%`], ['Memory', bytes(res.memory)]] : []),
+        ].map(([k, v]) => (
+          <div key={k} className="stat px-4 py-2">
+            <div className="stat-title text-xs">{k}</div>
+            <div className="text-base font-semibold tabular-nums">{v}</div>
+          </div>
+        ))}
+      </div>
+      <div className="mb-3 flex items-center gap-2">
+        <span className="faint min-w-0 flex-1 truncate font-mono text-xs" title={x.cwd}>{x.cwd}</span>
+        <button className="btn btn-ghost btn-xs btn-square" title="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
+        <button
+          className="btn btn-ghost btn-xs btn-square"
+          title="Copy the Claude Code session id (for claude --resume)"
+          onClick={() => {
+            window.api.copy(x.id)
+            toast('info', 'Session id copied')
+          }}
+        >
+          <Copy size={14} />
+        </button>
+        {x.taskId != null && <button className="btn btn-xs" onClick={() => openTask(x.taskId!)}><ListTodo size={13} /> Task #{x.taskId}</button>}
+        {isLive(x.status) && (
+          <button className="btn btn-xs btn-error btn-soft" title="Interrupt and stop; send a message later to resume" onClick={() => send({ type: 'stopSession', id: x.id })}>
+            <Square size={12} /> Stop
+          </button>
+        )}
+      </div>
+      {x.error && (
+        <div className="mb-3">
+          <Banner tone="error">{x.error.slice(0, 600)}</Banner>
+        </div>
+      )}
+      <div className="mb-3">
+        <Segmented<Tab> value={tab} onChange={setTab} options={[['conversation', 'Conversation'], ['tools', 'Tool activity'], ['instructions', 'Instructions']]} />
+      </div>
+      {tab === 'instructions' ? (
+        <Instructions s={s} x={x} />
+      ) : (
+        <>
+          {pending.map((q) => (
+            <div key={q.id} className="mb-3">
+              <QuestionCard s={s} q={q} compact />
+            </div>
+          ))}
+          <Transcript entries={entries} toolsOnly={tab === 'tools'} working={x.status === 'working'} />
+          <Composer x={x} />
+        </>
+      )}
+    </div>
+  )
+}
+
+function Transcript({ entries, toolsOnly, working }: { entries: TranscriptEntry[] | null; toolsOnly: boolean; working: boolean }) {
+  const box = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+  const list = entries?.filter((e) => !toolsOnly || e.kind === 'tool_use' || e.kind === 'tool_result') ?? []
+  useLayoutEffect(() => {
+    if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight
+  }, [list.length])
+  if (!entries) return <Spinner label="Loading conversation…" />
+  return (
+    <div
+      ref={box}
+      onScroll={(e) => {
+        const el = e.currentTarget
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+      }}
+      className="scroll-thin min-h-40 flex-1 space-y-2 overflow-y-auto pr-1"
+    >
+      {!list.length && <p className="muted text-sm">{toolsOnly ? 'No tool calls yet.' : 'No messages yet.'}</p>}
+      {list.map((e) => (
+        <Entry key={e.id} e={e} />
+      ))}
+      {working && (
+        <div className="faint flex items-center gap-2 py-1 text-xs">
+          <span className="loading loading-dots loading-xs" /> Claude is working…
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Entry({ e }: { e: TranscriptEntry }) {
+  switch (e.kind) {
+    case 'user':
+      return (
+        <div className="rounded-box border border-primary/25 bg-primary/8 p-3">
+          <div className="mb-1 flex items-center gap-2 text-xs">
+            <span className="font-semibold text-primary">You</span>
+            <span className="faint">{clockSecs(e.at)}</span>
+          </div>
+          <Prose>{e.text.slice(0, 4000)}</Prose>
+        </div>
+      )
+    case 'assistant':
+      return (
+        <div className="py-1">
+          <div className="mb-1 flex items-center gap-2 text-xs">
+            <span className="font-semibold">Claude</span>
+            <span className="faint">{clockSecs(e.at)}</span>
+          </div>
+          <Prose>{e.text}</Prose>
+        </div>
+      )
+    case 'tool_use':
+      return (
+        <div className="muted flex items-center gap-2 font-mono text-xs" title={e.text}>
+          <Code size={13} className="shrink-0 text-primary" />
+          <span className="truncate">{e.text}</span>
+        </div>
+      )
+    case 'tool_result':
+      return (
+        <details className="group ml-5">
+          <summary className={`cursor-pointer truncate font-mono text-xs ${e.isError ? 'text-error' : 'faint'} list-none`}>↳ {e.text.split('\n')[0].slice(0, 120) || '(empty)'}</summary>
+          <div className="mt-1">
+            <CodeBlock>{e.text}</CodeBlock>
+          </div>
+        </details>
+      )
+    case 'result':
+      return (
+        <div className={`flex items-center gap-2 rounded-field px-3 py-2 text-xs font-medium ${e.isError ? 'bg-error/10 text-error' : 'bg-success/10 text-success'}`}>
+          {e.isError ? <CircleX size={14} /> : <CircleCheck size={14} />}
+          {e.isError ? 'Turn ended with an error' : 'Turn finished'}
+        </div>
+      )
+    case 'error':
+      return <Banner tone="error">{e.text.slice(0, 800)}</Banner>
+    case 'system':
+      return <p className="faint text-xs">{e.text}</p>
+  }
+}
+
+function Composer({ x }: { x: Session }) {
+  const [text, setText] = useState('')
+  const submit = () => {
+    if (!text.trim()) return
+    send({ type: 'sendMessage', session: x.id, text: text.trim() })
+    setText('')
+  }
+  return (
+    <div className="mt-3 rounded-box border hairline bg-base-200 p-2 focus-within:border-primary/50">
+      <textarea
+        className="w-full resize-none bg-transparent px-2 py-1 text-sm outline-none placeholder:text-base-content/40"
+        rows={3}
+        placeholder={isLive(x.status) ? 'Send an instruction to Claude…' : 'Send a follow-up; the conversation resumes in its folder…'}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault()
+            submit()
+          }
+        }}
+      />
+      <div className="flex items-center justify-between px-1">
+        <span className="faint text-xs">
+          <Kbd>Ctrl Enter</Kbd> to send
+        </span>
+        <button className="btn btn-primary btn-sm" disabled={!text.trim()} onClick={submit}>
+          <Send size={14} /> Send
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function Instructions({ s, x }: { s: AppState; x: Session }) {
+  return (
+    <div className="scroll-thin flex-1 overflow-y-auto">
+      <Section label="Rules applied">
+        {!x.rulesUsed.length && <p className="faint text-sm">No rules were applied to this session.</p>}
+        <ul className="space-y-1">
+          {x.rulesUsed.map((r) => {
+            const current = s.rules.find((y) => y.id === r.ruleId)?.version
+            return (
+              <li key={r.ruleId} className="flex items-center gap-2 text-sm">
+                <button className="link link-hover" onClick={() => openRule(r.ruleId)}>{r.name}</button>
+                <span className="faint font-mono text-xs">v{r.version}</span>
+                {current != null && current !== r.version && <Badge tone="info">now v{current}</Badge>}
+              </li>
+            )
+          })}
+        </ul>
+      </Section>
+      <Section label="Appended system prompt">{x.instructions.trim() ? <CodeBlock maxHeight={9999}>{x.instructions}</CodeBlock> : <p className="faint text-sm">Empty.</p>}</Section>
+    </div>
+  )
+}

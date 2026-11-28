@@ -1,0 +1,118 @@
+// End-to-end engine tests against a real git repository and a fake Claude Code CLI.
+
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import type { AppState, NewTask } from '../src/shared/api'
+import type { Settings, TaskStatus } from '../src/shared/model'
+import { Engine } from '../src/main/engine/engine'
+import { tempRepo } from './helpers'
+
+const FAKE = path.resolve('tests/fake-claude.mjs')
+const engines: Engine[] = []
+afterEach(() => engines.splice(0).forEach((e) => e.stop()))
+
+async function waitFor(e: Engine, what: string, cond: (s: AppState) => boolean) {
+  const start = Date.now()
+  while (Date.now() - start < 20_000) {
+    if (cond(e.state)) return
+    await new Promise((r) => setTimeout(r, 30))
+  }
+  throw new Error(`timed out waiting for ${what}; activity: ${e.state.activity.slice(0, 8).map((a) => a.message).join(' | ')}`)
+}
+
+async function setup(tweak: Partial<Settings>) {
+  const e = new Engine(fs.mkdtempSync(path.join(os.tmpdir(), 'cp-data-')), { onChange() {}, onTranscript() {}, notify() {} })
+  engines.push(e)
+  e.command({ type: 'updateSettings', settings: { ...e.state.settings, claudePath: FAKE, notifications: false, githubRefreshMinutes: 0, ...tweak } })
+  e.start()
+  e.command({ type: 'addRepo', path: tempRepo(), projectId: null })
+  await waitFor(e, 'repo', (s) => s.repos.length === 1)
+  return { e, repoId: e.state.repos[0].id }
+}
+
+const newTask = (repoId: number, title: string, description: string): NewTask => ({
+  title, description, repoId, workflow: 'bug-fix', priority: 1, source: 'manual', sourceNumber: null, sourceUrl: null, approved: false, dependsOn: [],
+})
+const status = (s: AppState, title: string): TaskStatus | undefined => s.tasks.find((t) => t.title === title)?.status
+
+describe('engine', () => {
+  it('runs a task in a worktree and routes questions to the inbox', async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Fix crash', 'ASK first') })
+    await waitFor(e, 'question', (s) => s.questions.some((q) => q.status === 'pending'))
+    expect(status(e.state, 'Fix crash')).toBe('blocked')
+    const q = e.state.questions[0]
+    e.command({ type: 'answer', questionId: q.id, answer: { kind: 'choices', answers: [['Proceed?', 'Yes']] } })
+    await waitFor(e, 'completion', (s) => status(s, 'Fix crash') === 'completed')
+
+    const t = e.state.tasks[0]
+    expect(t.branch).toMatch(/^cp\//)
+    expect(fs.existsSync(path.join(t.worktree!, 'README.md'))).toBe(true)
+    expect(t.result).toBe('all done')
+    const sess = e.state.sessions.find((x) => x.id === t.sessionId)!
+    expect(sess).toMatchObject({ status: 'ended', model: 'fake-model' })
+    expect(sess.costUsd).toBeCloseTo(0.01)
+    expect(sess.rulesUsed.some((r) => r.name === 'Git safety')).toBe(true)
+    expect(sess.instructions).toContain(t.branch!)
+    const transcript = e.transcript(sess.id)
+    expect(transcript.some((x) => x.text.includes('Answer was Yes'))).toBe(true)
+    expect(transcript.some((x) => x.kind === 'tool_use' && x.text === 'Bash: cargo test')).toBe(true)
+    expect(e.state.questions[0].status).toBe('answered')
+    expect(e.state.segments.some((g) => g.sessionId === sess.id && g.state === 'blocked')).toBe(true)
+    expect(e.state.segments.filter((g) => g.sessionId === sess.id).every((g) => g.end != null)).toBe(true)
+    expect(e.state.activity.some((a) => a.kind === 'build' && a.level === 'success')).toBe(true)
+    expect(e.state.gitAudit.some((a) => a.command.startsWith('git worktree add'))).toBe(true)
+  })
+
+  it('gates on approval, retries with the previous error, and refuses duplicate imports', async () => {
+    const { e, repoId } = await setup({ requireApproval: true })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Flaky', 'FAIL please') })
+    await waitFor(e, 'draft', (s) => status(s, 'Flaky') === 'draft')
+    await new Promise((r) => setTimeout(r, 300))
+    expect(e.state.sessions).toHaveLength(0)
+    const id = e.state.tasks[0].id
+    e.command({ type: 'approveTask', id })
+    await waitFor(e, 'failure', (s) => status(s, 'Flaky') === 'failed')
+    expect(e.state.tasks[0].error).toBe('it broke')
+    e.command({ type: 'retryTask', id })
+    await waitFor(e, 'second attempt', (s) => s.sessions.length === 2 && s.sessions[0].status === 'failed')
+    expect(e.state.tasks[0].attempts).toBe(2)
+    expect(e.state.sessions[0].cwd).toBe(e.state.sessions[1].cwd)
+    expect(e.transcript(e.state.sessions[0].id).some((x) => x.kind === 'user' && x.text.includes('it broke'))).toBe(true)
+
+    const issue = { ...newTask(repoId, '#5 Bug', ''), source: 'issue' as const, sourceNumber: 5 }
+    e.command({ type: 'createTask', task: issue })
+    e.command({ type: 'createTask', task: issue })
+    expect(e.state.tasks.filter((t) => t.sourceNumber === 5)).toHaveLength(1)
+    expect(e.state.activity.some((a) => a.message.includes('already tracked'))).toBe(true)
+  })
+
+  it('respects the concurrency limit, denials and pausing', async () => {
+    const { e, repoId } = await setup({ requireApproval: false, maxConcurrent: 1 })
+    e.command({ type: 'createTask', task: { ...newTask(repoId, 'A', 'ASK'), priority: 2 } })
+    e.command({ type: 'createTask', task: newTask(repoId, 'B', 'HANG') })
+    await waitFor(e, 'A blocked', (s) => status(s, 'A') === 'blocked')
+    await new Promise((r) => setTimeout(r, 300))
+    expect(status(e.state, 'B')).toBe('queued')
+    const q = e.state.questions.find((x) => x.status === 'pending')!
+    e.command({ type: 'answer', questionId: q.id, answer: { kind: 'deny', message: 'not now' } })
+    await waitFor(e, 'B running', (s) => status(s, 'B') === 'running')
+    e.command({ type: 'pauseTask', id: e.state.tasks.find((t) => t.title === 'B')!.id })
+    await waitFor(e, 'B paused', (s) => status(s, 'B') === 'paused')
+    expect(e.state.sessions.some((s) => ['starting', 'working', 'waiting'].includes(s.status))).toBe(false)
+    expect(e.state.questions.find((x) => x.id === q.id)?.answer).toBe('Denied: not now')
+  })
+
+  it('lets agents merge by default and logs it', async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Land it', 'MERGE when green') })
+    await waitFor(e, 'merge activity', (s) => s.activity.some((a) => a.message.startsWith('Agent merged')))
+    const settings = fs.readFileSync(path.join(e.state.dataDir, 'sessions', e.state.sessions[0].id, 'settings.json'), 'utf8')
+    expect(settings).not.toContain('gh pr merge')
+    expect(settings).toContain('git push origin main')
+  })
+})

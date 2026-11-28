@@ -1,0 +1,402 @@
+// Issues and pull requests across every registered repository, with one-click agent workflows.
+// Every GitHub write goes through a confirmation dialog.
+
+import { CircleCheck, CircleDot, CircleX, Clock, ExternalLink, GitMerge, GitPullRequest, MessageSquare, Play, Plus, RefreshCw, Tag, ThumbsUp, X } from 'lucide-react'
+import { useMemo, useState } from 'react'
+
+import type { AppState } from '../../../shared/api'
+import { prKey } from '../../../shared/api'
+import type { CheckSummary, Issue, PullRequest } from '../../../shared/github'
+import { checkLabel, checkState, checkUrl, hasConflicts, summarizeChecks } from '../../../shared/github'
+import type { Id } from '../../../shared/model'
+import { RepoSelect } from '../components/Dialogs'
+import { Avatar, Badge, Banner, Card, DetailHeader, EmptyState, LabelChip, PageHeader, Prose, Row, SearchInput, Section, Segmented, Spinner, SplitView, TaskBadge } from '../components/ui'
+import { ago, agoIso } from '../lib/format'
+import { go, openDialog, openGithub, openTask, send, toast, ui, useUi } from '../lib/store'
+
+export function CheckIcon({ sum }: { sum: CheckSummary }) {
+  const title = `${sum.passed} passed · ${sum.failed} failed · ${sum.pending} pending`
+  if (sum.failed) return <CircleX size={15} className="shrink-0 text-error" aria-label={title} />
+  if (sum.pending) return <Clock size={15} className="shrink-0 text-warning" aria-label={title} />
+  if (sum.passed) return <CircleCheck size={15} className="shrink-0 text-success" aria-label={title} />
+  return <CircleDot size={15} className="shrink-0 opacity-30" aria-label="No checks" />
+}
+
+function ReviewBadge({ decision }: { decision: string | null }) {
+  if (decision === 'APPROVED') return <Badge tone="success">Approved</Badge>
+  if (decision === 'CHANGES_REQUESTED') return <Badge tone="error">Changes requested</Badge>
+  if (decision === 'REVIEW_REQUIRED') return <Badge tone="neutral">Review required</Badge>
+  return null
+}
+
+/** Workflow key if the developer still has it configured. */
+const workflow = (s: AppState, key: string) => (s.workflows.some((w) => w.key === key) ? key : null)
+const agentTasks = (s: AppState, repo: Id, n: number) => s.tasks.filter((t) => t.repoId === repo && t.sourceNumber === n).sort((a, b) => b.createdAt - a.createdAt)
+
+export function GithubPage({ s }: { s: AppState }) {
+  const sel = useUi((u) => u.selection.github)
+  const [issuesTab, setIssuesTab] = useState(sel ? !sel[2] : false)
+  const [repo, setRepo] = useState<Id | null>(null)
+  const [search, setSearch] = useState('')
+  const [label, setLabel] = useState('')
+  const [author, setAuthor] = useState('')
+  const [hideDrafts, setHideDrafts] = useState(false)
+  const showIssues = sel ? !sel[2] : issuesTab
+  const loading = Object.values(s.github).some((g) => g.loading)
+  const fetched = Math.max(0, ...Object.values(s.github).map((g) => g.fetchedAt ?? 0))
+  const ghRepos = s.repos.filter((r) => r.github)
+  const inScope = ([rid]: [string, unknown]) => repo == null || Number(rid) === repo
+
+  const prs = useMemo(() => Object.entries(s.github).filter(inScope).flatMap(([rid, g]) => g.prs.map((pr) => ({ rid: Number(rid), pr }))), [s.github, repo])
+  const issues = useMemo(() => Object.entries(s.github).filter(inScope).flatMap(([rid, g]) => g.issues.map((issue) => ({ rid: Number(rid), issue }))), [s.github, repo])
+  const items = showIssues ? issues.map(({ rid, issue }) => ({ rid, item: issue as Issue | PullRequest })) : prs.map(({ rid, pr }) => ({ rid, item: pr as Issue | PullRequest }))
+  const labels = [...new Set(items.flatMap(({ item }) => item.labels.map((l) => l.name)))].sort()
+  const authors = [...new Set(items.map(({ item }) => item.author?.login).filter(Boolean) as string[])].sort()
+  const q = search.trim().toLowerCase()
+  const visible = items
+    .filter(({ item }) => !q || item.title.toLowerCase().includes(q) || `#${item.number}` === q || String(item.number) === q || item.author?.login.toLowerCase().includes(q))
+    .filter(({ item }) => !label || item.labels.some((l) => l.name === label))
+    .filter(({ item }) => !author || item.author?.login === author)
+    .filter(({ item }) => !(hideDrafts && 'isDraft' in item && item.isDraft))
+    .sort((a, b) => b.item.updatedAt.localeCompare(a.item.updatedAt))
+
+  const setTab = (issuesNext: boolean) => {
+    setIssuesTab(issuesNext)
+    setLabel('')
+    ui.set((u) => ({ selection: { ...u.selection, github: null } }))
+  }
+  const selected = sel ? s.github[sel[0]]?.[sel[2] ? 'prs' : 'issues'].find((x) => x.number === sel[1]) : undefined
+
+  return (
+    <>
+      <PageHeader
+        title="Issues & PRs"
+        subtitle={fetched ? `Across ${ghRepos.length} repositories · updated ${ago(fetched)}` : loading ? 'Loading from GitHub…' : 'Open issues and pull requests from your repositories'}
+        actions={
+          <button className="btn btn-sm" disabled={loading} onClick={() => send({ type: 'refreshGithub', repoId: repo })}>
+            {loading ? <span className="loading loading-spinner loading-xs" /> : <RefreshCw size={14} />} Refresh
+          </button>
+        }
+      />
+      {!ghRepos.length ? (
+        <div className="surface">
+          <EmptyState
+            icon={GitPullRequest}
+            title="No GitHub repositories"
+            body="Register a repository whose origin remote points at GitHub, and make sure the GitHub CLI is signed in (gh auth login)."
+            action={<button className="btn btn-primary btn-sm" onClick={() => go('repos')}><Plus size={15} /> Add repository</button>}
+          />
+        </div>
+      ) : (
+        <>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <Segmented<'prs' | 'issues'> value={showIssues ? 'issues' : 'prs'} onChange={(v) => setTab(v === 'issues')} options={[['prs', `Pull requests  ${prs.length}`], ['issues', `Issues  ${issues.length}`]]} />
+            <div className="w-44">
+              <RepoSelect s={s} value={repo} onChange={setRepo} none="All repositories" />
+            </div>
+            <select className="select select-sm w-40" value={label} onChange={(e) => setLabel(e.target.value)}>
+              <option value="">All labels</option>
+              {labels.map((l) => <option key={l}>{l}</option>)}
+            </select>
+            <select className="select select-sm w-40" value={author} onChange={(e) => setAuthor(e.target.value)}>
+              <option value="">All authors</option>
+              {authors.map((a) => <option key={a}>{a}</option>)}
+            </select>
+            {!showIssues && (
+              <label className="flex cursor-pointer items-center gap-2 text-sm">
+                <input type="checkbox" className="checkbox checkbox-xs" checked={hideDrafts} onChange={(e) => setHideDrafts(e.target.checked)} /> Hide drafts
+              </label>
+            )}
+            <div className="ml-auto">
+              <SearchInput value={search} onChange={setSearch} placeholder="Search title, #number, author" className="w-64" />
+            </div>
+          </div>
+          {Object.entries(s.github)
+            .filter(([rid, g]) => g.error && inScope([rid, g]))
+            .map(([rid, g]) => (
+              <div key={rid} className="mb-2">
+                <Banner tone="error">
+                  {s.repos.find((r) => r.id === Number(rid))?.name}: {g.error}
+                </Banner>
+              </div>
+            ))}
+          <SplitView
+            id="github"
+            list={
+              <div className="pb-4">
+                {!visible.length && (
+                  <div className="py-12 text-center">
+                    {Object.values(s.github).some((g) => g.loading && !g.fetchedAt) ? <Spinner label="Loading…" /> : <p className="muted text-sm">{showIssues ? 'No open issues match.' : 'No open pull requests match.'}</p>}
+                  </div>
+                )}
+                {visible.map(({ rid, item }) => (
+                  <ItemRow key={`${rid}-${item.number}`} s={s} rid={rid} item={item} isPr={!showIssues} selected={sel?.[0] === rid && sel[1] === item.number} />
+                ))}
+              </div>
+            }
+            detail={
+              sel && selected ? (
+                sel[2] ? <PrDetail key={prKey(sel[0], sel[1])} s={s} rid={sel[0]} pr={selected as PullRequest} /> : <IssueDetail key={prKey(sel[0], sel[1])} s={s} rid={sel[0]} issue={selected as Issue} />
+              ) : null
+            }
+          />
+        </>
+      )}
+    </>
+  )
+}
+
+function ItemRow({ s, rid, item, isPr, selected }: { s: AppState; rid: Id; item: Issue | PullRequest; isPr: boolean; selected: boolean }) {
+  const pr = isPr ? (item as PullRequest) : null
+  const task = agentTasks(s, rid, item.number)[0]
+  return (
+    <Row selected={selected} onClick={() => openGithub(rid, item.number, isPr)}>
+      {pr ? <CheckIcon sum={summarizeChecks(pr.statusCheckRollup)} /> : <CircleDot size={15} className="shrink-0 text-success" />}
+      <div className="min-w-0 flex-1">
+        <div className={`truncate text-sm font-medium ${pr?.isDraft ? 'opacity-60' : ''}`}>{item.title}</div>
+        <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+          <span className="faint truncate text-xs">
+            {s.repos.find((r) => r.id === rid)?.name} #{item.number} · {item.author?.login} · {agoIso(item.updatedAt)}
+          </span>
+          {item.labels.slice(0, 3).map((l) => <LabelChip key={l.name} name={l.name} color={l.color} />)}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {pr?.isDraft && <Badge tone="ghost">Draft</Badge>}
+        {pr && <ReviewBadge decision={pr.reviewDecision} />}
+        {pr && hasConflicts(pr) && <Badge tone="error">Conflicts</Badge>}
+        {!pr && (item as Issue).assignees.slice(0, 3).map((a) => <Avatar key={a.login} name={a.login} />)}
+        {task && <TaskBadge status={task.status} />}
+      </div>
+    </Row>
+  )
+}
+
+function AgentWork({ s, rid, n, title }: { s: AppState; rid: Id; n: number; title: string }) {
+  const tasks = agentTasks(s, rid, n)
+  if (!tasks.length) return null
+  return (
+    <Section label={title}>
+      <div className="space-y-2">
+        {tasks.map((t) => (
+          <Card key={t.id}>
+            <div className="flex items-center gap-2 text-sm">
+              <TaskBadge status={t.status} />
+              <button className="link link-hover" onClick={() => openTask(t.id)}>
+                Task #{t.id} · {t.workflow ? (s.workflows.find((w) => w.key === t.workflow)?.name ?? t.workflow) : 'no workflow'}
+              </button>
+              <span className="faint ml-auto text-xs">{ago(t.updatedAt)}</span>
+            </div>
+            {t.result && <Prose className="mt-3">{t.result}</Prose>}
+            {!t.result && t.error && <div className="mt-3"><Banner tone="error">{t.error.slice(0, 300)}</Banner></div>}
+          </Card>
+        ))}
+      </div>
+    </Section>
+  )
+}
+
+const close = () => ui.set((u) => ({ selection: { ...u.selection, github: null } }))
+
+function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
+  const n = pr.number
+  const detail = s.prDetails[prKey(rid, n)]
+  const ready = detail?.status === 'ready' ? detail.value : null
+  const checks = ready?.statusCheckRollup ?? pr.statusCheckRollup ?? []
+  const sum = summarizeChecks(checks)
+  const merging = s.githubWrites.some((w) => w.endsWith(`PR #${n}`) && w.includes('merge'))
+  const canMerge = !pr.isDraft && !hasConflicts(pr) && !merging
+  const mentioned = s.github[rid]?.issues.filter((i) => pr.body.includes(`#${i.number}`) || pr.title.includes(`#${i.number}`)) ?? []
+
+  return (
+    <div>
+      <DetailHeader title={pr.title} onClose={close}>
+        <span className="faint text-xs">
+          #{n} · {s.repos.find((r) => r.id === rid)?.name} · {pr.author?.login} · <span className="font-mono">{pr.headRefName} → {pr.baseRefName}</span> · updated {agoIso(pr.updatedAt)}
+        </span>
+      </DetailHeader>
+      <div className="mb-4 flex flex-wrap items-center gap-1.5">
+        {pr.isDraft && <Badge tone="ghost">Draft</Badge>}
+        <ReviewBadge decision={pr.reviewDecision} />
+        {hasConflicts(pr) && <Badge tone="error">Merge conflicts</Badge>}
+        <Badge tone="neutral">
+          +{pr.additions} −{pr.deletions} · {pr.changedFiles} files
+        </Badge>
+        {pr.labels.map((l) => <LabelChip key={l.name} name={l.name} color={l.color} />)}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button
+          className="btn btn-sm btn-primary"
+          title="Creates an approved PR-review task that starts right away"
+          onClick={() => {
+            send({ type: 'importFromGithub', repoId: rid, number: n, isPr: true, workflow: workflow(s, 'pr-review'), startNow: true })
+            toast('info', `Queued a review of PR #${n}`)
+          }}
+        >
+          <Play size={14} /> Review with Claude
+        </button>
+        <button className="btn btn-sm" onClick={() => { send({ type: 'importFromGithub', repoId: rid, number: n, isPr: true, workflow: null, startNow: false }); toast('info', `Created a task for PR #${n}`) }}>
+          <Plus size={14} /> Create task
+        </button>
+        <button className="btn btn-sm btn-ghost" onClick={() => window.api.openExternal(pr.url)}>
+          <ExternalLink size={14} /> GitHub
+        </button>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button className="btn btn-sm btn-error btn-soft" disabled={!canMerge} title={canMerge ? '' : 'Drafts and conflicting PRs cannot be merged here'} onClick={() => openDialog({ kind: 'merge', repoId: rid, number: n, title: pr.title })}>
+          {merging ? <span className="loading loading-spinner loading-xs" /> : <GitMerge size={14} />} {merging ? 'Merging…' : 'Merge…'}
+        </button>
+        <button className="btn btn-sm" onClick={() => openDialog({ kind: 'approve', repoId: rid, number: n })}>
+          <ThumbsUp size={14} /> Approve…
+        </button>
+        <button className="btn btn-sm" onClick={() => openDialog({ kind: 'comment', repoId: rid, number: n, isPr: true })}>
+          <MessageSquare size={14} /> Comment…
+        </button>
+        <button className="btn btn-sm btn-ghost" onClick={() => openDialog({ kind: 'close', repoId: rid, number: n, isPr: true })}>
+          <X size={14} /> Close…
+        </button>
+      </div>
+
+      <AgentWork s={s} rid={rid} n={n} title="Agent reviews & work" />
+
+      <Section label="Checks">
+        <div className="faint mb-2 flex items-center gap-2 text-xs">
+          <CheckIcon sum={sum} /> {sum.passed} passed · {sum.failed} failed · {sum.pending} pending
+        </div>
+        {!checks.length && <p className="faint text-sm">No checks reported.</p>}
+        <ul className="space-y-1">
+          {checks.map((c, i) => {
+            const st = checkState(c)
+            const url = checkUrl(c)
+            return (
+              <li key={i} className="flex items-center gap-2 text-sm">
+                {st === 'passed' ? <CircleCheck size={14} className="text-success" /> : st === 'failed' ? <CircleX size={14} className="text-error" /> : <Clock size={14} className="text-warning" />}
+                {url ? <button className="link link-hover truncate" onClick={() => window.api.openExternal(url)}>{checkLabel(c)}</button> : <span className="truncate">{checkLabel(c)}</span>}
+              </li>
+            )
+          })}
+        </ul>
+      </Section>
+
+      {!detail || detail.status === 'loading' ? (
+        <div className="mt-6"><Spinner label="Loading files and reviews…" /></div>
+      ) : detail.status === 'failed' ? (
+        <div className="mt-6"><Banner tone="error">{detail.error}</Banner></div>
+      ) : (
+        <>
+          {ready!.mergeStateStatus && <p className="faint mt-4 text-xs">Merge state: {ready!.mergeStateStatus.toLowerCase().replace(/_/g, ' ')}</p>}
+          {ready!.closingIssuesReferences.length > 0 && (
+            <Section label="Closes">
+              {ready!.closingIssuesReferences.map((r) => (
+                <button key={r.number} className="link link-hover block text-sm" onClick={() => openGithub(rid, r.number, false)}>
+                  #{r.number} {r.title}
+                </button>
+              ))}
+            </Section>
+          )}
+          <Section label={`Changed files (${ready!.files.length})`}>
+            <ul className="space-y-0.5 font-mono text-xs">
+              {ready!.files.slice(0, 300).map((f) => (
+                <li key={f.path} className="flex gap-2">
+                  <span className="w-10 shrink-0 text-right text-success">+{f.additions}</span>
+                  <span className="w-10 shrink-0 text-right text-error">−{f.deletions}</span>
+                  <span className="truncate">{f.path}</span>
+                </li>
+              ))}
+            </ul>
+          </Section>
+          {ready!.reviews.length > 0 && (
+            <Section label="Reviews">
+              <div className="space-y-3">
+                {ready!.reviews.map((r, i) => (
+                  <div key={i}>
+                    <div className="flex items-center gap-2 text-sm">
+                      <Avatar name={r.author?.login ?? '?'} size={18} />
+                      <span className="font-medium">{r.author?.login ?? 'someone'}</span>
+                      <span className="faint text-xs">{r.state.toLowerCase().replace(/_/g, ' ')}</span>
+                    </div>
+                    {r.body.trim() && <Prose className="mt-1 ml-7">{r.body.slice(0, 1200)}</Prose>}
+                  </div>
+                ))}
+              </div>
+            </Section>
+          )}
+        </>
+      )}
+      {mentioned.length > 0 && (
+        <Section label="Mentioned issues">
+          {mentioned.map((i) => (
+            <button key={i.number} className="link link-hover block text-sm" onClick={() => openGithub(rid, i.number, false)}>
+              #{i.number} {i.title}
+            </button>
+          ))}
+        </Section>
+      )}
+      {pr.body.trim() && (
+        <Section label="Description">
+          <Prose>{pr.body}</Prose>
+        </Section>
+      )}
+    </div>
+  )
+}
+
+function IssueDetail({ s, rid, issue }: { s: AppState; rid: Id; issue: Issue }) {
+  const n = issue.number
+  const related = s.github[rid]?.prs.filter((pr) => pr.title.includes(`#${n}`) || pr.body.includes(`#${n}`)) ?? []
+  return (
+    <div>
+      <DetailHeader title={issue.title} onClose={close}>
+        <span className="faint text-xs">
+          #{n} · {s.repos.find((r) => r.id === rid)?.name} · opened by {issue.author?.login} · updated {agoIso(issue.updatedAt)}
+        </span>
+      </DetailHeader>
+      {(issue.labels.length > 0 || issue.assignees.length > 0) && (
+        <div className="mb-4 flex flex-wrap items-center gap-1.5">
+          {issue.labels.map((l) => <LabelChip key={l.name} name={l.name} color={l.color} />)}
+          {issue.assignees.map((a) => <Avatar key={a.login} name={a.login} />)}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button
+          className="btn btn-sm btn-primary"
+          title="Creates an approved bug-fix task that starts right away"
+          onClick={() => {
+            send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: workflow(s, 'bug-fix'), startNow: true })
+            toast('info', `Queued a fix for #${n}`)
+          }}
+        >
+          <Play size={14} /> Fix with Claude
+        </button>
+        <button className="btn btn-sm" title="Runs the issue-triage workflow" onClick={() => send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: workflow(s, 'issue-triage'), startNow: true })}>
+          <Tag size={14} /> Triage
+        </button>
+        <button className="btn btn-sm" onClick={() => { send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: null, startNow: false }); toast('info', `Created a task for #${n}`) }}>
+          <Plus size={14} /> Create task
+        </button>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button className="btn btn-sm btn-ghost" onClick={() => window.api.openExternal(issue.url)}>
+          <ExternalLink size={14} /> GitHub
+        </button>
+        <button className="btn btn-sm" onClick={() => openDialog({ kind: 'comment', repoId: rid, number: n, isPr: false })}>
+          <MessageSquare size={14} /> Comment…
+        </button>
+        <button className="btn btn-sm btn-ghost" onClick={() => openDialog({ kind: 'close', repoId: rid, number: n, isPr: false })}>
+          <X size={14} /> Close…
+        </button>
+      </div>
+      <AgentWork s={s} rid={rid} n={n} title="Agent work" />
+      {related.length > 0 && (
+        <Section label="Related pull requests">
+          {related.map((pr) => (
+            <button key={pr.number} className="link link-hover block text-sm" onClick={() => openGithub(rid, pr.number, true)}>
+              #{pr.number} {pr.title}
+            </button>
+          ))}
+        </Section>
+      )}
+      <Section label="Description">{issue.body.trim() ? <Prose>{issue.body}</Prose> : <p className="faint text-sm">No description.</p>}</Section>
+    </div>
+  )
+}

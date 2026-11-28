@@ -1,0 +1,373 @@
+// Shared building blocks on top of daisyUI. Pages compose these instead of styling ad hoc.
+
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, Search, X, type LucideIcon } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+
+import type { Level, SegmentState, SessionStatus, TaskStatus } from '../../../shared/model'
+import { SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../../shared/model'
+
+export type Tone = 'primary' | 'info' | 'success' | 'warning' | 'error' | 'neutral' | 'ghost'
+
+export const TASK_TONE: Record<TaskStatus, Tone> = {
+  draft: 'info',
+  queued: 'neutral',
+  running: 'primary',
+  blocked: 'warning',
+  paused: 'ghost',
+  completed: 'success',
+  failed: 'error',
+  cancelled: 'ghost',
+}
+export const SESSION_TONE: Record<SessionStatus, Tone> = {
+  starting: 'primary',
+  working: 'primary',
+  waiting: 'warning',
+  ended: 'success',
+  stopped: 'ghost',
+  failed: 'error',
+}
+export const SEGMENT_TONE: Record<SegmentState, Tone> = {
+  running: 'primary',
+  blocked: 'warning',
+  paused: 'ghost',
+  completed: 'success',
+  failed: 'error',
+}
+export const LEVEL_TONE: Record<Level, Tone> = { info: 'neutral', success: 'success', warning: 'warning', error: 'error' }
+
+const BADGE: Record<Tone, string> = {
+  primary: 'badge-primary',
+  info: 'badge-info',
+  success: 'badge-success',
+  warning: 'badge-warning',
+  error: 'badge-error',
+  // Soft daisyUI badges derive from the theme colour; neutral greys would vanish on dark surfaces.
+  neutral: '!border-0 !bg-base-content/10 !text-base-content/75',
+  ghost: '!border-0 !bg-base-content/6 !text-base-content/50',
+}
+const TEXT: Record<Tone, string> = {
+  primary: 'text-primary',
+  info: 'text-info',
+  success: 'text-success',
+  warning: 'text-warning',
+  error: 'text-error',
+  neutral: 'text-base-content/60',
+  ghost: 'text-base-content/40',
+}
+const BG: Record<Tone, string> = {
+  primary: 'bg-primary',
+  info: 'bg-info',
+  success: 'bg-success',
+  warning: 'bg-warning',
+  error: 'bg-error',
+  neutral: 'bg-base-content/40',
+  ghost: 'bg-base-content/25',
+}
+export const toneText = (t: Tone) => TEXT[t]
+export const toneBg = (t: Tone) => BG[t]
+
+export function Badge({ tone, children, className = '' }: { tone: Tone; children: ReactNode; className?: string }) {
+  return <span className={`badge badge-soft badge-sm whitespace-nowrap ${BADGE[tone]} ${className}`}>{children}</span>
+}
+
+export const TaskBadge = ({ status }: { status: TaskStatus }) => <Badge tone={TASK_TONE[status]}>{TASK_STATUS_LABEL[status]}</Badge>
+export const SessionBadge = ({ status }: { status: SessionStatus }) => <Badge tone={SESSION_TONE[status]}>{SESSION_STATUS_LABEL[status]}</Badge>
+
+/** Status dot; `pulse` adds a soft ping for live work. */
+export function Dot({ tone, pulse = false }: { tone: Tone; pulse?: boolean }) {
+  return (
+    <span className="relative inline-flex size-2 shrink-0">
+      {pulse && <span className={`absolute inline-flex size-full animate-ping rounded-full opacity-60 ${BG[tone]}`} />}
+      <span className={`relative inline-flex size-2 rounded-full ${BG[tone]}`} />
+    </span>
+  )
+}
+
+export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
+  return (
+    <header className="mb-6 flex min-h-12 items-center justify-between gap-6">
+      <div className="min-w-0">
+        <h1 className="text-[22px] leading-7 font-semibold tracking-tight">{title}</h1>
+        {subtitle && <p className="mt-1 truncate text-[13px] leading-5 text-base-content/55">{subtitle}</p>}
+      </div>
+      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+    </header>
+  )
+}
+
+export function EmptyState({ icon: Icon, title, body, action }: { icon: LucideIcon; title: string; body: string; action?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center px-6 py-16 text-center animate-in">
+      <div className="mb-4 grid size-14 place-items-center rounded-full bg-primary/12 text-primary">
+        <Icon size={24} />
+      </div>
+      <h3 className="text-lg font-semibold">{title}</h3>
+      <p className="muted mt-1 max-w-md text-sm leading-relaxed">{body}</p>
+      {action && <div className="mt-5">{action}</div>}
+    </div>
+  )
+}
+
+export const Spinner = ({ label }: { label?: string }) => (
+  <div className="muted flex items-center gap-2 text-sm">
+    <span className="loading loading-spinner loading-sm" />
+    {label}
+  </div>
+)
+
+const ALERT: Record<'error' | 'warning' | 'info' | 'success', [string, LucideIcon]> = {
+  error: ['alert-error', AlertCircle],
+  warning: ['alert-warning', AlertTriangle],
+  info: ['alert-info', Info],
+  success: ['alert-success', CheckCircle2],
+}
+export function Banner({ tone, children, action }: { tone: keyof typeof ALERT; children: ReactNode; action?: ReactNode }) {
+  const [cls, Icon] = ALERT[tone]
+  return (
+    <div role="alert" className={`alert alert-soft ${cls} items-start py-2.5 text-sm`}>
+      <Icon size={16} className="mt-0.5 shrink-0" />
+      <div className="min-w-0 whitespace-pre-wrap break-words">{children}</div>
+      {action}
+    </div>
+  )
+}
+
+/** `list`: rows inside align their content with the title (hover backgrounds bleed into the padding). */
+export function Card({ title, action, children, className = '', list = false }: { title?: string; action?: ReactNode; children: ReactNode; className?: string; list?: boolean }) {
+  return (
+    <section className={`surface p-5 ${className}`}>
+      {title && (
+        <div className="mb-4 flex h-6 items-center justify-between gap-2">
+          <h2 className="text-[13px] font-semibold">{title}</h2>
+          {action}
+        </div>
+      )}
+      {list ? <div className="-mx-3">{children}</div> : children}
+    </section>
+  )
+}
+
+export function Section({ label, action, children }: { label: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="mt-8">
+      <div className="mb-3 flex h-6 items-center justify-between">
+        <h3 className="section-label">{label}</h3>
+        {action}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+export function SearchInput({ value, onChange, placeholder, className = 'w-56' }: { value: string; onChange: (v: string) => void; placeholder: string; className?: string }) {
+  return (
+    <label className={`input input-sm ${className}`}>
+      <Search size={14} className="opacity-50" />
+      <input type="search" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
+    </label>
+  )
+}
+
+export const Kbd = ({ children }: { children: ReactNode }) => <kbd className="kbd kbd-xs">{children}</kbd>
+
+export function Chip({ active, onClick, children, count }: { active: boolean; onClick: () => void; children: ReactNode; count?: number }) {
+  return (
+    <button className={`btn btn-xs rounded-full ${active ? 'btn-neutral' : 'btn-ghost border-base-content/10'}`} onClick={onClick}>
+      {children}
+      {count != null && <span className="opacity-60">{count}</span>}
+    </button>
+  )
+}
+
+export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return (
+    <div role="tablist" className="tabs tabs-box tabs-xs bg-base-300/60">
+      {options.map(([v, label]) => (
+        <button key={v} role="tab" className={`tab ${v === value ? 'tab-active' : ''}`} onClick={() => onChange(v)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function Stat({ icon: Icon, label, value, sub, tone, onClick }: { icon: LucideIcon; label: string; value: ReactNode; sub?: string; tone: Tone; onClick?: () => void }) {
+  return (
+    <button onClick={onClick} className="surface group flex flex-col p-5 text-left transition-colors hover:border-base-content/16">
+      <div className="flex h-8 items-center gap-3">
+        <span className={`grid size-8 place-items-center rounded-lg bg-base-content/5 ${TEXT[tone]}`}>
+          <Icon size={16} />
+        </span>
+        <span className="truncate text-[13px] font-medium text-base-content/65">{label}</span>
+      </div>
+      <div className="mt-4 text-[28px] leading-8 font-semibold tracking-tight tabular-nums">{value}</div>
+      <div className="mt-1 h-4 truncate text-xs leading-4 text-base-content/45">{sub}</div>
+    </button>
+  )
+}
+
+/** Area sparkline for values in 0..max. */
+export function Sparkline({ values, max = 100, className = 'text-primary', height = 40 }: { values: number[]; max?: number; className?: string; height?: number }) {
+  if (values.length < 2) return <div style={{ height }} />
+  const w = 100
+  const pts = values.map((v, i) => [(i / (values.length - 1)) * w, height - (Math.min(max, Math.max(0, v)) / max) * height])
+  const line = pts.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' ')
+  return (
+    <svg viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" className={`w-full ${className}`} style={{ height }}>
+      <polygon points={`0,${height} ${line} ${w},${height}`} className="fill-current opacity-12" />
+      <polyline points={line} fill="none" stroke="currentColor" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+    </svg>
+  )
+}
+
+export function Meter({ value, tone = 'primary' }: { value: number; tone?: Tone }) {
+  return (
+    <div className="h-1.5 w-16 overflow-hidden rounded-full bg-base-content/10">
+      <div className={`h-full rounded-full ${BG[tone]}`} style={{ width: `${Math.min(100, Math.max(0, value * 100))}%` }} />
+    </div>
+  )
+}
+
+export function KeyValues({ rows }: { rows: [string, ReactNode][] }) {
+  return (
+    <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
+      {rows.map(([k, v]) => (
+        <div key={k} className="contents">
+          <dt className="faint">{k}</dt>
+          <dd className="min-w-0 truncate">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+export function Code({ children, maxHeight = 260 }: { children: string; maxHeight?: number }) {
+  return (
+    <pre className="scroll-thin overflow-auto rounded-field border hairline bg-base-300/70 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words select-text" style={{ maxHeight }}>
+      {children}
+    </pre>
+  )
+}
+
+export const Prose = ({ children, className = '' }: { children: string; className?: string }) => (
+  <div className={`text-sm leading-relaxed whitespace-pre-wrap break-words select-text ${className}`}>{children}</div>
+)
+
+export function Avatar({ name, size = 20 }: { name: string; size?: number }) {
+  const hue = [...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 0) % 360
+  return (
+    <span
+      title={name}
+      className="inline-grid shrink-0 place-items-center rounded-full font-semibold text-white"
+      style={{ width: size, height: size, fontSize: size * 0.45, background: `oklch(0.6 0.08 ${hue})` }}
+    >
+      {name.slice(0, 1).toUpperCase()}
+    </span>
+  )
+}
+
+export function LabelChip({ name, color }: { name: string; color: string }) {
+  return (
+    <span className="badge badge-sm border-0 whitespace-nowrap" style={{ background: `#${color}2e`, color: `color-mix(in oklab, #${color} 65%, var(--color-base-content))` }}>
+      {name}
+    </span>
+  )
+}
+
+/** Detail panel header with title and close button. */
+export function DetailHeader({ title, onClose, children }: { title: string; onClose: () => void; children?: ReactNode }) {
+  return (
+    <div className="mb-6">
+      <div className="flex items-start gap-3">
+        <h2 className="min-w-0 flex-1 pt-0.5 text-[17px] leading-6 font-semibold break-words">{title}</h2>
+        <button className="btn btn-ghost btn-sm btn-square -mt-1 -mr-2" onClick={onClose} aria-label="Close">
+          <X size={16} />
+        </button>
+      </div>
+      {children && <div className="mt-3 flex flex-wrap items-center gap-2">{children}</div>}
+    </div>
+  )
+}
+
+/** List with an optional resizable detail panel on the right. Width persists per page. */
+export function SplitView({ id, list, detail }: { id: string; list: ReactNode; detail: ReactNode | null }) {
+  const key = `split:${id}`
+  const [width, setWidth] = useState(() => Number(localStorage.getItem(key)) || 520)
+  const drag = useRef<{ x: number; w: number } | null>(null)
+  useEffect(() => {
+    const move = (e: PointerEvent) => {
+      if (!drag.current) return
+      setWidth(Math.min(Math.max(380, drag.current.w + drag.current.x - e.clientX), window.innerWidth * 0.68))
+    }
+    const up = () => {
+      if (drag.current) localStorage.setItem(key, String(Math.round(width)))
+      drag.current = null
+      document.body.style.cursor = ''
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    return () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+  }, [key, width])
+  return (
+    <div className="flex min-h-0 flex-1 gap-0">
+      <div className="scroll-thin -mx-2 min-w-0 flex-1 overflow-y-auto px-2">{list}</div>
+      {detail && (
+        <>
+          <div
+            className="group flex w-4 shrink-0 cursor-col-resize justify-center"
+            onPointerDown={(e) => {
+              drag.current = { x: e.clientX, w: width }
+              document.body.style.cursor = 'col-resize'
+            }}
+            onDoubleClick={() => setWidth(520)}
+            title="Drag to resize · double-click to reset"
+          >
+            <span className="h-full w-0.5 rounded-full transition-colors group-hover:bg-primary/50" />
+          </div>
+          <aside className="surface scroll-thin shrink-0 overflow-y-auto p-6 animate-in" style={{ width }}>
+            {detail}
+          </aside>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** Selectable list row. */
+export function Row({ selected, onClick, children, className = '', ...rest }: { selected?: boolean; onClick?: () => void; children: ReactNode; className?: string } & React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onClick}
+      onKeyDown={(e) => e.key === 'Enter' && onClick?.()}
+      className={`relative flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-3 py-2 outline-none transition-colors ${
+        selected ? 'bg-base-content/8' : 'hover:bg-base-content/5 focus-visible:bg-base-content/5'
+      } ${className}`}
+      {...rest}
+    >
+      {selected && <span className="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-primary" />}
+      {children}
+    </div>
+  )
+}
+
+export function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return <input type="checkbox" className="toggle toggle-sm toggle-primary" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+}
+
+/** Settings-style row: label + description, control on the right. */
+export function SettingRow({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+  return (
+    <div className="flex min-h-16 items-center justify-between gap-6 py-3">
+      <div className="min-w-0">
+        <div className="text-sm font-medium">{title}</div>
+        {description && <div className="faint mt-0.5 text-xs leading-relaxed">{description}</div>}
+      </div>
+      <div className="shrink-0">{children}</div>
+    </div>
+  )
+}

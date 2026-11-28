@@ -69,24 +69,31 @@ the host with `decision_reason_type: "rule"`.
 
 Every session gets a `--settings` file:
 
-- **deny** `gh pr merge` and pushes to `main`/`master`. Merging is the developer's decision, made in the app.
+- **deny** pushes to `main`/`master`. Agents work on task branches only.
 - **ask** for destructive git operations: force push, `reset --hard`, `clean`, `branch -D`,
   `restore`, `rebase`, `merge`, `stash drop/clear`, `worktree remove`. These land in the Inbox.
+- **merge policy** (Settings → Pull request merges) for `gh pr merge`:
+  - *Allow* (the default): agents land their own PRs;
+  - *Ask*: each merge waits for approval in the Inbox;
+  - *Never*: blocked, and you merge from Issues & PRs.
 
-Together with isolated worktrees on `cp/…` branches, this enforces the default git rules.
+  Every agent merge is logged in the activity feed and the git audit, and triggers a notification.
+
+The rules are generated per session from the current settings (`engine.gitGuard`). Together with
+isolated worktrees on `cp/…` branches, they enforce the default git rules.
 
 ## Session lifecycle
 
 1. The engine creates (or reuses) the task's worktree, composes rules into `instructions.md`, and
    writes `settings.json`.
-2. It spawns the CLI below normal priority, without a console window, inside a kill-on-close
-   Job Object, then sends `initialize` and the first user message.
+2. It spawns the CLI below normal priority (Windows children inherit it) without a console
+   window, then sends `initialize` and the first user message.
 3. Stream events update the transcript, the timeline segments, costs, the Inbox and the git audit.
 4. After a turn's `result`, with no pending input, the host closes stdin and the CLI exits cleanly.
    Follow-up messages restart it with `--resume <session id>`, so conversations persist without
    holding a process (and a concurrency slot) open while idle.
-5. Stop and pause send `interrupt`, close stdin, and kill after 5 s if needed. The conversation stays
-   resumable.
+5. Stop and pause send `interrupt`, close stdin, and kill the process tree after 5 s if needed.
+   Quitting Craft Pilot kills running agents the same way. The conversation stays resumable.
 
 ## Notes and limits
 
@@ -95,3 +102,5 @@ Together with isolated worktrees on `cp/…` branches, this enforces the default
 - `total_cost_usd` and `usage` in `result` are per process, so Craft Pilot adds them to the
   session's earlier totals when a session is resumed.
 - `claude.exe` is a native executable on Windows; for an unusual install, set the CLI path in Settings.
+- Implementation: `src/main/engine/claude.ts` (protocol, args, process) and `engine.ts` (lifecycle).
+  `tests/fake-claude.mjs` speaks the same protocol for the end-to-end tests.

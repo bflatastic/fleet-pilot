@@ -1,0 +1,141 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  applicableRules,
+  canTransition,
+  compose,
+  findDuplicate,
+  isBuildCommand,
+  isGitCommand,
+  nextRunnable,
+  openDependencies,
+  render,
+  reorder,
+  slugify,
+  taskMessage,
+  templateVars,
+  truncate,
+  VARIABLES,
+  wouldCycle,
+} from '../src/main/engine/core'
+import { describeWriteOp, summarizeChecks, writeOpArgs } from '../src/shared/github'
+import type { Repo, Rule, Task, TaskStatus } from '../src/shared/model'
+import { questionChoices, questionSummary } from '../src/shared/model'
+
+function task(id: number, status: TaskStatus, priority = 1, position = id * 10): Task {
+  return {
+    id, title: `t${id}`, description: '', repoId: 1, workflow: null, source: 'manual', sourceNumber: null, sourceUrl: null, priority, position, status,
+    assignedSession: null, sessionId: null, branch: null, worktree: null, attempts: 0, error: null, result: null, createdAt: id, updatedAt: id, startedAt: null, finishedAt: null,
+  }
+}
+
+describe('text helpers', () => {
+  it('slugifies', () => {
+    expect(slugify('Fix login crash!', 40)).toBe('fix-login-crash')
+    expect(slugify('  ##  ', 40)).toBe('task')
+    expect(slugify('abcdefghij', 4)).toBe('abcd')
+  })
+  it('truncates on characters', () => {
+    expect(truncate('héllo', 2)).toBe('hé…')
+    expect(truncate('hi', 5)).toBe('hi')
+  })
+})
+
+describe('queue', () => {
+  it('picks highest priority then position', () => {
+    const tasks = [task(1, 'queued', 1, 10), task(2, 'queued', 2, 30), task(3, 'queued', 2, 20), task(4, 'draft', 3, 0)]
+    expect(nextRunnable(tasks, [], 0, 2, new Set())?.id).toBe(3)
+  })
+  it('respects the concurrency limit', () => {
+    expect(nextRunnable([task(1, 'queued')], [], 2, 2, new Set())).toBeNull()
+  })
+  it('waits for dependencies', () => {
+    const deps: [number, number][] = [[1, 2]]
+    expect(nextRunnable([task(1, 'queued', 3), task(2, 'running')], deps, 0, 2, new Set())).toBeNull()
+    expect(openDependencies(1, deps, [task(1, 'queued'), task(2, 'running')])).toEqual([2])
+    expect(nextRunnable([task(1, 'queued', 3), task(2, 'completed')], deps, 0, 2, new Set())?.id).toBe(1)
+  })
+  it('holds tasks pinned to a busy session', () => {
+    const t = { ...task(1, 'queued'), assignedSession: 's1' }
+    expect(nextRunnable([t], [], 0, 2, new Set(['s1']))).toBeNull()
+    expect(nextRunnable([t], [], 0, 2, new Set())).not.toBeNull()
+  })
+  it('detects cycles', () => {
+    const deps: [number, number][] = [[1, 2], [2, 3]]
+    expect(wouldCycle(deps, 3, 1)).toBe(true)
+    expect(wouldCycle(deps, 1, 1)).toBe(true)
+    expect(wouldCycle(deps, 1, 3)).toBe(false)
+  })
+  it('finds duplicates only among unfinished tasks', () => {
+    const a = { ...task(1, 'queued'), source: 'issue' as const, sourceNumber: 7 }
+    expect(findDuplicate([a], 1, 'issue', 7)?.id).toBe(1)
+    expect(findDuplicate([a], 2, 'issue', 7)).toBeNull()
+    expect(findDuplicate([a], 1, 'pr', 7)).toBeNull()
+    expect(findDuplicate([{ ...a, status: 'completed' }], 1, 'issue', 7)).toBeNull()
+  })
+  it('validates transitions', () => {
+    expect(canTransition('draft', 'queued')).toBe(true)
+    expect(canTransition('draft', 'running')).toBe(false)
+    expect(canTransition('failed', 'queued')).toBe(true)
+    expect(canTransition('completed', 'running')).toBe(false)
+  })
+  it('reorders and renumbers', () => {
+    const order: [number, number][] = [[1, 10], [2, 20], [3, 30]]
+    expect(reorder(order, 3, 0)).toEqual([[3, 10], [1, 20], [2, 30]])
+    expect(reorder(order, 9, 0)).toEqual([])
+    expect(reorder(order, 1, 0)).toEqual([])
+  })
+})
+
+describe('rules', () => {
+  const rule = (id: number, scope: Rule['scope'], repoId: number | null, workflow: string | null, body: string): Rule => ({
+    id, scope, repoId, workflow, name: `r${id}`, enabled: true, position: id, version: 2, body, updatedAt: 0,
+  })
+  it('renders known variables and keeps unknown ones', () => {
+    expect(render('in {{ repo }} {{nope}} {{', { repo: 'craft' })).toBe('in craft {{nope}} {{')
+  })
+  it('filters and orders by scope', () => {
+    const rules = [rule(1, 'workflow', null, 'bug-fix', 'w'), rule(2, 'repo', 5, null, 'r5'), rule(3, 'repo', 6, null, 'r6'), rule(4, 'global', null, null, 'g'), rule(5, 'global', null, null, '  ')]
+    expect(applicableRules(rules, 5, 'bug-fix').map((r) => r.id)).toEqual([4, 2, 1])
+    expect(applicableRules(rules, null, null).map((r) => r.id)).toEqual([4])
+  })
+  it('composes and records versions', () => {
+    const c = compose([rule(4, 'global', null, null, 'Hello {{repo}}')], { repo: 'x' })
+    expect(c.text).toContain('## Global rules')
+    expect(c.text).toContain('Hello x')
+    expect(c.used).toEqual([{ ruleId: 4, version: 2, name: 'r4' }])
+    expect(compose([], {})).toEqual({ text: '', used: [] })
+  })
+  it('builds a neutral task message with every template variable', () => {
+    const t = { ...task(1, 'queued'), title: '#12 Crash', source: 'issue' as const, sourceNumber: 12, sourceUrl: 'https://github.com/a/b/issues/12', description: 'Steps' }
+    const repo: Repo = { id: 1, projectId: null, name: 'b', path: 'C:/b', github: 'a/b', defaultBranch: 'main', createdAt: 0 }
+    const m = taskMessage(t, repo, 'cp/1-crash', 'C:/wt/1', 'boom')
+    expect(m).toContain('GitHub issue #12: https://github.com/a/b/issues/12')
+    expect(m).toContain('branch `cp/1-crash`')
+    expect(m).toContain('boom')
+    const vars = templateVars(t, repo, 'cp/1-crash', 'C:/wt/1', 'bug-fix')
+    expect(VARIABLES.every(([k]) => k in vars)).toBe(true)
+    expect(vars['task.number']).toBe('12')
+  })
+  it('classifies shell commands', () => {
+    expect(isBuildCommand('cargo test -p x')).toBe(true)
+    expect(isBuildCommand('git status')).toBe(false)
+    expect(isGitCommand('cd x && git push origin cp/1')).toBe(true)
+    expect(isGitCommand('echo gitlab')).toBe(false)
+  })
+})
+
+describe('shared helpers', () => {
+  it('parses AskUserQuestion choices', () => {
+    const q = { kind: 'question' as const, toolName: 'AskUserQuestion', input: { questions: [{ question: 'Color?', options: [{ label: 'Red', description: 'warm' }, { label: 'Blue' }] }] } }
+    expect(questionChoices(q)[0].options[1].label).toBe('Blue')
+    expect(questionSummary(q)).toBe('Color?')
+    expect(questionSummary({ kind: 'permission', toolName: 'Bash', input: { command: 'git push\nmore' } })).toBe('Allow Bash: git push')
+  })
+  it('summarizes checks and builds gh write args', () => {
+    expect(summarizeChecks([{ conclusion: 'SUCCESS' }, { conclusion: 'FAILURE' }, { state: 'PENDING' }])).toEqual({ passed: 1, failed: 1, pending: 1 })
+    expect(writeOpArgs({ kind: 'merge', number: 7, method: 'squash', deleteBranch: true }, 'a/b')).toEqual(['pr', 'merge', '7', '--squash', '--delete-branch', '--repo', 'a/b'])
+    expect(writeOpArgs({ kind: 'closeIssue', number: 3, comment: '' }, 'a/b')).toEqual(['issue', 'close', '3', '--repo', 'a/b'])
+    expect(describeWriteOp({ kind: 'approve', number: 2, body: '' })).toBe('Approve PR #2')
+  })
+})

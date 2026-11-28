@@ -1,0 +1,240 @@
+// Repository registry: projects, branches, worktrees, rules and sessions per repository.
+
+import { FolderGit2, FolderOpen, FolderPlus, GitBranch, Import, Plus, RefreshCw, SquareTerminal, Trash2 } from 'lucide-react'
+
+import type { AppState } from '../../../shared/api'
+import type { Id, Repo } from '../../../shared/model'
+import { Badge, Banner, DetailHeader, Dot, EmptyState, KeyValues, PageHeader, Row, SESSION_TONE, Section, Spinner, SplitView } from '../components/ui'
+import { ago } from '../lib/format'
+import { confirmThen, go, openDialog, openRule, openSession, openTask, send, ui, useUi } from '../lib/store'
+import { isActive, isLive } from '../../../shared/model'
+
+async function addRepo(projectId: Id | null) {
+  const path = await window.api.pickFolder()
+  if (path) send({ type: 'addRepo', path, projectId })
+}
+
+export function ReposPage({ s }: { s: AppState }) {
+  const selected = useUi((u) => u.selection.repo)
+  const repo = s.repos.find((r) => r.id === selected)
+  const loose = s.repos.filter((r) => r.projectId == null || !s.projects.some((p) => p.id === r.projectId))
+  return (
+    <>
+      <PageHeader
+        title="Repositories"
+        subtitle={`${s.repos.length} registered · ${s.projects.length} projects`}
+        actions={
+          <>
+            <button className="btn btn-sm" onClick={() => openDialog({ kind: 'newProject' })}>
+              <FolderPlus size={15} /> New project
+            </button>
+            <button className="btn btn-sm btn-primary" onClick={() => void addRepo(null)}>
+              <Plus size={15} /> Add repository
+            </button>
+          </>
+        }
+      />
+      <SplitView
+        id="repos"
+        list={
+          !s.repos.length && !s.projects.length ? (
+            <div className="surface">
+              <EmptyState
+                icon={FolderGit2}
+                title="No repositories yet"
+                body="Pick a local Git checkout. Craft Pilot reads its branches and worktrees, connects its GitHub remote, and runs agents in isolated worktrees next to it."
+                action={<button className="btn btn-primary btn-sm" onClick={() => void addRepo(null)}><Plus size={15} /> Add repository</button>}
+              />
+            </div>
+          ) : (
+            <div className="space-y-5 pb-4">
+              {s.projects.map((p) => {
+                const repos = s.repos.filter((r) => r.projectId === p.id)
+                return (
+                  <div key={p.id}>
+                    <div className="section-label mb-1.5 flex items-center gap-2 px-3">
+                      {p.name}
+                      <div className="ml-auto flex gap-1 normal-case">
+                        <button className="btn btn-ghost btn-xs btn-square" title="Add a repository to this project" onClick={() => void addRepo(p.id)}><Plus size={13} /></button>
+                        {!repos.length && <button className="btn btn-ghost btn-xs btn-square" title="Delete empty project" onClick={() => send({ type: 'deleteProject', id: p.id })}><Trash2 size={13} /></button>}
+                      </div>
+                    </div>
+                    {!repos.length && <p className="faint px-3 text-xs">No repositories in this project yet.</p>}
+                    {repos.map((r) => <RepoRow key={r.id} s={s} r={r} selected={selected === r.id} />)}
+                  </div>
+                )
+              })}
+              {loose.length > 0 && (
+                <div>
+                  {s.projects.length > 0 && <div className="section-label mb-1.5 px-3">No project</div>}
+                  {loose.map((r) => <RepoRow key={r.id} s={s} r={r} selected={selected === r.id} />)}
+                </div>
+              )}
+            </div>
+          )
+        }
+        detail={repo ? <RepoDetail key={repo.id} s={s} r={repo} /> : null}
+      />
+    </>
+  )
+}
+
+function RepoRow({ s, r, selected }: { s: AppState; r: Repo; selected: boolean }) {
+  const live = s.sessions.filter((x) => x.repoId === r.id && isLive(x.status)).length
+  const info = s.repoInfo[r.id]
+  const dirty = info?.status === 'ready' ? info.value.dirtyFiles : 0
+  return (
+    <Row selected={selected} onClick={() => ui.set((u) => ({ selection: { ...u.selection, repo: r.id } }))}>
+      <FolderGit2 size={17} className="shrink-0 text-primary" />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-medium">{r.name}</div>
+        <div className="faint truncate font-mono text-xs">{r.path}</div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {r.github ? <span className="muted text-xs">{r.github}</span> : <Badge tone="ghost">No GitHub remote</Badge>}
+        {dirty > 0 && <Badge tone="warning">{dirty} uncommitted</Badge>}
+        {live > 0 && <Badge tone="primary">{live} running</Badge>}
+      </div>
+    </Row>
+  )
+}
+
+function RepoDetail({ s, r }: { s: AppState; r: Repo }) {
+  const info = s.repoInfo[r.id]
+  const g = s.github[r.id]
+  const rules = s.rules.filter((x) => x.scope === 'repo' && x.repoId === r.id)
+  const sessions = s.sessions.filter((x) => x.repoId === r.id).slice(0, 8)
+  const norm = (p: string) => p.replace(/\\/g, '/').toLowerCase()
+  return (
+    <div>
+      <DetailHeader title={r.name} onClose={() => ui.set((u) => ({ selection: { ...u.selection, repo: null } }))}>
+        <span className="faint truncate font-mono text-xs">{r.path}</span>
+        <button className="btn btn-ghost btn-xs btn-square" title="Open in Explorer" onClick={() => window.api.openPath(r.path)}><FolderOpen size={13} /></button>
+      </DetailHeader>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn btn-sm btn-primary" onClick={() => openDialog({ kind: 'newTask', repoId: r.id })}><Plus size={14} /> New task here</button>
+        <button className="btn btn-sm" onClick={() => openDialog({ kind: 'newSession', repoId: r.id })}><SquareTerminal size={14} /> New session</button>
+        <button className="btn btn-sm" onClick={() => send({ type: 'refreshRepo', id: r.id })}><RefreshCw size={14} /> Refresh</button>
+        <button className="btn btn-sm" title="Import CLAUDE.md, AGENTS.md, copilot instructions and CONTRIBUTING.md as versioned repository rules" onClick={() => send({ type: 'importRepoRules', repoId: r.id })}>
+          <Import size={14} /> Import rules
+        </button>
+        <button
+          className="btn btn-sm btn-ghost text-error"
+          onClick={() => confirmThen(`Remove ${r.name}?`, 'Craft Pilot forgets this repository and its rules. Nothing on disk is deleted: the checkout, worktrees and branches stay as they are.', 'Remove repository', true, [{ type: 'removeRepo', id: r.id }])}
+        >
+          <Trash2 size={14} /> Remove
+        </button>
+      </div>
+
+      <Section label="Details">
+        <KeyValues
+          rows={[
+            [
+              'Project',
+              <select key="p" className="select select-xs w-48" value={r.projectId ?? ''} onChange={(e) => send({ type: 'setRepoProject', repoId: r.id, projectId: e.target.value ? Number(e.target.value) : null })}>
+                <option value="">None</option>
+                {s.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>,
+            ],
+            ['GitHub', r.github ? <button key="g" className="link link-primary" onClick={() => window.api.openExternal(`https://github.com/${r.github}`)}>{r.github}</button> : <span className="faint">No GitHub remote on origin</span>],
+            ['Default branch', <span key="d" className="font-mono text-xs">{r.defaultBranch}</span>],
+            ...(info?.status === 'ready'
+              ? ([
+                  ['Checked out', <span key="c" className="font-mono text-xs">{info.value.currentBranch ?? 'detached'}</span>],
+                  ['Uncommitted', <span key="u" className={info.value.dirtyFiles ? 'text-warning' : ''}>{info.value.dirtyFiles} files</span>],
+                ] as [string, React.ReactNode][])
+              : []),
+            ...(g ? ([['On GitHub', <button key="o" className="link link-hover" onClick={() => go('github')}>{g.issues.length} issues · {g.prs.length} pull requests</button>]] as [string, React.ReactNode][]) : []),
+          ]}
+        />
+      </Section>
+
+      {!info || info.status === 'loading' ? (
+        <div className="mt-6"><Spinner label="Reading branches and worktrees…" /></div>
+      ) : info.status === 'failed' ? (
+        <div className="mt-6"><Banner tone="error">{info.error}</Banner></div>
+      ) : (
+        <>
+          <Section label={`Worktrees (${info.value.worktrees.length})`}>
+            <div className="space-y-2">
+              {info.value.worktrees.map((wt) => {
+                const main = norm(wt.path) === norm(info.value.root)
+                const task = s.tasks.find((t) => t.worktree && norm(t.worktree) === norm(wt.path))
+                const busy = task != null && isActive(task.status)
+                return (
+                  <div key={wt.path} className="flex items-center gap-3 rounded-field border hairline bg-base-200/60 px-3 py-2">
+                    <GitBranch size={15} className={main ? 'opacity-40' : 'text-primary'} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-sm">
+                        <span className="font-mono font-medium">{wt.branch ?? 'detached'}</span>
+                        {main && <Badge tone="neutral">Main checkout</Badge>}
+                        {wt.locked && <Badge tone="warning">Locked</Badge>}
+                        {wt.prunable && <Badge tone="error">Missing on disk</Badge>}
+                        {task && <button className="link link-hover text-xs" onClick={() => openTask(task.id)}>task #{task.id}</button>}
+                      </div>
+                      <div className="faint truncate font-mono text-xs">{wt.path}</div>
+                    </div>
+                    <button className="btn btn-ghost btn-xs btn-square" title="Open in Explorer" onClick={() => window.api.openPath(wt.path)}><FolderOpen size={13} /></button>
+                    {!main && (
+                      <div className="dropdown dropdown-end">
+                        <button tabIndex={0} className="btn btn-ghost btn-xs btn-square" disabled={busy} title={busy ? 'In use by a running task' : 'Remove worktree'}>
+                          <Trash2 size={13} />
+                        </button>
+                        <ul tabIndex={0} className="dropdown-content menu menu-sm z-10 w-72 rounded-box border hairline bg-base-100 p-1 shadow-xl">
+                          <li>
+                            <button onClick={() => confirmThen('Remove worktree?', `Removes ${wt.path} with git worktree remove. Git refuses if it has uncommitted changes, so nothing is lost; the branch is kept.`, 'Remove', false, [{ type: 'removeWorktree', repoId: r.id, path: wt.path, force: false }])}>
+                              Remove (keeps uncommitted work safe)
+                            </button>
+                          </li>
+                          <li>
+                            <button className="text-error" onClick={() => confirmThen('Discard uncommitted changes?', `Force-removes ${wt.path} and permanently deletes any uncommitted changes in it. Commits on its branch are kept.`, 'Force remove', true, [{ type: 'removeWorktree', repoId: r.id, path: wt.path, force: true }])}>
+                              Force remove (discard changes)…
+                            </button>
+                          </li>
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </Section>
+          <Section label={`Branches (${info.value.branches.length})`}>
+            <div className="flex flex-wrap gap-1.5">
+              {info.value.branches.slice(0, 80).map((b) => (
+                <Badge key={b} tone={b.startsWith('cp/') ? 'primary' : b === r.defaultBranch ? 'success' : 'neutral'} className="font-mono">
+                  {b}
+                </Badge>
+              ))}
+            </div>
+          </Section>
+        </>
+      )}
+
+      <Section
+        label="Repository rules"
+        action={<button className="btn btn-ghost btn-xs btn-square" title="New repository rule" onClick={() => openDialog({ kind: 'newRule', scope: 'repo', repoId: r.id, workflow: null })}><Plus size={13} /></button>}
+      >
+        {!rules.length && <p className="faint text-sm">None yet. Import CLAUDE.md / AGENTS.md or add a rule.</p>}
+        {rules.map((rule) => (
+          <div key={rule.id} className="flex items-center gap-2 text-sm">
+            <Dot tone={rule.enabled ? 'success' : 'ghost'} />
+            <button className="link link-hover" onClick={() => openRule(rule.id)}>{rule.name}</button>
+            <span className="faint text-xs">v{rule.version}{rule.enabled ? '' : ' · disabled'}</span>
+          </div>
+        ))}
+      </Section>
+      {sessions.length > 0 && (
+        <Section label="Recent sessions">
+          {sessions.map((x) => (
+            <div key={x.id} className="flex items-center gap-2 text-sm">
+              <Dot tone={SESSION_TONE[x.status]} />
+              <button className="link link-hover min-w-0 truncate" onClick={() => openSession(x.id)}>{x.title}</button>
+              <span className="faint shrink-0 text-xs">{ago(x.lastActivity)}</span>
+            </div>
+          ))}
+        </Section>
+      )}
+    </div>
+  )
+}
