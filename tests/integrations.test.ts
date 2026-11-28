@@ -9,6 +9,7 @@ import { gitGuard } from '../src/main/engine/engine'
 import * as git from '../src/main/engine/git'
 import { treeStat, type ProcInfo } from '../src/main/engine/monitor'
 import { Store } from '../src/main/engine/store'
+import { parseRepoSlug } from '../src/shared/github'
 import { tempRepo } from './helpers'
 
 describe('claude protocol', () => {
@@ -50,6 +51,15 @@ describe('claude protocol', () => {
 })
 
 describe('git', () => {
+  it('reads owner/name from typed or pasted text', () => {
+    expect(parseRepoSlug(' owner/repo ')).toBe('owner/repo')
+    expect(parseRepoSlug('https://github.com/owner/my.repo.git')).toBe('owner/my.repo')
+    expect(parseRepoSlug('https://github.com/owner/repo/')).toBe('owner/repo')
+    expect(parseRepoSlug('git@github.com:a/b.git')).toBe('a/b')
+    // Not a repository: other hosts, deeper paths, option-like or path-like input.
+    for (const bad of ['https://gitlab.com/a/b', 'https://github.com/a/b/pull/3', 'repo', '--upload-pack=x/y', '../a/b', 'C:/code/repo', 'a/b c']) expect(parseRepoSlug(bad)).toBeNull()
+  })
+
   it('parses slugs and worktree listings', () => {
     expect(git.parseGithubSlug('https://github.com/owner/repo.git')).toBe('owner/repo')
     expect(git.parseGithubSlug('git@github.com:a/b.git')).toBe('a/b')

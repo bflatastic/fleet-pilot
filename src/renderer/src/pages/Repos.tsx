@@ -9,10 +9,7 @@ import { ago } from '../lib/format'
 import { confirmThen, go, openDialog, openRule, openSession, openTask, send, ui, useUi } from '../lib/store'
 import { isActive, isLive } from '../../../shared/model'
 
-async function addRepo(projectId: Id | null) {
-  const path = await window.api.pickFolder()
-  if (path) send({ type: 'addRepo', path, projectId })
-}
+const addRepo = (projectId: Id | null) => openDialog({ kind: 'addRepo', projectId })
 
 export function ReposPage({ s }: { s: AppState }) {
   const selected = useUi((u) => u.selection.repo)
@@ -28,7 +25,7 @@ export function ReposPage({ s }: { s: AppState }) {
             <button className="btn btn-sm" onClick={() => openDialog({ kind: 'newProject' })}>
               <FolderPlus size={15} /> New project
             </button>
-            <button className="btn btn-sm btn-primary" onClick={() => void addRepo(null)}>
+            <button className="btn btn-sm btn-primary" onClick={() => addRepo(null)}>
               <Plus size={15} /> Add repository
             </button>
           </>
@@ -37,17 +34,30 @@ export function ReposPage({ s }: { s: AppState }) {
       <SplitView
         id="repos"
         list={
-          !s.repos.length && !s.projects.length ? (
+          !s.repos.length && !s.projects.length && !s.cloning.length ? (
             <div className="surface">
               <EmptyState
                 icon={FolderGit2}
                 title="No repositories yet"
-                body="Pick a local Git checkout. Craft Pilot reads its branches and worktrees, connects its GitHub remote, and runs agents in isolated worktrees next to it."
-                action={<button className="btn btn-primary btn-sm" onClick={() => void addRepo(null)}><Plus size={15} /> Add repository</button>}
+                body="Pick a repository from GitHub and Craft Pilot clones it for you, or point it at a checkout you already have. Agents then work in isolated worktrees next to it."
+                action={<button className="btn btn-primary btn-sm" onClick={() => addRepo(null)}><Plus size={15} /> Add repository</button>}
               />
             </div>
           ) : (
             <div className="space-y-5">
+              {s.cloning.length > 0 && (
+                <div>
+                  {s.cloning.map((slug) => (
+                    <div key={slug} className="flex min-h-10 items-center gap-3 px-3 py-2" role="status">
+                      <span className="loading loading-spinner loading-xs text-primary" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium">{slug.split('/')[1]}</div>
+                        <div className="faint truncate text-xs">Cloning {slug} into {s.cloneRoot}…</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
               {s.projects.map((p) => {
                 const repos = s.repos.filter((r) => r.projectId === p.id)
                 return (
@@ -55,7 +65,7 @@ export function ReposPage({ s }: { s: AppState }) {
                     <div className="section-label mb-1.5 flex items-center gap-2 px-3">
                       {p.name}
                       <div className="ml-auto flex gap-1 normal-case">
-                        <button className="btn btn-ghost btn-xs btn-square" title="Add a repository to this project" onClick={() => void addRepo(p.id)}><Plus size={13} /></button>
+                        <button className="btn btn-ghost btn-xs btn-square" title="Add a repository to this project" onClick={() => addRepo(p.id)}><Plus size={13} /></button>
                         {!repos.length && <button className="btn btn-ghost btn-xs btn-square" title="Delete empty project" onClick={() => send({ type: 'deleteProject', id: p.id })}><Trash2 size={13} /></button>}
                       </div>
                     </div>

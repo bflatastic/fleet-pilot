@@ -166,11 +166,11 @@ export function Section({ label, action, children }: { label: string; action?: R
   )
 }
 
-export function SearchInput({ value, onChange, placeholder, className = 'w-56' }: { value: string; onChange: (v: string) => void; placeholder: string; className?: string }) {
+export function SearchInput({ value, onChange, placeholder, className = 'w-56', autoFocus }: { value: string; onChange: (v: string) => void; placeholder: string; className?: string; autoFocus?: boolean }) {
   return (
     <label className={`input input-sm ${className}`}>
       <Search size={14} className="opacity-50" />
-      <input type="search" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
+      <input type="search" autoFocus={autoFocus} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={placeholder} />
     </label>
   )
 }

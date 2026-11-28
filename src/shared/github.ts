@@ -8,6 +8,22 @@ export interface Label {
   color: string
 }
 
+/** A repository the signed-in GitHub account can reach: its own, a collaborator's, or an org's. */
+export interface RemoteRepo {
+  /** `owner/name` */
+  slug: string
+  description: string | null
+  isPrivate: boolean
+  pushedAt: string | null
+  archived: boolean
+}
+
+/** `owner/name` from what someone typed or pasted: a slug, or an HTTPS / SSH GitHub URL. */
+export function parseRepoSlug(text: string): string | null {
+  const m = text.trim().match(/^(?:(?:https?:\/\/|ssh:\/\/git@)github\.com\/|git@github\.com:)?([A-Za-z0-9][\w.-]*)\/([A-Za-z0-9_][\w.-]*?)(?:\.git)?\/?$/)
+  return m ? `${m[1]}/${m[2]}` : null
+}
+
 export interface Issue {
   number: number
   title: string

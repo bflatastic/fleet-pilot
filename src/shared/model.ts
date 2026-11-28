@@ -273,6 +273,8 @@ export interface Settings {
   notifications: boolean
   schedulerPaused: boolean
   worktreeRoot: string
+  /** Where repositories picked from GitHub are cloned. Empty = Documents\GitHub. */
+  cloneRoot: string
   theme: 'dark' | 'light' | 'system'
   githubRefreshMinutes: number
   mergePolicy: MergePolicy
@@ -293,6 +295,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifications: true,
   schedulerPaused: false,
   worktreeRoot: '',
+  cloneRoot: '',
   theme: 'dark',
   githubRefreshMinutes: 5,
   mergePolicy: 'allow',

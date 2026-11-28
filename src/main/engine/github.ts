@@ -1,7 +1,7 @@
 // GitHub via the `gh` CLI, reusing the developer's `gh auth`. Writes only run after the UI
 // confirmed them.
 
-import type { Issue, PrDetail, PullRequest, WriteOp } from '../../shared/github'
+import type { Issue, PrDetail, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
 import { writeOpArgs } from '../../shared/github'
 import { exec } from './git'
 
@@ -27,6 +27,15 @@ export const listPrs = async (repo: string, limit = 100): Promise<PullRequest[]>
 
 export const prDetail = async (repo: string, n: number): Promise<PrDetail> =>
   JSON.parse(await gh(['pr', 'view', String(n), '--repo', repo, '--json', 'files,reviews,closingIssuesReferences,mergeStateStatus,statusCheckRollup']))
+
+/** Every repository the account can reach (own, collaborator, organization), most recently pushed first. */
+export async function listRepos(): Promise<RemoteRepo[]> {
+  const out = await gh(['api', 'user/repos?per_page=100&sort=pushed', '--paginate', '--jq', '.[] | {slug: .full_name, description, isPrivate: .private, pushedAt: .pushed_at, archived}'])
+  return out.split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l) as RemoteRepo)
+}
+
+/** `gh repo clone`, so private repositories work with the developer's existing sign-in. */
+export const clone = (slug: string, dest: string, cwd: string) => exec('gh', ['repo', 'clone', slug, dest], cwd, ENV)
 
 export const execute = async (repo: string, op: WriteOp) => (await gh(writeOpArgs(op, repo))).trim()
 

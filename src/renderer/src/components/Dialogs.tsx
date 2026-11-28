@@ -1,15 +1,15 @@
 // Modal dialogs: creation forms, confirmations and GitHub write approvals.
 
-import { TriangleAlert, X } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { Check, FolderOpen, Lock, RefreshCw, TriangleAlert, X } from 'lucide-react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
-import type { AppState } from '../../../shared/api'
-import { MERGE_METHOD_LABEL, type MergeMethod } from '../../../shared/github'
+import type { AppState, Loadable } from '../../../shared/api'
+import { MERGE_METHOD_LABEL, parseRepoSlug, type MergeMethod, type RemoteRepo } from '../../../shared/github'
 import type { Id } from '../../../shared/model'
 import { isTerminal } from '../../../shared/model'
-import { priorityLabel } from '../lib/format'
-import { closeDialog, send, useUi, type Dialog } from '../lib/store'
-import { Banner, Kbd, Toggle } from './ui'
+import { agoIso, priorityLabel } from '../lib/format'
+import { closeDialog, go, send, useUi, type Dialog } from '../lib/store'
+import { Badge, Banner, Chip, Kbd, SearchInput, Segmented, Spinner, Toggle } from './ui'
 
 function Modal({ title, children, footer, width = 'w-[560px]' }: { title: string; children: ReactNode; footer: ReactNode; width?: string }) {
   useEffect(() => {
@@ -228,6 +228,174 @@ function TextDialog({ title, label, placeholder, confirm, onSubmit, rows = 0, re
   )
 }
 
+const sameSlug = (a: string, b: string | null | undefined) => a.toLowerCase() === b?.toLowerCase()
+/** More rows than this are never rendered; searching narrows the list instead. */
+const REPO_ROWS = 100
+
+/** Add a repository: pick one from GitHub (it is cloned for you) or use a local checkout. */
+function AddRepo({ s, projectId }: { s: AppState; projectId: Id | null }) {
+  const [source, setSource] = useState<'github' | 'local'>('github')
+  const [repos, setRepos] = useState<Loadable<RemoteRepo[]>>({ status: 'loading' })
+  const [query, setQuery] = useState('')
+  const [owner, setOwner] = useState('')
+  const [picked, setPicked] = useState<string | null>(null)
+  const load = () => {
+    setRepos({ status: 'loading' })
+    window.api.githubRepos().then(
+      (value) => setRepos({ status: 'ready', value }),
+      (e: Error) => setRepos({ status: 'failed', error: e.message.replace(/^Error invoking remote method '\w+': (Error: )?/, '') }),
+    )
+  }
+  useEffect(load, [])
+
+  const all = repos.status === 'ready' ? repos.value : []
+  const owners = useMemo(() => {
+    const count = new Map<string, number>()
+    for (const r of all) count.set(r.slug.split('/')[0]!, (count.get(r.slug.split('/')[0]!) ?? 0) + 1)
+    return [...count].sort((a, b) => b[1] - a[1])
+  }, [all])
+  // A pasted URL is matched by the owner/name inside it.
+  const typed = parseRepoSlug(query)
+  const needle = (typed ?? query.trim()).toLowerCase()
+  const matches = all.filter((r) => (!owner || r.slug.startsWith(`${owner}/`)) && (!needle || r.slug.toLowerCase().includes(needle) || (r.description?.toLowerCase().includes(needle) ?? false)))
+  // Anything typed as owner/name can be cloned even if it isn't in the list (public or newly shared).
+  const pasted = typed && !all.some((r) => sameSlug(r.slug, typed)) ? typed : null
+  const rows: RemoteRepo[] = [...(pasted ? [{ slug: pasted, description: 'Not in your list. Clone it by name.', isPrivate: false, pushedAt: null, archived: false }] : []), ...matches.slice(0, REPO_ROWS)]
+  const busy = (slug: string) => s.repos.some((r) => sameSlug(slug, r.github)) || s.cloning.some((c) => sameSlug(slug, c))
+  const selectable = rows.map((r) => r.slug).filter((x) => !busy(x))
+  const choice = picked && selectable.includes(picked) ? picked : selectable.length === 1 ? selectable[0]! : null
+
+  const clone = (repo: string | null) => {
+    if (!repo) return
+    send({ type: 'cloneRepo', repo, projectId })
+    go('repos')
+    closeDialog()
+  }
+  const move = (by: number) => {
+    if (!selectable.length) return
+    const i = choice ? selectable.indexOf(choice) : by > 0 ? -1 : 0
+    setPicked(selectable[(i + by + selectable.length) % selectable.length]!)
+  }
+  const useFolder = async () => {
+    const path = await window.api.pickFolder()
+    if (!path) return
+    send({ type: 'addRepo', path, projectId })
+    closeDialog()
+  }
+  const changeRoot = async () => {
+    const cloneRoot = await window.api.pickFolder('Choose where to clone repositories')
+    if (cloneRoot) send({ type: 'updateSettings', settings: { cloneRoot } })
+  }
+
+  return (
+    <Modal
+      title="Add repository"
+      width="w-[640px]"
+      footer={
+        source === 'github' ? (
+          <>
+            <div className="mr-auto flex min-w-0 items-center gap-1 text-xs">
+              <span className="muted min-w-0 truncate" title={s.cloneRoot}>
+                Clones into {s.cloneRoot}
+              </span>
+              <button className="btn btn-ghost btn-xs shrink-0" onClick={() => void changeRoot()}>
+                Change
+              </button>
+            </div>
+            <Footer confirm="Clone and add" disabled={!choice} onConfirm={() => clone(choice)} />
+          </>
+        ) : (
+          <button className="btn btn-ghost" onClick={closeDialog}>
+            Cancel
+          </button>
+        )
+      }
+    >
+      <Segmented value={source} onChange={setSource} options={[['github', 'From GitHub'], ['local', 'Local folder']]} />
+      {source === 'local' ? (
+        <div className="flex h-[372px] flex-col items-center justify-center gap-4 text-center">
+          <p className="muted max-w-sm text-sm">Use a Git checkout that is already on this computer. Nothing is copied or moved; agents work in separate worktrees beside it.</p>
+          <button className="btn btn-primary btn-sm" autoFocus onClick={() => void useFolder()}>
+            <FolderOpen size={15} /> Choose folder…
+          </button>
+        </div>
+      ) : (
+        <div className="flex h-[372px] flex-col gap-3">
+          <div
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault()
+                move(e.key === 'ArrowDown' ? 1 : -1)
+              } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) clone(choice)
+            }}
+          >
+            <SearchInput value={query} onChange={setQuery} placeholder="Search your repositories, or paste owner/name or a GitHub URL" className="w-full" autoFocus />
+          </div>
+          {owners.length > 1 && (
+            <div className="flex flex-wrap gap-1.5">
+              <Chip active={!owner} onClick={() => setOwner('')} count={all.length}>All</Chip>
+              {owners.map(([o, n]) => (
+                <Chip key={o} active={owner === o} onClick={() => setOwner(o)} count={n}>{o}</Chip>
+              ))}
+            </div>
+          )}
+          <div role="listbox" aria-label="GitHub repositories" className="scroll-thin -mx-2 min-h-0 flex-1 overflow-y-auto px-2">
+            {repos.status === 'loading' ? (
+              <div className="grid h-full place-items-center">
+                <Spinner label="Loading your repositories from GitHub…" />
+              </div>
+            ) : repos.status === 'failed' ? (
+              <div className="space-y-3">
+                <Banner tone="error" action={<button className="btn btn-xs" onClick={load}><RefreshCw size={12} /> Retry</button>}>
+                  Could not load your repositories: {repos.error}
+                </Banner>
+                <p className="muted text-sm">Craft Pilot uses the GitHub CLI's sign-in. Run <code className="font-mono text-xs">gh auth login</code> in a terminal, then retry. You can still type owner/name above, or use a local folder.</p>
+              </div>
+            ) : !rows.length ? (
+              <p className="muted grid h-full place-items-center text-center text-sm">{all.length ? 'No repository matches. Paste owner/name or a GitHub URL to clone one that is not listed.' : 'Your GitHub account has no repositories yet.'}</p>
+            ) : (
+              <>
+                {rows.map((r) => {
+                  const [o, name] = r.slug.split('/')
+                  const on = choice === r.slug
+                  const taken = busy(r.slug)
+                  return (
+                    <button
+                      key={r.slug}
+                      role="option"
+                      aria-selected={on}
+                      disabled={taken}
+                      ref={on ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}
+                      onClick={() => setPicked(r.slug)}
+                      onDoubleClick={() => clone(r.slug)}
+                      className={`flex min-h-11 w-full items-center gap-3 rounded-md px-3 py-1.5 text-left transition-colors ${on ? 'bg-primary/10' : taken ? '' : 'hover:bg-base-content/5'} ${taken ? 'cursor-default opacity-60' : 'cursor-pointer'}`}
+                    >
+                      <span className={`grid size-4 shrink-0 place-items-center rounded-full border ${on ? 'border-primary bg-primary text-primary-content' : 'border-base-content/20'}`}>{on && <Check size={11} strokeWidth={3} />}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5 text-sm">
+                          <span className="truncate">
+                            <span className="faint">{o}/</span>
+                            <span className="font-medium">{name}</span>
+                          </span>
+                          {r.isPrivate && <Lock size={12} className="faint shrink-0" aria-label="Private" />}
+                          {r.archived && <Badge tone="ghost">Archived</Badge>}
+                        </span>
+                        {r.description && <span className="faint block truncate text-xs">{r.description}</span>}
+                      </span>
+                      {taken ? <Badge tone="neutral">{s.cloning.some((c) => sameSlug(r.slug, c)) ? 'Cloning…' : 'Added'}</Badge> : r.pushedAt && <span className="faint shrink-0 text-xs">{agoIso(r.pushedAt)}</span>}
+                    </button>
+                  )
+                })}
+                {matches.length > REPO_ROWS && <p className="faint px-3 py-2 text-xs">Showing {REPO_ROWS} of {matches.length}. Search to narrow the list.</p>}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </Modal>
+  )
+}
+
 function Merge({ s, d }: { s: AppState; d: Extract<Dialog, { kind: 'merge' }> }) {
   const [method, setMethod] = useState<MergeMethod>('squash')
   const [deleteBranch, setDeleteBranch] = useState(true)
@@ -335,6 +503,8 @@ export function Dialogs({ s }: { s: AppState }) {
           onSubmit={(comment) => send({ type: 'githubWrite', repoId: d.repoId, op: d.isPr ? { kind: 'closePr', number: d.number, comment } : { kind: 'closeIssue', number: d.number, comment } })}
         />
       )
+    case 'addRepo':
+      return <AddRepo s={s} projectId={d.projectId} />
     case 'newProject':
       return <TextDialog title="New project" label="Name" placeholder="e.g. Website" confirm="Create" onSubmit={(name) => send({ type: 'addProject', name })} />
     case 'newWorkflow':
