@@ -7,8 +7,8 @@ import type { AppState, Command } from '../shared/api'
 import { Engine } from './engine/engine'
 
 // Window chrome colours (base-300 in the daisyUI themes), shown before the renderer paints.
-const DARK_BG = '#141414'
-const LIGHT_BG = '#efefef'
+const DARK_BG = '#0f1113'
+const LIGHT_BG = '#eaedf0'
 
 if (!app.requestSingleInstanceLock()) app.quit()
 

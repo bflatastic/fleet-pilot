@@ -7,7 +7,7 @@
 }
 
 /*
- * Neutral greys with a teal accent. Three surface levels:
+ * Cool, slightly blue-tinted neutrals with a teal accent. Three surface levels:
  *   base-300  window chrome (title bar + sidebar)
  *   base-200  the content panel
  *   base-100  cards and raised surfaces inside it
@@ -17,18 +17,18 @@
   default: true;
   prefersdark: true;
   color-scheme: dark;
-  --color-base-100: #242424;
-  --color-base-200: #1c1c1c;
-  --color-base-300: #141414;
-  --color-base-content: #ececec;
+  --color-base-100: #1c2024;
+  --color-base-200: #15181b;
+  --color-base-300: #0f1113;
+  --color-base-content: #e6e9ec;
   --color-primary: #2bbfb0;
   --color-primary-content: #03201d;
-  --color-secondary: #9a9a9a;
-  --color-secondary-content: #141414;
+  --color-secondary: #8b949e;
+  --color-secondary-content: #0f1113;
   --color-accent: #5fe0d2;
   --color-accent-content: #03201d;
-  --color-neutral: #2e2e2e;
-  --color-neutral-content: #ececec;
+  --color-neutral: #262b30;
+  --color-neutral-content: #e6e9ec;
   --color-info: #6ea8fe;
   --color-info-content: #071a33;
   --color-success: #4cc38a;
@@ -53,17 +53,17 @@
   prefersdark: false;
   color-scheme: light;
   --color-base-100: #ffffff;
-  --color-base-200: #fafafa;
-  --color-base-300: #efefef;
-  --color-base-content: #1c1c1c;
+  --color-base-200: #f6f8fa;
+  --color-base-300: #eaedf0;
+  --color-base-content: #1b1f24;
   --color-primary: #0d9488;
   --color-primary-content: #ffffff;
-  --color-secondary: #6b6b6b;
+  --color-secondary: #5b6470;
   --color-secondary-content: #ffffff;
   --color-accent: #14b8a6;
   --color-accent-content: #ffffff;
-  --color-neutral: #2e2e2e;
-  --color-neutral-content: #fafafa;
+  --color-neutral: #262b30;
+  --color-neutral-content: #f6f8fa;
   --color-info: #2563eb;
   --color-info-content: #ffffff;
   --color-success: #16a34a;
