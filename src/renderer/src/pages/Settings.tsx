@@ -137,7 +137,10 @@ export function SettingsPage({ s }: { s: AppState }) {
             <SettingRow title="Worktree folder" description="Where isolated worktrees are created. Empty uses Craft Pilot's data folder.">
               <Field className="input input-sm w-72" aria-label="Worktree folder" placeholder="default" value={v.worktreeRoot} parse={trim} onSave={(worktreeRoot) => save({ worktreeRoot })} />
             </SettingRow>
-            <SettingRow title="GitHub refresh" description="How often issues, pull requests and checks are re-fetched. 0 = manual only.">
+            <SettingRow title="Clone folder" description={`Where repositories you add from GitHub are cloned. Empty uses ${s.cloneRoot}.`}>
+            <Field className="input input-sm w-72" aria-label="Clone folder" placeholder="default" value={v.cloneRoot} parse={trim} onSave={(cloneRoot) => save({ cloneRoot })} />
+          </SettingRow>
+          <SettingRow title="GitHub refresh" description="How often issues, pull requests and checks are re-fetched. 0 = manual only.">
               <label className="input input-sm w-32">
                 <Field type="number" min={0} max={120} aria-label="GitHub refresh in minutes" value={v.githubRefreshMinutes} parse={(raw) => Math.min(120, nonNegative(raw))} onSave={(githubRefreshMinutes) => save({ githubRefreshMinutes })} />
                 min

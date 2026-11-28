@@ -22,7 +22,7 @@ function items(s: AppState): Item[] {
   const out: Item[] = [
     { icon: Plus, title: 'New task', hint: 'Ctrl N', kind: 'Action', run: () => openDialog({ kind: 'newTask' }) },
     { icon: SquareTerminal, title: 'New session', hint: 'Ctrl Shift N', kind: 'Action', run: () => openDialog({ kind: 'newSession' }) },
-    { icon: FolderGit2, title: 'Add repository…', hint: '', kind: 'Action', run: () => void window.api.pickFolder().then((p) => p && send({ type: 'addRepo', path: p, projectId: null })) },
+    { icon: FolderGit2, title: 'Add repository…', hint: '', kind: 'Action', run: () => openDialog({ kind: 'addRepo', projectId: null }) },
     { icon: RefreshCw, title: 'Refresh GitHub', hint: '', kind: 'Action', run: () => send({ type: 'refreshGithub', repoId: null }) },
     s.settings.schedulerPaused
       ? { icon: Play, title: 'Resume queue', hint: '', kind: 'Action', run: () => send({ type: 'setSchedulerPaused', paused: false }) }

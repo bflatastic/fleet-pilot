@@ -21,6 +21,8 @@ Near-black neutrals lit by subtle gradients, a teal accent and a custom title ba
 - **Sessions.** Live Claude Code output, tool activity, follow-ups (with resume), cost and tokens,
   and the exact rule versions each session used. Switch to **Timeline** for one swimlane per
   session with stages and question markers; zoom, pan, range selection and follow-live.
+- **Repositories.** Pick a repository from GitHub (yours or an organization's) and Craft Pilot
+  clones and registers it, or point it at a checkout you already have.
 - **Rules.** Global, repository and workflow Markdown rules with versions, templates, a composition
   preview, and CLAUDE.md / AGENTS.md import.
 - **Settings.** Claude Code options, merge policy, and agent limits: concurrency (default 2), build

@@ -7,12 +7,13 @@
 
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 import type { Answer, AppState, Command, NewTask, RepoInfo } from '../../shared/api'
 import { prKey } from '../../shared/api'
-import type { Issue, PullRequest, WriteOp } from '../../shared/github'
-import { describeWriteOp, hasConflicts, summarizeChecks, writeOpArgs } from '../../shared/github'
+import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
+import { describeWriteOp, parseRepoSlug, hasConflicts, summarizeChecks, writeOpArgs } from '../../shared/github'
 import type {
   Activity,
   ActivityKind,
@@ -76,6 +77,9 @@ const GUARD_DENY = ['git push origin main', 'git push origin master']
 const both = (cmds: string[]) => cmds.flatMap((c) => [`Bash(${c}:*)`, `PowerShell(${c}:*)`])
 
 /** Permission rules for `--settings`; the merge policy decides what happens to `gh pr merge`. */
+/** The clone folder: the setting, or GitHub Desktop's conventional default. */
+const cloneRoot = (s: Settings) => s.cloneRoot.trim() || path.join(os.homedir(), 'Documents', 'GitHub')
+
 export function gitGuard(merge: MergePolicy): string {
   const deny = both(GUARD_DENY)
   const ask = both(GUARD_ASK)
@@ -166,9 +170,12 @@ export class Engine {
       this.store.updateTask(t)
       this.store.addTaskEvent(t.id, 'paused', 'Interrupted: Craft Pilot was closed')
     }
+    const settings = this.store.settings()
     this.state = {
       dataDir,
-      settings: this.store.settings(),
+      cloneRoot: cloneRoot(settings),
+      cloning: [],
+      settings,
       env: { claude: null, gh: null, git: null },
       projects: this.store.projects(),
       repos: this.store.repos(),
@@ -316,6 +323,8 @@ export class Engine {
     switch (c.type) {
       case 'addRepo':
         return void this.addRepo(c.path, c.projectId)
+      case 'cloneRepo':
+        return void this.cloneRepo(c.repo, c.projectId)
       case 'removeRepo':
         return this.removeRepo(c.id)
       case 'refreshRepo':
@@ -423,6 +432,7 @@ export class Engine {
     const claudeChanged = next.claudePath !== this.state.settings.claudePath
     this.store.saveSettings(next)
     this.state.settings = next
+    this.state.cloneRoot = cloneRoot(next)
     this.changed()
     if (claudeChanged) void this.checkEnvironment()
     this.schedule()
@@ -1129,6 +1139,46 @@ export class Engine {
     this.state.repoInfo[repo.id] = { status: 'ready', value: info }
     this.log('system', 'success', `Registered repository ${repo.name}`, { repo: repo.id })
     this.refreshGithub(repo.id)
+  }
+
+  githubRepos(): Promise<RemoteRepo[]> {
+    return github.listRepos()
+  }
+
+  private async cloneRepo(input: string, projectId: Id | null) {
+    const slug = parseRepoSlug(input)
+    if (!slug) return this.log('error', 'error', `"${input}" is not a GitHub repository (expected owner/name)`)
+    const same = (other: string | null | undefined) => other?.toLowerCase() === slug.toLowerCase()
+    if (this.state.cloning.some(same)) return
+    const registered = this.state.repos.find((r) => same(r.github))
+    if (registered) return this.log('system', 'warning', `${slug} is already registered as ${registered.name}`)
+
+    const root = this.state.cloneRoot
+    const dest = path.join(root, slug.split('/')[1]!)
+    if (fs.existsSync(dest) && fs.readdirSync(dest).length > 0) {
+      // An earlier checkout of the same repository is registered as it is, never cloned over.
+      const info = await git.inspect(dest).catch(() => null)
+      if (same(info?.github)) return this.addRepo(dest, projectId)
+      return this.log('error', 'error', `Could not clone ${slug}: ${dest} already exists and is not a checkout of it`)
+    }
+
+    const done = () => {
+      this.state.cloning = this.state.cloning.filter((x) => x !== slug)
+      this.changed()
+    }
+    this.state.cloning = [...this.state.cloning, slug]
+    this.log('git', 'info', `Cloning ${slug} into ${dest}`)
+    try {
+      fs.mkdirSync(root, { recursive: true })
+      const r = await github.clone(slug, dest, root)
+      this.pushAudit({ at: now(), repoId: null, actor: 'app', command: `gh ${r.args.join(' ')}`, cwd: root, exitCode: r.code, output: truncate(git.runOutput(r), 4000) })
+      if (r.code !== 0) throw new Error(git.runOutput(r) || `gh exited with code ${r.code}`)
+    } catch (e) {
+      done()
+      return this.log('error', 'error', `Could not clone ${slug}: ${(e as Error).message}`)
+    }
+    done()
+    await this.addRepo(dest, projectId)
   }
 
   private inspectRepo(id: Id) {

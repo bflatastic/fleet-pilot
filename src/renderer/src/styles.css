@@ -129,7 +129,7 @@
     background: color-mix(in oklab, var(--color-primary) 35%, transparent);
   }
   /* A visible focus ring for keyboard users on anything without its own focus style. */
-  :focus-visible {
+  :focus-visible:not(input, textarea, select) {
     outline: 2px solid color-mix(in oklab, var(--color-primary) 70%, transparent);
     outline-offset: 2px;
   }
@@ -180,6 +180,16 @@
   .page-scroll.under-header {
     margin-top: -1.5rem;
     padding-top: 1.5rem;
+  }
+  /* Text fields show focus quietly: a teal border and a faint glow instead of a heavy outline. */
+  .input:focus,
+  .input:focus-within,
+  .select:focus,
+  .select:focus-within,
+  .textarea:focus {
+    outline: none;
+    border-color: color-mix(in oklab, var(--color-primary) 65%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-primary) 14%, transparent);
   }
   /* The content panel: a soft neutral light falling from the top. */
   .panel {

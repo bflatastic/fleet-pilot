@@ -1,6 +1,6 @@
 // The contract between the engine (main process) and the UI (renderer).
 
-import type { Issue, PrDetail, PullRequest, WriteOp } from './github'
+import type { Issue, PrDetail, PullRequest, RemoteRepo, WriteOp } from './github'
 import type {
   Activity,
   GitAudit,
@@ -87,6 +87,10 @@ export interface EnvStatus {
 /** Everything the UI renders. Transcripts are fetched separately (they can be large). */
 export interface AppState {
   dataDir: string
+  /** The folder GitHub repositories are cloned into (the setting, or its default). */
+  cloneRoot: string
+  /** `owner/name` of clones in progress. */
+  cloning: string[]
   settings: Settings
   env: EnvStatus
   projects: Project[]
@@ -134,6 +138,8 @@ export type Answer = { kind: 'allow' } | { kind: 'deny'; message: string } | { k
 
 export type Command =
   | { type: 'addRepo'; path: string; projectId: Id | null }
+  /** Clone `owner/name` (or a GitHub URL) into the clone folder, then register it. */
+  | { type: 'cloneRepo'; repo: string; projectId: Id | null }
   | { type: 'removeRepo'; id: Id }
   | { type: 'refreshRepo'; id: Id }
   | { type: 'setRepoProject'; repoId: Id; projectId: Id | null }
@@ -171,7 +177,9 @@ export interface Api {
   onState(cb: (s: AppState) => void): () => void
   transcript(sessionId: string): Promise<TranscriptEntry[]>
   onTranscript(cb: (e: TranscriptEntry) => void): () => void
-  pickFolder(): Promise<string | null>
+  /** Repositories the signed-in `gh` account can reach. Rejects when gh is missing or signed out. */
+  githubRepos(): Promise<RemoteRepo[]>
+  pickFolder(title?: string): Promise<string | null>
   pickFile(filters: { name: string; extensions: string[] }[]): Promise<string | null>
   openPath(path: string): void
   openExternal(url: string): void

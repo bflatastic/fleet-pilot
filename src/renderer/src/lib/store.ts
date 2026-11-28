@@ -74,6 +74,7 @@ export type Dialog =
   | { kind: 'approve'; repoId: Id; number: number }
   | { kind: 'comment'; repoId: Id; number: number; isPr: boolean }
   | { kind: 'close'; repoId: Id; number: number; isPr: boolean }
+  | { kind: 'addRepo'; projectId: Id | null }
   | { kind: 'newProject' }
   | { kind: 'newWorkflow' }
   | { kind: 'newRule'; scope: 'global' | 'repo' | 'workflow'; repoId: Id | null; workflow: string | null }

@@ -1,5 +1,6 @@
 // End-to-end engine tests against a real git repository and a fake Claude Code CLI.
 
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -50,6 +51,31 @@ describe('engine', () => {
     e.command({ type: 'updateSettings', settings: { model: 'opus' } })
     e.command({ type: 'updateSettings', settings: { stallMinutes: 3 } })
     expect(e.state.settings).toMatchObject({ model: 'opus', stallMinutes: 3, maxConcurrent: 2, mergePolicy: 'allow' })
+  })
+
+  it('registers an existing checkout instead of cloning over it, and rejects bad input', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-clones-'))
+    const e = engine()
+    e.command({ type: 'updateSettings', settings: { githubRefreshMinutes: 0, cloneRoot: root } })
+    expect(e.state.cloneRoot).toBe(root)
+
+    // A checkout of acme/widget already sits where the clone would go.
+    const dest = path.join(root, 'widget')
+    fs.renameSync(tempRepo(), dest)
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/widget.git'], { cwd: dest })
+    e.command({ type: 'cloneRepo', repo: 'https://github.com/Acme/Widget', projectId: null })
+    await waitFor(e, 'repo', (s) => s.repos.length === 1)
+    expect(e.state.repos[0]).toMatchObject({ name: 'widget', github: 'acme/widget' })
+    expect(e.state.cloning).toEqual([])
+
+    // A folder of the same name that is some other project is left alone.
+    fs.mkdirSync(path.join(root, 'other'))
+    fs.writeFileSync(path.join(root, 'other', 'notes.txt'), 'mine')
+    e.command({ type: 'cloneRepo', repo: 'acme/other', projectId: null })
+    e.command({ type: 'cloneRepo', repo: '--upload-pack=evil/x', projectId: null })
+    await waitFor(e, 'errors', (s) => s.activity.filter((a) => /Could not clone acme\/other|is not a GitHub repository/.test(a.message)).length === 2)
+    expect(e.state.repos).toHaveLength(1)
+    expect(fs.readFileSync(path.join(root, 'other', 'notes.txt'), 'utf8')).toBe('mine')
   })
 
   it('runs a task in a worktree and routes questions to the inbox', async () => {

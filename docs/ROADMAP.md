@@ -2,6 +2,13 @@
 
 ## Done
 
+### Add repositories from GitHub
+
+- **Add repository** lists every repo the `gh` account can reach, with search, owner filters and
+  paste-a-URL. The chosen repo is cloned with `gh repo clone` into the clone folder (default
+  `Documents\GitHub`, configurable) and registered; an existing checkout there is reused.
+- Text fields show focus as a thin teal border instead of a heavy outline.
+
 ### Gradient theme
 
 - Near-black neutral surfaces. The content panel has a soft neutral top light, cards

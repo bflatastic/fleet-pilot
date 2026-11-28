@@ -85,8 +85,9 @@ app.whenReady().then(() => {
   ipcMain.on('command', (_e, cmd: Command) => engine?.command(cmd))
   ipcMain.handle('state', () => engine?.state)
   ipcMain.handle('transcript', (_e, id: string) => engine?.transcript(id) ?? [])
-  ipcMain.handle('pickFolder', async () => {
-    const r = await dialog.showOpenDialog(win!, { title: 'Choose a Git repository', properties: ['openDirectory'] })
+  ipcMain.handle('githubRepos', () => engine!.githubRepos())
+  ipcMain.handle('pickFolder', async (_e, title = 'Choose a Git repository') => {
+    const r = await dialog.showOpenDialog(win!, { title: String(title), properties: ['openDirectory', 'createDirectory'] })
     return r.canceled ? null : r.filePaths[0]
   })
   ipcMain.handle('pickFile', async (_e, filters: Electron.FileFilter[]) => {
