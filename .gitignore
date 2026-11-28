@@ -1,0 +1,7 @@
+/target
+*.db
+*.db-wal
+*.db-shm
+.vscode/
+.idea/
+.claude/settings.local.json
