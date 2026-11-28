@@ -186,6 +186,7 @@
   .input:focus-within,
   .select:focus,
   .select:focus-within,
+  .select:open,
   .textarea:focus {
     outline: none;
     border-color: color-mix(in oklab, var(--color-primary) 65%, transparent);
