@@ -2,14 +2,24 @@
 
 ## Done
 
-### Add repositories from GitHub
+### v0.3: simpler flow, new look, GitHub repositories
+
+#### Add repositories from GitHub
 
 - **Add repository** lists every repo the `gh` account can reach, with search, owner filters and
   paste-a-URL. The chosen repo is cloned with `gh repo clone` into the clone folder (default
   `Documents\GitHub`, configurable) and registered; an existing checkout there is reused.
 - Text fields show focus as a thin teal border instead of a heavy outline.
 
-### Gradient theme
+#### Polish
+
+- Agents run in Claude Code's auto mode by default, so they stop asking before each command; the
+  git guard still blocks pushes to main and asks before destructive git.
+- An open session (and every other detail panel) takes at least half the page.
+- Dropdown menus stand out from the surface behind them, open selects use the quiet focus style,
+  and long notifications wrap inside their box.
+
+#### Gradient theme
 
 - Near-black neutral surfaces. The content panel has a soft neutral top light, cards
   lift slightly toward the top with a hairline top edge, and primary buttons have a gentle sheen.
@@ -21,7 +31,7 @@
 - Scrolling areas run to the panel edges, so content scrolls out under the header line and at the
   panel bottom instead of being clipped short of them.
 
-### Simpler flow
+#### Simpler flow
 
 - Nine pages instead of eleven: Timeline is a view of Sessions, and the Resources limits live in
   Settings (machine load stays on Overview).
