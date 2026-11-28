@@ -1,7 +1,7 @@
 // Claude Code sessions: live output, conversation history, tool activity and follow-ups.
 
 import { CircleCheck, CircleX, Code, Copy, FolderOpen, ListTodo, Plus, Send, Square, SquareTerminal } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState } from '../../../shared/api'
 import type { Session, TranscriptEntry } from '../../../shared/model'
@@ -9,9 +9,16 @@ import { isLive } from '../../../shared/model'
 import { QuestionCard } from './Inbox'
 import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Prose, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
 import { bytes, clockSecs, duration, money, shortModel, startOfToday, tokens } from '../lib/format'
-import { openDialog, openRule, openTask, send, toast, ui, useUi } from '../lib/store'
+import { openDialog, openRule, openTask, send, toast, ui, useUi, type SessionsView } from '../lib/store'
+import { SessionTimeline } from './Timeline'
 
 export function SessionsPage({ s }: { s: AppState }) {
+  const view = useUi((u) => u.sessionsView)
+  const toggle = <Segmented<SessionsView> value={view} onChange={(sessionsView) => ui.set({ sessionsView })} options={[['list', 'List'], ['timeline', 'Timeline']]} />
+  return view === 'timeline' ? <SessionTimeline s={s} viewToggle={toggle} /> : <SessionList s={s} viewToggle={toggle} />
+}
+
+function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) {
   const selected = useUi((u) => u.selection.session)
   const [liveOnly, setLiveOnly] = useState(false)
   const [search, setSearch] = useState('')
@@ -29,9 +36,12 @@ export function SessionsPage({ s }: { s: AppState }) {
         title="Sessions"
         subtitle={`${live} running · ${money(spend)} spent today`}
         actions={
-          <button className="btn btn-sm btn-primary" onClick={() => openDialog({ kind: 'newSession' })}>
-            <Plus size={15} /> New session
-          </button>
+          <>
+            {viewToggle}
+            <button className="btn btn-sm btn-primary" onClick={() => openDialog({ kind: 'newSession' })}>
+              <Plus size={15} /> New session
+            </button>
+          </>
         }
       />
       <div className="mb-4 flex items-center gap-2">
@@ -273,7 +283,7 @@ function Composer({ x }: { x: Session }) {
   return (
     <div className="mt-3 rounded-box border hairline bg-base-200 p-2 focus-within:border-primary/50">
       <textarea
-        className="w-full resize-none bg-transparent px-2 py-1 text-sm outline-none placeholder:text-base-content/40"
+        className="w-full resize-none bg-transparent px-2 py-1 text-sm outline-none placeholder:text-faint"
         rows={3}
         placeholder={isLive(x.status) ? 'Send an instruction to Claude…' : 'Send a follow-up; the conversation resumes in its folder…'}
         value={text}

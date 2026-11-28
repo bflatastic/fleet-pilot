@@ -161,7 +161,8 @@ export type Command =
   | { type: 'loadPrDetail'; repoId: Id; number: number }
   | { type: 'importFromGithub'; repoId: Id; number: number; isPr: boolean; workflow: string | null; startNow: boolean }
   | { type: 'githubWrite'; repoId: Id; op: WriteOp }
-  | { type: 'updateSettings'; settings: Settings }
+  /** Only the given fields change. */
+  | { type: 'updateSettings'; settings: Partial<Settings> }
   | { type: 'setSchedulerPaused'; paused: boolean }
 
 /** Exposed to the renderer by the preload script as `window.api`. */

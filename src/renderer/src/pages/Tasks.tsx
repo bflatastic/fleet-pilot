@@ -184,11 +184,17 @@ function QuickAction({ t }: { t: Task }) {
     e.stopPropagation()
     send({ type, id: t.id })
   }
-  const btn = 'btn btn-ghost btn-xs btn-square opacity-0 transition group-hover:opacity-100'
-  if (t.status === 'draft') return <button className={btn} title="Approve" onClick={(e) => act(e, 'approveTask')}><Check size={14} /></button>
-  if (t.status === 'paused') return <button className={btn} title="Resume" onClick={(e) => act(e, 'resumeTask')}><Play size={14} /></button>
-  if (t.status === 'failed') return <button className={btn} title="Retry" onClick={(e) => act(e, 'retryTask')}><RotateCcw size={14} /></button>
-  if (t.status === 'queued' || isActive(t.status)) return <button className={btn} title="Pause" onClick={(e) => act(e, 'pauseTask')}><Pause size={14} /></button>
+  // Revealed on hover, but also whenever the row or the button has keyboard focus.
+  const btn = 'btn btn-ghost btn-xs btn-square opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'
+  const action = (title: string, type: Parameters<typeof act>[1], icon: React.ReactNode) => (
+    <button className={btn} title={title} aria-label={`${title} task #${t.id}`} onClick={(e) => act(e, type)}>
+      {icon}
+    </button>
+  )
+  if (t.status === 'draft') return action('Approve', 'approveTask', <Check size={14} />)
+  if (t.status === 'paused') return action('Resume', 'resumeTask', <Play size={14} />)
+  if (t.status === 'failed') return action('Retry', 'retryTask', <RotateCcw size={14} />)
+  if (t.status === 'queued' || isActive(t.status)) return action('Pause', 'pauseTask', <Pause size={14} />)
   return null
 }
 

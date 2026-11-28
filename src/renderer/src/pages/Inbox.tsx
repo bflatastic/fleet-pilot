@@ -1,42 +1,97 @@
-// Questions, permission prompts and plan approvals from every session, answered in place.
+// Everything that waits on you, in one place: tasks to approve, plus questions, permission
+// prompts and plan approvals from every session, answered in place.
 
-import { Check, CircleHelp, FileText, Inbox, Pencil, Send, ShieldCheck, X, type LucideIcon } from 'lucide-react'
+import { Check, CircleHelp, FileText, Inbox, ListTodo, Pencil, Send, ShieldCheck, X, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 
 import type { AppState } from '../../../shared/api'
 import type { Question, QuestionKind } from '../../../shared/model'
 import { QUESTION_KIND_LABEL, questionChoices, questionSummary } from '../../../shared/model'
-import { Badge, Chip, Code, EmptyState, PageHeader, Prose, Row, SearchInput } from '../components/ui'
+import { Badge, Card, Chip, Code, EmptyState, PageHeader, Prose, Row, SearchInput } from '../components/ui'
 import { ago } from '../lib/format'
 import { openSession, openTask, send } from '../lib/store'
 
 export const QUESTION_ICON: Record<QuestionKind, LucideIcon> = { question: CircleHelp, permission: ShieldCheck, plan: FileText }
 
+const pendingQuestions = (s: AppState) => s.questions.filter((q) => q.status === 'pending')
+const draftTasks = (s: AppState) => s.tasks.filter((t) => t.status === 'draft')
+
+/** Questions plus tasks awaiting approval: the Inbox badge and Overview's "Needs you" count. */
+export const decisionCount = (s: AppState) => pendingQuestions(s).length + draftTasks(s).length
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
 export function InboxPage({ s }: { s: AppState }) {
   const [tab, setTab] = useState<'pending' | 'resolved'>('pending')
   const [search, setSearch] = useState('')
-  const pending = s.questions.filter((q) => q.status === 'pending')
+  const pending = pendingQuestions(s)
   const resolved = s.questions.filter((q) => q.status !== 'pending')
   const q = search.toLowerCase()
   const match = (x: Question) => !q || questionSummary(x).toLowerCase().includes(q) || (s.sessions.find((y) => y.id === x.sessionId)?.title.toLowerCase().includes(q) ?? false)
-  const subtitle = pending.length === 0 ? 'Nothing needs your attention.' : pending.length === 1 ? '1 request is waiting for you.' : `${pending.length} requests are waiting for you.`
+  const drafts = draftTasks(s).filter((t) => !q || t.title.toLowerCase().includes(q))
+  const questions = pending.filter(match)
+  const total = decisionCount(s)
+  const subtitle = total === 0 ? 'Nothing needs your attention.' : `${plural(total, 'item')} waiting for you.`
 
   return (
     <>
       <PageHeader title="Inbox" subtitle={subtitle} actions={<SearchInput value={search} onChange={setSearch} placeholder="Filter" className="w-48" />} />
       <div className="mb-4 flex gap-2">
-        <Chip active={tab === 'pending'} onClick={() => setTab('pending')} count={pending.length}>Pending</Chip>
+        <Chip active={tab === 'pending'} onClick={() => setTab('pending')} count={total}>Pending</Chip>
         <Chip active={tab === 'resolved'} onClick={() => setTab('resolved')} count={resolved.length}>Resolved</Chip>
       </div>
       <div className="scroll-thin -mr-4 flex-1 overflow-y-auto pr-4">
         <div className="max-w-3xl space-y-4 pb-6">
           {tab === 'pending' ? (
-            pending.filter(match).length === 0 ? (
+            !drafts.length && !questions.length ? (
               <div className="surface">
-                <EmptyState icon={Inbox} title="Inbox zero" body="When Claude asks a question, wants permission for a tool, or proposes a plan, it lands here, from every session at once." />
+                <EmptyState
+                  icon={Inbox}
+                  title={total ? 'Nothing matches this filter' : 'Inbox zero'}
+                  body="Tasks waiting for your approval, and every question, permission prompt or plan Claude sends from any session, land here."
+                />
               </div>
             ) : (
-              pending.filter(match).map((x) => <QuestionCard key={x.id} s={s} q={x} />)
+              <>
+                {drafts.length > 0 && (
+                  <Card
+                    list
+                    title={`Approve ${plural(drafts.length, 'task')} to queue`}
+                    action={
+                      drafts.length > 1 && (
+                        <button className="btn btn-ghost btn-xs" onClick={() => drafts.forEach((t) => send({ type: 'approveTask', id: t.id }))}>
+                          Approve all
+                        </button>
+                      )
+                    }
+                  >
+                    {drafts.map((t) => (
+                      <Row key={t.id} onClick={() => openTask(t.id)}>
+                        <ListTodo size={15} className="shrink-0 text-info" aria-hidden />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-medium">
+                            <span className="faint mr-1.5 font-mono text-xs">#{t.id}</span>
+                            {t.title}
+                          </div>
+                          <div className="faint truncate text-xs">
+                            {s.repos.find((r) => r.id === t.repoId)?.name ?? 'No repository'} · {ago(t.createdAt)}
+                          </div>
+                        </div>
+                        <button
+                          className="btn btn-primary btn-xs"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            send({ type: 'approveTask', id: t.id })
+                          }}
+                        >
+                          <Check size={13} /> Approve
+                        </button>
+                      </Row>
+                    ))}
+                  </Card>
+                )}
+                {questions.map((x) => <QuestionCard key={x.id} s={s} q={x} />)}
+              </>
             )
           ) : (
             <div className="surface p-2">

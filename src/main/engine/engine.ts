@@ -412,12 +412,14 @@ export class Engine {
       case 'updateSettings':
         return this.updateSettings(c.settings)
       case 'setSchedulerPaused':
-        this.updateSettings({ ...this.state.settings, schedulerPaused: c.paused })
+        this.updateSettings({ schedulerPaused: c.paused })
         return this.log('manual', 'info', c.paused ? 'Queue paused: no new tasks will start' : 'Queue resumed')
     }
   }
 
-  private updateSettings(next: Settings) {
+  /** Merges a patch, so concurrent edits of different fields never overwrite each other. */
+  private updateSettings(patch: Partial<Settings>) {
+    const next: Settings = { ...this.state.settings, ...patch }
     const claudeChanged = next.claudePath !== this.state.settings.claudePath
     this.store.saveSettings(next)
     this.state.settings = next

@@ -273,7 +273,7 @@ const SHORTCUTS: [string, string][] = [
   ['Command palette', 'Ctrl K'],
   ['New task', 'Ctrl N'],
   ['New session', 'Ctrl Shift N'],
-  ['Go to page 1–10', 'Ctrl 1 … Ctrl 0'],
+  ['Go to page 1–9', 'Ctrl 1 … Ctrl 9'],
   ['Settings', 'Ctrl ,'],
   ['Toggle sidebar', 'Ctrl B'],
   ['Toggle theme', 'Ctrl Shift L'],

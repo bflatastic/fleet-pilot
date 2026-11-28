@@ -45,7 +45,8 @@ interface Tip {
   lines: string[]
 }
 
-export function TimelinePage({ s }: { s: AppState }) {
+/** The Sessions page's timeline view; `viewToggle` switches back to the list. */
+export function SessionTimeline({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) {
   const [span, setSpan] = useState(2 * HOUR)
   const [end, setEnd] = useState(Date.now())
   const [follow, setFollow] = useState(true)
@@ -144,10 +145,12 @@ export function TimelinePage({ s }: { s: AppState }) {
   return (
     <>
       <PageHeader
-        title="Timeline"
+        title="Sessions"
         subtitle={`${dateTime(start)} – ${clock(viewEnd)}`}
         actions={
           <>
+            {viewToggle}
+            <span className="mx-1 h-5 w-px bg-base-content/10" />
             <Segmented<Preset> value={preset} onChange={choosePreset} options={[['15m', '15m'], ['1h', '1h'], ['4h', '4h'], ['12h', '12h'], ['today', 'Today'], ['7d', '7d']]} />
             <button className="btn btn-ghost btn-sm btn-square" title="Zoom out" onClick={() => zoomAt(1 / 1.5)}><ZoomOut size={15} /></button>
             <button className="btn btn-ghost btn-sm btn-square" title="Zoom in" onClick={() => zoomAt(1.5)}><ZoomIn size={15} /></button>

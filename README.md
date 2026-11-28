@@ -10,21 +10,23 @@ Neutral greys with a teal accent and a custom title bar; dark mode by default.
 ## What it does
 
 - **Overview.** Active sessions, things that need you, queue, failures, open PRs, CPU/RAM.
-- **Timeline.** One swimlane per session with execution stages and question markers; zoom, pan,
-  range selection and follow-live.
-- **Tasks.** A persistent queue with approval, priorities, drag-and-drop order, dependencies,
-  retry, history, and duplicate-import protection.
-- **Sessions.** Live Claude Code output, tool activity, follow-ups (with resume), cost and tokens,
-  and the exact rule versions each session used.
+- **Inbox.** Everything waiting on you: tasks to approve, plus questions, permission prompts and
+  plan approvals from every session, answered in place.
+- **Activity.** A feed of everything that happened, plus an audit log of every git and gh command.
 - **Issues & PRs.** Every registered repo in one list, with checks, reviews, conflicts, changed
   files and agent summaries. **Review with Claude** / **Fix with Claude** in one click; merge,
   approve, comment and close after you confirm.
-- **Inbox.** Questions, permission prompts and plan approvals from every session, answered in place.
+- **Tasks.** A persistent queue with approval, priorities, drag-and-drop order, dependencies,
+  retry, history, and duplicate-import protection.
+- **Sessions.** Live Claude Code output, tool activity, follow-ups (with resume), cost and tokens,
+  and the exact rule versions each session used. Switch to **Timeline** for one swimlane per
+  session with stages and question markers; zoom, pan, range selection and follow-live.
 - **Rules.** Global, repository and workflow Markdown rules with versions, templates, a composition
   preview, and CLAUDE.md / AGENTS.md import.
-- **Resources.** Concurrency (default 2), build jobs, low-priority agents, stall warnings, time and
-  budget limits.
-- **Activity.** A feed of everything that happened, plus an audit log of every git and gh command.
+- **Settings.** Claude Code options, merge policy, and agent limits: concurrency (default 2), build
+  jobs, low priority, stall warnings, time and budget. Changes save as you make them.
+
+`Ctrl+1` … `Ctrl+9` jump to the pages in sidebar order; `Ctrl+K` opens the command palette.
 
 Agents always work in isolated git worktrees on `cp/…` branches and can't push to `main`.
 Destructive git operations need your approval in the Inbox. Whether agents may merge their own

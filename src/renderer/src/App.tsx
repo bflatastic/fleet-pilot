@@ -12,20 +12,19 @@ import { PAGE_META } from './lib/pages'
 import { go, openDialog, PAGES, send, toast, ui, useAppState, useUi, type Page } from './lib/store'
 import { ActivityPage } from './pages/Activity'
 import { GithubPage } from './pages/Github'
-import { InboxPage } from './pages/Inbox'
+import { decisionCount, InboxPage } from './pages/Inbox'
 import { OverviewPage } from './pages/Overview'
 import { ReposPage } from './pages/Repos'
-import { ResourcesPage } from './pages/Resources'
 import { RulesPage } from './pages/Rules'
 import { SessionsPage } from './pages/Sessions'
 import { SettingsPage } from './pages/Settings'
 import { TasksPage } from './pages/Tasks'
-import { TimelinePage } from './pages/Timeline'
 
+// Same order as PAGES, so Ctrl+1…9 follow the sidebar top to bottom.
 const GROUPS: [string, Page[]][] = [
-  ['Workspace', ['overview', 'timeline', 'inbox']],
-  ['Work', ['tasks', 'sessions', 'github']],
-  ['Configure', ['repos', 'rules', 'resources', 'activity']],
+  ['Workspace', ['overview', 'inbox', 'activity']],
+  ['Work', ['github', 'tasks', 'sessions']],
+  ['Setup', ['repos', 'rules']],
 ]
 
 function applyTheme(theme: AppState['settings']['theme']) {
@@ -35,12 +34,10 @@ function applyTheme(theme: AppState['settings']['theme']) {
 
 const isDark = () => document.documentElement.dataset.theme !== 'craft-light'
 
-function toggleTheme(s: AppState) {
-  send({ type: 'updateSettings', settings: { ...s.settings, theme: isDark() ? 'light' : 'dark' } })
-}
+const toggleTheme = () => send({ type: 'updateSettings', settings: { theme: isDark() ? 'light' : 'dark' } })
 
 /** Global keyboard shortcuts. */
-function useShortcuts(s: AppState | null) {
+function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey
@@ -59,19 +56,19 @@ function useShortcuts(s: AppState | null) {
       }
       if (k === 'b') return ui.set((u) => ({ sidebarCollapsed: !u.sidebarCollapsed }))
       if (k === ',') return go('settings')
-      if (k === 'l' && e.shiftKey && s) {
+      if (k === 'l' && e.shiftKey) {
         e.preventDefault()
-        return toggleTheme(s)
+        return toggleTheme()
       }
-      const digit = '1234567890'.indexOf(e.key)
-      if (digit >= 0) {
+      const page = /^[1-9]$/.test(e.key) ? PAGES[Number(e.key) - 1] : undefined
+      if (page) {
         e.preventDefault()
-        go(PAGES[digit])
+        go(page)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [s])
+  }, [])
 }
 
 /** Warnings, errors and successes from the engine become toasts. */
@@ -102,7 +99,7 @@ function NavItem({ page, collapsed, badge, tone = 'primary' }: { page: Page; col
   return (
     <button
       onClick={() => go(page)}
-      title={collapsed ? `${label}${shortcut >= 0 && shortcut < 10 ? `  (Ctrl ${(shortcut + 1) % 10})` : ''}` : undefined}
+      title={collapsed ? `${label}  (Ctrl ${shortcut + 1})` : undefined}
       aria-current={active ? 'page' : undefined}
       className={`relative flex h-8 w-full items-center gap-3 rounded-lg text-[13px] transition-colors ${collapsed ? 'justify-center' : 'px-3'} ${
         active ? 'bg-base-content/8 font-medium text-base-content' : 'text-base-content/70 hover:bg-base-content/5 hover:text-base-content'
@@ -123,10 +120,8 @@ function NavItem({ page, collapsed, badge, tone = 'primary' }: { page: Page; col
 function Sidebar({ s }: { s: AppState }) {
   const collapsed = useUi((u) => u.sidebarCollapsed)
   const live = s.sessions.filter((x) => isLive(x.status)).length
-  const pending = s.questions.filter((q) => q.status === 'pending').length
-  const drafts = s.tasks.filter((t) => t.status === 'draft').length
   const paused = s.settings.schedulerPaused
-  const badges: Partial<Record<Page, [number, keyof typeof BADGE_TONE]>> = { inbox: [pending, 'warning'], tasks: [drafts, 'info'], sessions: [live, 'primary'] }
+  const badges: Partial<Record<Page, [number, keyof typeof BADGE_TONE]>> = { inbox: [decisionCount(s), 'warning'], sessions: [live, 'primary'] }
   return (
     <aside className={`flex shrink-0 flex-col bg-base-300 transition-[width] duration-200 ${collapsed ? 'w-[60px] px-2.5' : 'w-60 px-3'}`}>
       <nav className="scroll-thin -mx-1 flex-1 overflow-y-auto px-1 pt-1">
@@ -135,7 +130,7 @@ function Sidebar({ s }: { s: AppState }) {
             {collapsed ? (
               i > 0 && <div className="mx-2 mb-4 h-px bg-base-content/8" />
             ) : (
-              <div className="flex h-8 items-center px-3 text-[11px] font-semibold tracking-wider text-base-content/40 uppercase">{label}</div>
+              <div className="section-label flex h-8 items-center px-3">{label}</div>
             )}
             <div className="space-y-0.5">
               {pages.map((p) => (
@@ -159,7 +154,7 @@ function Sidebar({ s }: { s: AppState }) {
             <Dot tone={paused ? 'warning' : live ? 'primary' : 'success'} pulse={live > 0 && !paused} />
             <div className="min-w-0 flex-1">
               <div className="text-xs leading-4 font-medium">{paused ? 'Queue paused' : 'Queue running'}</div>
-              <div className="text-[11px] leading-4 text-base-content/45">
+              <div className="faint text-[11px] leading-4">
                 {live} of {s.settings.maxConcurrent} agents busy
               </div>
             </div>
@@ -180,22 +175,20 @@ function Sidebar({ s }: { s: AppState }) {
 
 const PAGE_COMPONENT: Record<Page, (p: { s: AppState }) => ReactNode> = {
   overview: OverviewPage,
-  timeline: TimelinePage,
   inbox: InboxPage,
+  activity: ActivityPage,
+  github: GithubPage,
   tasks: TasksPage,
   sessions: SessionsPage,
-  github: GithubPage,
   repos: ReposPage,
   rules: RulesPage,
-  resources: ResourcesPage,
-  activity: ActivityPage,
   settings: SettingsPage,
 }
 
 export function App() {
   const s = useAppState()
   const page = useUi((u) => u.page)
-  useShortcuts(s)
+  useShortcuts()
   useActivityToasts(s)
   useEffect(() => {
     if (s) applyTheme(s.settings.theme)
@@ -211,7 +204,7 @@ export function App() {
   const Current = PAGE_COMPONENT[page]
   return (
     <div className="flex h-full flex-col">
-      <TitleBar dark={isDark()} onToggleTheme={() => toggleTheme(s)} />
+      <TitleBar dark={isDark()} onToggleTheme={toggleTheme} />
       <div className="flex min-h-0 flex-1">
         <Sidebar s={s} />
         {/* Content sits in an inset panel on the window chrome. */}

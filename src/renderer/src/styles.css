@@ -87,6 +87,23 @@
   --font-mono: 'JetBrains Mono Variable', 'Cascadia Mono', Consolas, monospace;
 }
 
+/*
+ * Secondary text levels (`text-muted`, `text-faint`). The mix differs per theme so both stay
+ * at least 4.5:1 (WCAG AA) on every surface; light needs more ink than dark for the same look.
+ */
+@theme inline {
+  --color-muted: color-mix(in oklab, var(--color-base-content) var(--muted-mix), transparent);
+  --color-faint: color-mix(in oklab, var(--color-base-content) var(--faint-mix), transparent);
+}
+:root {
+  --muted-mix: 70%;
+  --faint-mix: 55%;
+}
+[data-theme='craft-light'] {
+  --muted-mix: 75%;
+  --faint-mix: 65%;
+}
+
 @layer base {
   html,
   body,
@@ -102,6 +119,20 @@
   }
   ::selection {
     background: color-mix(in oklab, var(--color-primary) 35%, transparent);
+  }
+  /* A visible focus ring for keyboard users on anything without its own focus style. */
+  :focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--color-primary) 70%, transparent);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 1ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 1ms !important;
+    }
   }
 }
 
@@ -119,13 +150,13 @@
     @apply border-base-content/8;
   }
   .muted {
-    @apply text-base-content/60;
+    @apply text-muted;
   }
   .faint {
-    @apply text-base-content/40;
+    @apply text-faint;
   }
   .section-label {
-    @apply text-[11px] font-semibold uppercase tracking-wider text-base-content/40;
+    @apply text-[11px] font-semibold uppercase tracking-wider text-faint;
   }
   .scroll-thin {
     scrollbar-width: thin;
