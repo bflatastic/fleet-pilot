@@ -103,7 +103,6 @@
   --sheen: rgb(255 255 255 / 0.035);
   --edge: rgb(255 255 255 / 0.045);
   --glow: rgb(255 255 255 / 0.03);
-  --glow-tint: color-mix(in oklab, var(--color-primary) 6%, transparent);
 }
 [data-theme='craft-light'] {
   --muted-mix: 75%;
@@ -111,7 +110,6 @@
   --sheen: rgb(255 255 255 / 0);
   --edge: rgb(255 255 255 / 0);
   --glow: rgb(255 255 255 / 0.7);
-  --glow-tint: color-mix(in oklab, var(--color-primary) 4%, transparent);
 }
 
 @layer base {
@@ -166,10 +164,9 @@
       inset 0 1px 0 rgb(255 255 255 / 0.2),
       0 1px 2px rgb(0 0 0 / 0.25);
   }
-  /* The content panel: a soft light falling from the top, faintly tinted with the accent. */
+  /* The content panel: a soft neutral light falling from the top. */
   .panel {
     background:
-      radial-gradient(70% 50% at 12% -10%, var(--glow-tint), transparent 70%),
       radial-gradient(90% 60% at 50% -25%, var(--glow), transparent 70%),
       var(--color-base-200);
     box-shadow: inset 0 1px 0 var(--edge);

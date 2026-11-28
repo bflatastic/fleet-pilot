@@ -4,7 +4,7 @@
 
 ### Gradient theme
 
-- Near-black neutral surfaces. The content panel has a soft top light with a hint of teal, cards
+- Near-black neutral surfaces. The content panel has a soft neutral top light, cards
   lift slightly toward the top with a hairline top edge, and primary buttons have a gentle sheen.
 - Quieter chrome: sentence-case section labels, grey sidebar icons, and a softer active item.
 - Tighter, consistent spacing: a 44px header bar on every page (icon, title, context, 28px
