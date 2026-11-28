@@ -1,51 +1,54 @@
 # Roadmap
 
-## Done (v0.1)
+## Done
 
-1. **Application shell and design system.** Warm charcoal/terracotta palette with light and dark
-   modes; Windows system fonts (Segoe UI Variable, Sitka, Cascadia, Segoe Fluent Icons);
-   collapsible animated sidebar; command palette (Ctrl+K); keyboard shortcuts; toasts; modal
-   dialogs; empty, loading and error states.
-2. **Repository management.** Folder picker, projects, branches, worktrees (safe and forced
-   removal), uncommitted-file count, GitHub remote detection, rules import.
-3. **Claude Code session management.** stream-json host mode, start/stop/resume, model,
-   permission mode, effort, budget and time limits, cost and token tracking.
-4. **Live session output.** Transcript with tool calls and results, live status, a composer for
-   follow-ups, and the instructions/rule versions each session used.
-5. **Task queue and persistence.** Approval, priorities, drag-and-drop ordering, dependencies with
-   cycle checks, duplicate-import prevention, pause/resume/cancel/retry, per-task history,
-   pinning a task to a session.
-6. **Git worktree integration.** One worktree and branch per task, PR-head checkouts, retries
-   reuse the worktree, git guard settings, audit log.
-7. **Questions and approval inbox.** AskUserQuestion (single and multi-select, free text),
-   permission prompts, plan approvals, answers inline from a session, decision history.
-8. **GitHub integration.** Issues and PRs across repos with search and label/author filters,
-   checks, review state, conflicts, changed files, reviews, linked issues, agent summaries, and
-   one-click "Review with Claude" / "Fix with Claude". Merge, approve, comment and close all
-   require confirmation.
-9. **Interactive timeline.** Swimlanes, stage segments, question markers, zoom, pan, range
+### v0.2: Electron + daisyUI
+
+- Rewritten in TypeScript on Electron, with a React + Tailwind CSS + daisyUI interface. Dark by
+  default, with a warm light theme; Inter and JetBrains Mono are bundled.
+- The engine is a direct port of the Rust actor, with the same SQLite schema. Existing data,
+  rules and rule versions carry over.
+- **Merge policy setting.** Agents may merge their own PRs (default), ask in the Inbox first, or
+  never merge. Agent merges are logged and notified.
+- Packaged with electron-builder (`npm run dist`).
+
+### v0.1: Rust + egui (superseded)
+
+1. Application shell and design system: palette, typography, collapsible sidebar, command
+   palette (Ctrl+K), shortcuts, toasts, dialogs, and empty/loading/error states.
+2. Repository management: projects, branches, worktrees (safe and forced removal), GitHub
+   remote detection, rules import.
+3. Claude Code session management: stream-json host mode, start/stop/resume, model and
+   permission mode, budget and time limits, cost and token tracking.
+4. Live session output: transcript, tool calls and results, a follow-up composer, and the rule
+   versions each session used.
+5. Task queue and persistence: approval, priorities, drag-and-drop ordering, dependencies with
+   cycle checks, duplicate-import prevention, pause/resume/cancel/retry, history, pinning a task
+   to a session.
+6. Git worktree integration: one worktree and branch per task, PR-head checkouts, git guard
+   settings, audit log.
+7. Questions and approval inbox: AskUserQuestion (single and multi-select, free text),
+   permission prompts, plan approvals, decision history.
+8. GitHub integration: issues and PRs across repos with filters, checks, reviews, conflicts,
+   files, agent summaries, Review/Fix with Claude, and confirmed write operations.
+9. Interactive timeline: swimlanes, stage segments, question markers, zoom, pan, range
    selection, presets, follow-live.
-10. **Rules and workflows.** Global, repository and workflow scopes; Markdown editor; template
-    variables; version history with restore; composition preview; CLAUDE.md/AGENTS.md import;
-    eight workflow slots (left empty on purpose, for your own directives).
-
-Plus: CPU/RAM monitoring per machine and per session, stall detection, Windows notifications,
-and the activity feed.
+10. Rules and workflows: scopes, Markdown editor, template variables, version history with
+    restore, composition preview, CLAUDE.md/AGENTS.md import.
 
 ## Next
 
-- **Your rules.** Fill in the workflow directives (bug fix, PR review, …) with your actual
-  development and review rules.
-- **Markdown rendering** for Claude's messages and PR bodies (keeping the app free of a webview).
-- **Diff viewer** for a task's branch versus its base, before opening a PR.
-- **PR creation flow.** Draft the PR from a finished task, then confirm and push.
-- **Session search** across transcripts.
-- **Saved filters** and bulk actions on Issues & PRs (e.g. "review all open PRs from contributors").
+- Markdown rendering for Claude's messages and PR and issue bodies.
+- A diff viewer for a task's branch against its base.
+- PR creation flow from a finished task.
+- Session search across transcripts.
+- Saved filters and bulk actions on Issues & PRs.
+- Auto-update and code signing for the installer.
 
 ## Later: more machines
 
-- `Worker` trait in `cp-engine` with `LocalWorker` (current behaviour) and `RemoteWorker`.
-- A small `cp-worker` daemon that runs Claude Code next to a clone and streams `ProcessEvent`s
-  over an authenticated connection.
-- A worker column on tasks and sessions; the scheduler picks per-worker slots and resources.
-- Build offloading: run heavy `cargo` builds on a build worker while agents stay local.
+- A `Worker` interface in the engine, with the current local behaviour as `LocalWorker`.
+- A small worker daemon that runs Claude Code next to a clone and streams `ProcessEvent`s over an
+  authenticated connection.
+- A worker column on tasks and sessions, with per-worker slots and resources.
+- Offloading heavy builds to a build worker.

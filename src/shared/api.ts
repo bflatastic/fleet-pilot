@@ -1,0 +1,178 @@
+// The contract between the engine (main process) and the UI (renderer).
+
+import type { Issue, PrDetail, PullRequest, WriteOp } from './github'
+import type {
+  Activity,
+  GitAudit,
+  Id,
+  Millis,
+  Project,
+  Question,
+  Repo,
+  Rule,
+  RuleScope,
+  RuleVersion,
+  Segment,
+  Session,
+  Settings,
+  Task,
+  TaskEvent,
+  TaskSource,
+  TranscriptEntry,
+  Workflow,
+} from './model'
+
+export type Loadable<T> = { status: 'loading' } | { status: 'ready'; value: T } | { status: 'failed'; error: string }
+
+export interface Worktree {
+  path: string
+  head: string
+  branch: string | null
+  detached: boolean
+  locked: boolean
+  prunable: boolean
+}
+
+export interface RepoInfo {
+  root: string
+  remoteUrl: string | null
+  github: string | null
+  defaultBranch: string
+  currentBranch: string | null
+  branches: string[]
+  worktrees: Worktree[]
+  dirtyFiles: number
+}
+
+export interface GithubState {
+  issues: Issue[]
+  prs: PullRequest[]
+  loading: boolean
+  error: string | null
+  fetchedAt: Millis | null
+}
+
+export interface ProcStat {
+  /** Percent of one core summed over the process tree. */
+  cpu: number
+  memory: number
+  processes: number
+}
+
+export interface ResourcePoint {
+  at: Millis
+  cpu: number
+  mem: number
+  agentsCpu: number
+}
+
+export interface Resources {
+  available: boolean
+  cpu: number
+  memUsed: number
+  memTotal: number
+  cores: number
+  history: ResourcePoint[]
+  perSession: Record<string, ProcStat>
+}
+
+export type EnvCheck = { ok: true; detail: string } | { ok: false; detail: string } | null
+
+export interface EnvStatus {
+  claude: EnvCheck
+  gh: EnvCheck
+  git: EnvCheck
+}
+
+/** Everything the UI renders. Transcripts are fetched separately (they can be large). */
+export interface AppState {
+  dataDir: string
+  settings: Settings
+  env: EnvStatus
+  projects: Project[]
+  repos: Repo[]
+  repoInfo: Record<Id, Loadable<RepoInfo>>
+  tasks: Task[]
+  deps: [Id, Id][]
+  taskEvents: Record<Id, TaskEvent[]>
+  /** Most recent first. */
+  sessions: Session[]
+  segments: Segment[]
+  /** Most recent first. */
+  questions: Question[]
+  rules: Rule[]
+  ruleVersions: Record<Id, RuleVersion[]>
+  workflows: Workflow[]
+  /** Most recent first. */
+  activity: Activity[]
+  /** Most recent first. */
+  gitAudit: GitAudit[]
+  github: Record<Id, GithubState>
+  prDetails: Record<string, Loadable<PrDetail>>
+  resources: Resources
+  stalled: string[]
+  githubWrites: string[]
+}
+
+export const prKey = (repoId: Id, number: number) => `${repoId}:${number}`
+
+export interface NewTask {
+  title: string
+  description: string
+  repoId: Id | null
+  workflow: string | null
+  priority: number
+  source: TaskSource
+  sourceNumber: number | null
+  sourceUrl: string | null
+  /** Skip the approval step. */
+  approved: boolean
+  dependsOn: Id[]
+}
+
+export type Answer = { kind: 'allow' } | { kind: 'deny'; message: string } | { kind: 'choices'; answers: [string, string][] }
+
+export type Command =
+  | { type: 'addRepo'; path: string; projectId: Id | null }
+  | { type: 'removeRepo'; id: Id }
+  | { type: 'refreshRepo'; id: Id }
+  | { type: 'setRepoProject'; repoId: Id; projectId: Id | null }
+  | { type: 'addProject'; name: string }
+  | { type: 'deleteProject'; id: Id }
+  | { type: 'removeWorktree'; repoId: Id; path: string; force: boolean }
+  | { type: 'createTask'; task: NewTask }
+  | { type: 'updateTask'; id: Id; title: string; description: string; workflow: string | null; priority: number; repoId: Id | null }
+  | { type: 'approveTask' | 'pauseTask' | 'resumeTask' | 'cancelTask' | 'retryTask' | 'deleteTask' | 'loadTaskEvents'; id: Id }
+  | { type: 'moveTask'; id: Id; toIndex: number }
+  | { type: 'setPriority'; id: Id; priority: number }
+  | { type: 'addDependency' | 'removeDependency'; task: Id; dependsOn: Id }
+  | { type: 'assignTask'; id: Id; session: string | null }
+  | { type: 'startSession'; repoId: Id | null; title: string; prompt: string; workflow: string | null; useWorktree: boolean }
+  | { type: 'sendMessage'; session: string; text: string }
+  | { type: 'stopSession'; id: string }
+  | { type: 'answer'; questionId: Id; answer: Answer }
+  | { type: 'addRule'; scope: RuleScope; repoId: Id | null; workflow: string | null; name: string; body: string }
+  | { type: 'saveRule'; id: Id; name: string; enabled: boolean; body: string; note: string }
+  | { type: 'deleteRule' | 'loadRuleVersions'; id: Id }
+  | { type: 'importRepoRules'; repoId: Id }
+  | { type: 'importRuleFile'; path: string; scope: RuleScope; repoId: Id | null; workflow: string | null }
+  | { type: 'addWorkflow'; name: string; description: string }
+  | { type: 'refreshGithub'; repoId: Id | null }
+  | { type: 'loadPrDetail'; repoId: Id; number: number }
+  | { type: 'importFromGithub'; repoId: Id; number: number; isPr: boolean; workflow: string | null; startNow: boolean }
+  | { type: 'githubWrite'; repoId: Id; op: WriteOp }
+  | { type: 'updateSettings'; settings: Settings }
+  | { type: 'setSchedulerPaused'; paused: boolean }
+
+/** Exposed to the renderer by the preload script as `window.api`. */
+export interface Api {
+  send(cmd: Command): void
+  onState(cb: (s: AppState) => void): () => void
+  transcript(sessionId: string): Promise<TranscriptEntry[]>
+  onTranscript(cb: (e: TranscriptEntry) => void): () => void
+  pickFolder(): Promise<string | null>
+  pickFile(filters: { name: string; extensions: string[] }[]): Promise<string | null>
+  openPath(path: string): void
+  openExternal(url: string): void
+  copy(text: string): void
+}

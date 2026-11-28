@@ -1,0 +1,142 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
+
+@plugin 'daisyui' {
+  themes: false;
+}
+
+/* Warm charcoal with a muted terracotta accent. Default theme. */
+@plugin 'daisyui/theme' {
+  name: 'craft-dark';
+  default: true;
+  prefersdark: true;
+  color-scheme: dark;
+  --color-base-100: #232220;
+  --color-base-200: #1d1c1a;
+  --color-base-300: #171615;
+  --color-base-content: #ebe6de;
+  --color-primary: #cc7552;
+  --color-primary-content: #fff8f3;
+  --color-secondary: #a8998a;
+  --color-secondary-content: #1d1c1a;
+  --color-accent: #e0a57f;
+  --color-accent-content: #1d1c1a;
+  --color-neutral: #2d2b28;
+  --color-neutral-content: #d9d3ca;
+  --color-info: #86a3c8;
+  --color-info-content: #10161f;
+  --color-success: #8bad76;
+  --color-success-content: #131a0f;
+  --color-warning: #d9a75a;
+  --color-warning-content: #1f170a;
+  --color-error: #d86e60;
+  --color-error-content: #fff6f4;
+  --radius-selector: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@plugin 'daisyui/theme' {
+  name: 'craft-light';
+  default: false;
+  prefersdark: false;
+  color-scheme: light;
+  --color-base-100: #fdfcfa;
+  --color-base-200: #f5f2ec;
+  --color-base-300: #ebe6dd;
+  --color-base-content: #2a2622;
+  --color-primary: #b35f3f;
+  --color-primary-content: #fffaf6;
+  --color-secondary: #7d7064;
+  --color-secondary-content: #fdfcfa;
+  --color-accent: #c0794e;
+  --color-accent-content: #fffaf6;
+  --color-neutral: #3a3632;
+  --color-neutral-content: #f5f2ec;
+  --color-info: #4b6fa5;
+  --color-info-content: #ffffff;
+  --color-success: #567f45;
+  --color-success-content: #ffffff;
+  --color-warning: #ad7a28;
+  --color-warning-content: #ffffff;
+  --color-error: #b44a3e;
+  --color-error-content: #ffffff;
+  --radius-selector: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@theme {
+  --font-sans: 'Inter Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'Cascadia Mono', Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-base-200 text-base-content font-sans antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+    font-size: 14px;
+    overflow: hidden;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--color-primary) 35%, transparent);
+  }
+}
+
+@layer utilities {
+  .drag {
+    -webkit-app-region: drag;
+  }
+  .no-drag {
+    -webkit-app-region: no-drag;
+  }
+  .surface {
+    @apply bg-base-100 border border-base-content/8 rounded-box;
+  }
+  .hairline {
+    @apply border-base-content/8;
+  }
+  .muted {
+    @apply text-base-content/60;
+  }
+  .faint {
+    @apply text-base-content/40;
+  }
+  .section-label {
+    @apply text-[11px] font-semibold uppercase tracking-wider text-base-content/40;
+  }
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--color-base-content) 18%, transparent) transparent;
+  }
+  .animate-in {
+    animation: fade-in 160ms ease-out;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

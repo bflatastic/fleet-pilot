@@ -1,0 +1,299 @@
+// Domain model shared by the main process (engine) and the renderer (UI).
+// Timestamps are Unix epoch milliseconds. Enums are string unions stored as-is in SQLite.
+
+export type Id = number
+export type Millis = number
+
+export const TASK_STATUSES = ['draft', 'queued', 'running', 'blocked', 'paused', 'completed', 'failed', 'cancelled'] as const
+export type TaskStatus = (typeof TASK_STATUSES)[number]
+export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
+  draft: 'Awaiting approval',
+  queued: 'Queued',
+  running: 'Running',
+  blocked: 'Needs input',
+  paused: 'Paused',
+  completed: 'Completed',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+}
+export const isTerminal = (s: TaskStatus) => s === 'completed' || s === 'failed' || s === 'cancelled'
+/** A session is (or should be) attached to the task. */
+export const isActive = (s: TaskStatus) => s === 'running' || s === 'blocked'
+export const isWaiting = (s: TaskStatus) => s === 'draft' || s === 'queued' || s === 'paused'
+
+export type TaskSource = 'manual' | 'issue' | 'pr'
+
+export const SESSION_STATUS_LABEL = {
+  starting: 'Starting',
+  working: 'Working',
+  waiting: 'Needs input',
+  ended: 'Finished',
+  stopped: 'Stopped',
+  failed: 'Failed',
+} as const
+export type SessionStatus = keyof typeof SESSION_STATUS_LABEL
+export const isLive = (s: SessionStatus) => s === 'starting' || s === 'working' || s === 'waiting'
+
+export type SegmentState = 'running' | 'blocked' | 'paused' | 'completed' | 'failed'
+export type QuestionKind = 'question' | 'permission' | 'plan'
+export const QUESTION_KIND_LABEL: Record<QuestionKind, string> = { question: 'Question', permission: 'Permission', plan: 'Plan approval' }
+export type QuestionStatus = 'pending' | 'answered' | 'expired'
+export type RuleScope = 'global' | 'repo' | 'workflow'
+
+export const ACTIVITY_KINDS = ['session', 'task', 'question', 'decision', 'build', 'github', 'git', 'error', 'manual', 'system'] as const
+export type ActivityKind = (typeof ACTIVITY_KINDS)[number]
+export type Level = 'info' | 'success' | 'warning' | 'error'
+export type EntryKind = 'user' | 'assistant' | 'tool_use' | 'tool_result' | 'system' | 'result' | 'error'
+
+export const MERGE_POLICY_LABEL = {
+  allow: 'Agents merge on their own',
+  ask: 'Ask me in the Inbox',
+  deny: 'Never (I merge in Craft Pilot)',
+} as const
+export type MergePolicy = keyof typeof MERGE_POLICY_LABEL
+
+export interface Project {
+  id: Id
+  name: string
+  createdAt: Millis
+}
+
+export interface Repo {
+  id: Id
+  projectId: Id | null
+  name: string
+  path: string
+  /** `owner/name` on GitHub, when origin points there. */
+  github: string | null
+  defaultBranch: string
+  createdAt: Millis
+}
+
+export interface Task {
+  id: Id
+  title: string
+  description: string
+  repoId: Id | null
+  workflow: string | null
+  source: TaskSource
+  sourceNumber: number | null
+  sourceUrl: string | null
+  /** 0 low, 1 normal, 2 high, 3 urgent. */
+  priority: number
+  /** Manual queue order (lower first among equal priority). */
+  position: number
+  status: TaskStatus
+  /** Continue in this existing session instead of a new one. */
+  assignedSession: string | null
+  sessionId: string | null
+  branch: string | null
+  worktree: string | null
+  attempts: number
+  error: string | null
+  result: string | null
+  createdAt: Millis
+  updatedAt: Millis
+  startedAt: Millis | null
+  finishedAt: Millis | null
+}
+
+export interface TaskEvent {
+  id: Id
+  taskId: Id
+  at: Millis
+  status: TaskStatus
+  note: string
+}
+
+export interface RuleRef {
+  ruleId: Id
+  version: number
+  name: string
+}
+
+export interface Session {
+  /** Also the Claude Code session id, so `--resume` works. */
+  id: string
+  taskId: Id | null
+  repoId: Id | null
+  title: string
+  cwd: string
+  model: string
+  status: SessionStatus
+  startedAt: Millis
+  endedAt: Millis | null
+  lastActivity: Millis
+  costUsd: number
+  inputTokens: number
+  outputTokens: number
+  turns: number
+  instructions: string
+  rulesUsed: RuleRef[]
+  pid: number | null
+  error: string | null
+}
+
+export interface Segment {
+  id: Id
+  sessionId: string
+  taskId: Id | null
+  label: string
+  state: SegmentState
+  start: Millis
+  end: Millis | null
+}
+
+export interface TranscriptEntry {
+  id: Id
+  sessionId: string
+  at: Millis
+  kind: EntryKind
+  tool: string | null
+  text: string
+  isError: boolean
+}
+
+export interface Question {
+  id: Id
+  sessionId: string
+  taskId: Id | null
+  repoId: Id | null
+  kind: QuestionKind
+  toolName: string
+  requestId: string
+  /** Raw tool input from Claude Code (needed to answer). */
+  input: unknown
+  context: string
+  createdAt: Millis
+  status: QuestionStatus
+  answer: string | null
+  resolvedAt: Millis | null
+}
+
+export interface ChoiceOption {
+  label: string
+  description: string
+}
+export interface Choice {
+  question: string
+  header: string
+  multiSelect: boolean
+  options: ChoiceOption[]
+}
+
+/** Structured AskUserQuestion prompts in a question's input. */
+export function questionChoices(q: Pick<Question, 'input'>): Choice[] {
+  const list = (q.input as { questions?: unknown[] } | null)?.questions
+  if (!Array.isArray(list)) return []
+  return list.map((raw) => {
+    const c = (raw ?? {}) as Record<string, unknown>
+    const opts = Array.isArray(c.options) ? (c.options as Record<string, unknown>[]) : []
+    return {
+      question: String(c.question ?? ''),
+      header: String(c.header ?? ''),
+      multiSelect: c.multiSelect === true,
+      options: opts.map((o) => ({ label: String(o?.label ?? ''), description: String(o?.description ?? '') })),
+    }
+  })
+}
+
+/** One-line description of a question for lists and notifications. */
+export function questionSummary(q: Pick<Question, 'kind' | 'input' | 'toolName'>): string {
+  if (q.kind === 'question') return questionChoices(q)[0]?.question || 'Claude has a question'
+  if (q.kind === 'plan') return 'Approve the proposed plan'
+  const input = (q.input ?? {}) as Record<string, unknown>
+  const detail = ['command', 'file_path', 'url', 'pattern'].map((k) => input[k]).find((v) => typeof v === 'string') as string | undefined
+  return detail ? `Allow ${q.toolName}: ${detail.split('\n')[0]}` : `Allow ${q.toolName}?`
+}
+
+export interface Workflow {
+  key: string
+  name: string
+  description: string
+}
+
+export interface Rule {
+  id: Id
+  scope: RuleScope
+  repoId: Id | null
+  workflow: string | null
+  name: string
+  enabled: boolean
+  position: number
+  version: number
+  body: string
+  updatedAt: Millis
+}
+
+export interface RuleVersion {
+  ruleId: Id
+  version: number
+  body: string
+  note: string
+  createdAt: Millis
+}
+
+export interface Activity {
+  id: Id
+  at: Millis
+  kind: ActivityKind
+  level: Level
+  message: string
+  sessionId: string | null
+  taskId: Id | null
+  repoId: Id | null
+}
+
+export interface GitAudit {
+  id: Id
+  at: Millis
+  repoId: Id | null
+  /** `app` for Craft Pilot, `agent:<session>` for Claude. */
+  actor: string
+  command: string
+  cwd: string
+  exitCode: number | null
+  output: string
+}
+
+export interface Settings {
+  /** Empty = `claude` on PATH. A `.js`/`.mjs` path runs with Node (used by tests). */
+  claudePath: string
+  maxConcurrent: number
+  /** CARGO_BUILD_JOBS for agents; 0 = cargo default. */
+  buildJobs: number
+  model: string
+  permissionMode: string
+  effort: string
+  maxBudgetUsd: number
+  maxSessionMinutes: number
+  stallMinutes: number
+  requireApproval: boolean
+  lowPriorityAgents: boolean
+  notifications: boolean
+  schedulerPaused: boolean
+  worktreeRoot: string
+  theme: 'dark' | 'light' | 'system'
+  githubRefreshMinutes: number
+  mergePolicy: MergePolicy
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  claudePath: '',
+  maxConcurrent: 2,
+  buildJobs: 0,
+  model: '',
+  permissionMode: '',
+  effort: '',
+  maxBudgetUsd: 0,
+  maxSessionMinutes: 0,
+  stallMinutes: 10,
+  requireApproval: true,
+  lowPriorityAgents: true,
+  notifications: true,
+  schedulerPaused: false,
+  worktreeRoot: '',
+  theme: 'dark',
+  githubRefreshMinutes: 5,
+  mergePolicy: 'allow',
+}
