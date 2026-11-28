@@ -191,6 +191,15 @@
     border-color: color-mix(in oklab, var(--color-primary) 65%, transparent);
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-primary) 14%, transparent);
   }
+  /* Dropdown menus sit one step lighter than the surface under them, with a border and shadow. */
+  .select::picker(select),
+  .select select::picker(select) {
+    background-color: color-mix(in oklab, var(--color-base-100) 92%, var(--color-base-content));
+    border: 1px solid color-mix(in oklab, var(--color-base-content) 14%, transparent);
+    box-shadow:
+      0 16px 40px -8px rgb(0 0 0 / 0.55),
+      0 4px 12px -4px rgb(0 0 0 / 0.4);
+  }
   /* The content panel: a soft neutral light falling from the top. */
   .panel {
     background:

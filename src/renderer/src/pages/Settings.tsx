@@ -11,10 +11,10 @@ import { Card, PageHeader, SettingRow, Segmented, Toggle } from '../components/u
 import { send } from '../lib/store'
 
 const PERMISSION_MODES: [string, string][] = [
-  ['', 'Use Claude Code settings'],
+  ['auto', 'Auto: work without asking (default)'],
+  ['acceptEdits', 'Auto-accept file edits, ask for commands'],
   ['manual', 'Ask for every tool'],
-  ['acceptEdits', 'Auto-accept file edits'],
-  ['auto', 'Auto mode'],
+  ['', 'Use Claude Code settings'],
   ['plan', 'Plan first'],
 ]
 const MODELS = ['opus', 'sonnet', 'haiku', 'fable']
@@ -113,7 +113,7 @@ export function SettingsPage({ s }: { s: AppState }) {
                 {MODELS.map((m) => <option key={m} value={m} />)}
               </datalist>
             </SettingRow>
-            <SettingRow title="Permission mode" description="Claude Code's own permission system stays in charge; prompts arrive in the Inbox.">
+            <SettingRow title="Permission mode" description="How often agents stop to ask. Whatever you pick, pushes to main stay blocked and destructive git still asks in the Inbox.">
               <select className="select select-sm w-72" aria-label="Permission mode" value={v.permissionMode} onChange={(e) => save({ permissionMode: e.target.value })}>
                 {PERMISSION_MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>

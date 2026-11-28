@@ -131,9 +131,9 @@ const ALERT: Record<'error' | 'warning' | 'info' | 'success', [string, LucideIco
 export function Banner({ tone, children, action }: { tone: keyof typeof ALERT; children: ReactNode; action?: ReactNode }) {
   const [cls, Icon] = ALERT[tone]
   return (
-    <div role="alert" className={`alert alert-soft ${cls} items-start py-2.5 text-sm`}>
+    <div role="alert" className={`alert alert-soft ${cls} flex items-start py-2.5 text-sm`}>
       <Icon size={16} className="mt-0.5 shrink-0" />
-      <div className="min-w-0 whitespace-pre-wrap break-words">{children}</div>
+      <div className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{children}</div>
       {action}
     </div>
   )

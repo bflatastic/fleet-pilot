@@ -263,6 +263,7 @@ export interface Settings {
   /** CARGO_BUILD_JOBS for agents; 0 = cargo default. */
   buildJobs: number
   model: string
+  /** Claude Code permission mode. Empty defers to the developer's own Claude Code settings. */
   permissionMode: string
   effort: string
   maxBudgetUsd: number
@@ -285,7 +286,8 @@ export const DEFAULT_SETTINGS: Settings = {
   maxConcurrent: 2,
   buildJobs: 0,
   model: '',
-  permissionMode: '',
+  // Agents run on their own; the git guard still blocks pushes to main and asks before destructive git.
+  permissionMode: 'auto',
   effort: '',
   maxBudgetUsd: 0,
   maxSessionMinutes: 0,
