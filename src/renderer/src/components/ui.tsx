@@ -5,6 +5,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { Level, SegmentState, SessionStatus, TaskStatus } from '../../../shared/model'
 import { SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../../shared/model'
+import { PAGE_META } from '../lib/pages'
+import { useUi } from '../lib/store'
 
 export type Tone = 'primary' | 'info' | 'success' | 'warning' | 'error' | 'neutral' | 'ghost'
 
@@ -83,14 +85,19 @@ export function Dot({ tone, pulse = false }: { tone: Tone; pulse?: boolean }) {
   )
 }
 
+/** The bar across the top of the content panel: page icon, title, context, and actions. */
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
+  const Icon = PAGE_META[useUi((u) => u.page)].icon
   return (
-    <header className="mb-6 flex min-h-12 items-center justify-between gap-6">
-      <div className="min-w-0">
-        <h1 className="text-[22px] leading-7 font-semibold tracking-tight">{title}</h1>
-        {subtitle && <p className="muted mt-1 truncate text-[13px] leading-5">{subtitle}</p>}
+    // Bleeds to the panel edges (App pads the page by px-6) so the hairline spans the panel.
+    <header className="-mx-6 mb-6 flex h-11 shrink-0 items-center justify-between gap-4 border-b border-base-content/6 px-6">
+      <div className="flex min-w-0 items-center gap-2">
+        <Icon size={15} className="shrink-0 text-faint" aria-hidden />
+        <h1 className="shrink-0 text-[13px] font-semibold">{title}</h1>
+        {subtitle && <p className="faint ml-1.5 min-w-0 truncate text-[13px]">{subtitle}</p>}
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {/* Controls sit at 28px in the 44px bar, leaving 8px above and below. */}
+      {actions && <div className="flex shrink-0 items-center gap-2 [&_.btn]:h-7 [&_.btn]:min-h-7 [&_.input]:h-7 [&_.select]:h-7">{actions}</div>}
     </header>
   )
 }
@@ -135,9 +142,9 @@ export function Banner({ tone, children, action }: { tone: keyof typeof ALERT; c
 /** `list`: rows inside align their content with the title (hover backgrounds bleed into the padding). */
 export function Card({ title, action, children, className = '', list = false }: { title?: string; action?: ReactNode; children: ReactNode; className?: string; list?: boolean }) {
   return (
-    <section className={`surface p-5 ${className}`}>
+    <section className={`surface p-4 ${className}`}>
       {title && (
-        <div className="mb-4 flex h-6 items-center justify-between gap-2">
+        <div className="mb-3 flex h-6 items-center justify-between gap-2">
           <h2 className="text-[13px] font-semibold">{title}</h2>
           {action}
         </div>
@@ -193,14 +200,14 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
 
 export function Stat({ icon: Icon, label, value, sub, tone, onClick }: { icon: LucideIcon; label: string; value: ReactNode; sub?: string; tone: Tone; onClick?: () => void }) {
   return (
-    <button onClick={onClick} className="surface group flex flex-col p-5 text-left transition-colors hover:border-base-content/16">
-      <div className="flex h-8 items-center gap-3">
-        <span className={`grid size-8 place-items-center rounded-lg bg-base-content/5 ${TEXT[tone]}`}>
-          <Icon size={16} />
+    <button onClick={onClick} className="surface group flex flex-col p-4 text-left transition-colors hover:border-base-content/16">
+      <div className="flex h-7 items-center gap-2.5">
+        <span className={`grid size-7 place-items-center rounded-md bg-base-content/5 ${TEXT[tone]}`}>
+          <Icon size={15} />
         </span>
-        <span className="truncate text-[13px] font-medium text-base-content/65">{label}</span>
+        <span className="muted truncate text-[13px] font-medium">{label}</span>
       </div>
-      <div className="mt-4 text-[28px] leading-8 font-semibold tracking-tight tabular-nums">{value}</div>
+      <div className="mt-3 text-2xl leading-8 font-semibold tracking-tight tabular-nums">{value}</div>
       <div className="faint mt-1 h-4 truncate text-xs leading-4">{sub}</div>
     </button>
   )
@@ -305,7 +312,7 @@ export function SplitView({ id, list, detail }: { id: string; list: ReactNode; d
   }, [key, width])
   return (
     <div className="flex min-h-0 flex-1 gap-0">
-      <div className="scroll-thin -mx-2 min-w-0 flex-1 overflow-y-auto px-2">{list}</div>
+      <div className="page-scroll scroll-thin -mx-2 min-w-0 flex-1 overflow-y-auto px-2">{list}</div>
       {detail && (
         <>
           <div
@@ -319,7 +326,7 @@ export function SplitView({ id, list, detail }: { id: string; list: ReactNode; d
           >
             <span className="h-full w-0.5 rounded-full transition-colors group-hover:bg-primary/50" />
           </div>
-          <aside className="surface scroll-thin shrink-0 overflow-y-auto p-6 animate-in" style={{ width }}>
+          <aside className="surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in" style={{ width }}>
             {detail}
           </aside>
         </>
@@ -336,7 +343,7 @@ export function Row({ selected, onClick, children, className = '', ...rest }: { 
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(e) => e.key === 'Enter' && onClick?.()}
-      className={`relative flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-3 py-2 outline-none transition-colors ${
+      className={`relative flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-3 py-2 outline-none transition-colors ${
         selected ? 'bg-base-content/8' : 'hover:bg-base-content/5'
       } focus-visible:ring-2 focus-visible:ring-primary/70 ${className}`}
       {...rest}

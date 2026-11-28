@@ -2,6 +2,18 @@
 
 ## Done
 
+### Gradient theme
+
+- Near-black neutral surfaces. The content panel has a soft neutral top light, cards
+  lift slightly toward the top with a hairline top edge, and primary buttons have a gentle sheen.
+- Quieter chrome: sentence-case section labels, grey sidebar icons, and a softer active item.
+- Tighter, consistent spacing: a 44px header bar on every page (icon, title, context, 28px
+  controls), 28px sidebar rows, 16px card padding, and 6px / 10px / 12px corners for controls,
+  cards and the content panel.
+- The logo is the two-tone arrowhead alone, with no tile behind it.
+- Scrolling areas run to the panel edges, so content scrolls out under the header line and at the
+  panel bottom instead of being clipped short of them.
+
 ### Simpler flow
 
 - Nine pages instead of eleven: Timeline is a view of Sessions, and the Resources limits live in

@@ -64,7 +64,7 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
               />
             </div>
           ) : (
-            <div className="pb-4">
+            <div>
               {list.map((x) => {
                 const stalled = s.stalled.includes(x.id)
                 return (

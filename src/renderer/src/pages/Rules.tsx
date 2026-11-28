@@ -60,7 +60,7 @@ export function RulesPage({ s }: { s: AppState }) {
         }
       />
       <div className="flex min-h-0 flex-1 gap-4">
-        <nav className="scroll-thin w-72 shrink-0 overflow-y-auto">
+        <nav className="page-scroll under-header scroll-thin w-72 shrink-0 overflow-y-auto">
           {group('Global', s.rules.filter((r) => r.scope === 'global'), () => openDialog({ kind: 'newRule', scope: 'global', repoId: null, workflow: null }))}
           {s.repos.map((repo) => group(repo.name, s.rules.filter((r) => r.scope === 'repo' && r.repoId === repo.id), () => openDialog({ kind: 'newRule', scope: 'repo', repoId: repo.id, workflow: null })))}
           <div className="muted mt-2 mb-2 px-3 text-xs font-semibold">Workflows</div>

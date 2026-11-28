@@ -70,7 +70,7 @@ export function ActivityPage({ s }: { s: AppState }) {
           </>
         )}
       </div>
-      <div className="scroll-thin -mr-4 flex-1 overflow-y-auto pr-4 pb-4">
+      <div className="page-scroll scroll-thin -mr-4 flex-1 overflow-y-auto pr-4">
         {tab === 'feed' ? (
           !items.length ? (
             <div className="surface">
