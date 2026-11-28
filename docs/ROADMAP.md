@@ -4,8 +4,11 @@
 
 ### v0.2: Electron + daisyUI
 
-- Rewritten in TypeScript on Electron, with a React + Tailwind CSS + daisyUI interface. Dark by
-  default, with a warm light theme; Inter and JetBrains Mono are bundled.
+- Rewritten in TypeScript on Electron, with a React + Tailwind CSS + daisyUI interface: neutral
+  grey surfaces with a teal accent, dark by default with a light theme. Inter and JetBrains Mono
+  are bundled.
+- Frameless window with a custom title bar (sidebar toggle, command palette, theme, and window
+  controls), plus a content panel inset on the window chrome.
 - The engine is a direct port of the Rust actor, with the same SQLite schema. Existing data,
   rules and rule versions carry over.
 - **Merge policy setting.** Agents may merge their own PRs (default), ask in the Inbox first, or

@@ -29,7 +29,7 @@ export function InboxPage({ s }: { s: AppState }) {
         <Chip active={tab === 'resolved'} onClick={() => setTab('resolved')} count={resolved.length}>Resolved</Chip>
       </div>
       <div className="scroll-thin -mr-4 flex-1 overflow-y-auto pr-4">
-        <div className="mx-auto max-w-3xl space-y-3 pb-6">
+        <div className="max-w-3xl space-y-4 pb-6">
           {tab === 'pending' ? (
             pending.filter(match).length === 0 ? (
               <div className="surface">

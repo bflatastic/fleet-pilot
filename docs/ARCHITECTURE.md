@@ -26,7 +26,8 @@ src/
   preload/         contextBridge: the typed `window.api`
   renderer/        React UI
     src/lib/       store.ts (state + UI state), format.ts, pages.ts
-    src/components ui.tsx (design system), CommandPalette, Dialogs, Toasts
+    src/components ui.tsx (design system), TitleBar (frameless window chrome), CommandPalette,
+                   Dialogs, Toasts
     src/pages/     One file per page
 tests/             Vitest: core logic, integrations, end-to-end engine with a fake CLI
 ```

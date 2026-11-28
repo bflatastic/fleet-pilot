@@ -75,7 +75,7 @@ export function SettingsPage({ s }: { s: AppState }) {
           </>
         }
       />
-      <div className="mx-auto max-w-3xl space-y-5 pb-8">
+      <div className="max-w-3xl space-y-4 pb-8">
         <Group title="Claude Code">
           <SettingRow title="CLI path" description="Leave empty to use `claude` from PATH.">
             <input className="input input-sm w-72" placeholder="claude" value={draft.claudePath} onChange={(e) => set('claudePath', e.target.value)} />

@@ -71,7 +71,7 @@ export function OverviewPage({ s }: { s: AppState }) {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-3 gap-3 xl:grid-cols-6">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 2xl:grid-cols-6">
             <Stat icon={SquareTerminal} label="Active sessions" value={live.length} sub={`of ${s.settings.maxConcurrent} slots`} tone="primary" onClick={() => go('sessions')} />
             <Stat icon={Inbox} label="Needs your input" value={pending.length} sub={pending.length ? 'waiting on you' : 'all clear'} tone="warning" onClick={() => go('inbox')} />
             <Stat icon={ListTodo} label="Queued" value={queued} sub={drafts ? `${drafts} awaiting approval` : ''} tone="info" onClick={() => go('tasks')} />
@@ -80,10 +80,10 @@ export function OverviewPage({ s }: { s: AppState }) {
             <Stat icon={GitPullRequest} label="Open pull requests" value={prs.length} sub={`${s.repos.length} repositories`} tone="neutral" onClick={() => go('github')} />
           </div>
 
-          <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
-            <div className="min-w-0 space-y-5">
-              <Card title="Active sessions" action={<button className="btn btn-ghost btn-xs" onClick={() => go('sessions')}>View all</button>}>
-                {!live.length && <p className="muted py-2 text-sm">No agents are running. Queue a task or start a session to get going.</p>}
+          <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+            <div className="min-w-0 space-y-4">
+              <Card list title="Active sessions" action={<button className="btn btn-ghost btn-xs" onClick={() => go('sessions')}>View all</button>}>
+                {!live.length && <p className="muted px-3 text-sm">No agents are running. Queue a task or start a session to get going.</p>}
                 {live.map((sess) => {
                   const current = [...s.segments].reverse().find((g) => g.sessionId === sess.id && g.end == null)?.label ?? ''
                   const stalled = s.stalled.includes(sess.id)
@@ -104,17 +104,17 @@ export function OverviewPage({ s }: { s: AppState }) {
                   )
                 })}
               </Card>
-              <Card title="Recent activity" action={<button className="btn btn-ghost btn-xs" onClick={() => go('activity')}>View all</button>}>
-                {!s.activity.length && <p className="muted text-sm">Nothing yet. Session, task and GitHub activity shows up here.</p>}
+              <Card list title="Recent activity" action={<button className="btn btn-ghost btn-xs" onClick={() => go('activity')}>View all</button>}>
+                {!s.activity.length && <p className="muted px-3 text-sm">Nothing yet. Session, task and GitHub activity shows up here.</p>}
                 {s.activity.slice(0, 10).map((a) => (
                   <ActivityRow key={a.id} a={a} s={s} />
                 ))}
               </Card>
             </div>
 
-            <div className="min-w-0 space-y-5">
+            <div className="min-w-0 space-y-4">
               {(pending.length > 0 || failed.length > 0) && (
-                <Card title="Needs your attention">
+                <Card list title="Needs your attention">
                   {pending.slice(0, 5).map((q) => (
                     <Row key={q.id} onClick={() => go('inbox')}>
                       <Inbox size={15} className="shrink-0 text-warning" />
@@ -160,8 +160,8 @@ export function OverviewPage({ s }: { s: AppState }) {
                   </div>
                 )}
               </Card>
-              <Card title="Pending pull requests" action={<button className="btn btn-ghost btn-xs" onClick={() => go('github')}>Open</button>}>
-                {!prs.length && (Object.values(s.github).some((g) => g.loading) ? <Spinner label="Loading pull requests…" /> : <p className="muted text-sm">No open pull requests.</p>)}
+              <Card list title="Pending pull requests" action={<button className="btn btn-ghost btn-xs" onClick={() => go('github')}>Open</button>}>
+                {!prs.length && (Object.values(s.github).some((g) => g.loading) ? <div className="px-3"><Spinner label="Loading pull requests…" /></div> : <p className="muted px-3 text-sm">No open pull requests.</p>)}
                 {prs
                   .filter(({ pr }) => !pr.isDraft)
                   .sort((a, b) => b.pr.updatedAt.localeCompare(a.pr.updatedAt))

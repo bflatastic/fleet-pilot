@@ -175,4 +175,11 @@ export interface Api {
   openPath(path: string): void
   openExternal(url: string): void
   copy(text: string): void
+  window: {
+    minimize(): void
+    toggleMaximize(): void
+    close(): void
+    isMaximized(): Promise<boolean>
+    onMaximized(cb: (maximized: boolean) => void): () => void
+  }
 }

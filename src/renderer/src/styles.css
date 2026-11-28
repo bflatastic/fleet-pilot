@@ -6,33 +6,38 @@
   themes: false;
 }
 
-/* Warm charcoal with a muted terracotta accent. Default theme. */
+/*
+ * Neutral greys with a teal accent. Three surface levels:
+ *   base-300  window chrome (title bar + sidebar)
+ *   base-200  the content panel
+ *   base-100  cards and raised surfaces inside it
+ */
 @plugin 'daisyui/theme' {
   name: 'craft-dark';
   default: true;
   prefersdark: true;
   color-scheme: dark;
-  --color-base-100: #232220;
-  --color-base-200: #1d1c1a;
-  --color-base-300: #171615;
-  --color-base-content: #ebe6de;
-  --color-primary: #cc7552;
-  --color-primary-content: #fff8f3;
-  --color-secondary: #a8998a;
-  --color-secondary-content: #1d1c1a;
-  --color-accent: #e0a57f;
-  --color-accent-content: #1d1c1a;
-  --color-neutral: #2d2b28;
-  --color-neutral-content: #d9d3ca;
-  --color-info: #86a3c8;
-  --color-info-content: #10161f;
-  --color-success: #8bad76;
-  --color-success-content: #131a0f;
-  --color-warning: #d9a75a;
-  --color-warning-content: #1f170a;
-  --color-error: #d86e60;
-  --color-error-content: #fff6f4;
-  --radius-selector: 0.5rem;
+  --color-base-100: #242424;
+  --color-base-200: #1c1c1c;
+  --color-base-300: #141414;
+  --color-base-content: #ececec;
+  --color-primary: #2bbfb0;
+  --color-primary-content: #03201d;
+  --color-secondary: #9a9a9a;
+  --color-secondary-content: #141414;
+  --color-accent: #5fe0d2;
+  --color-accent-content: #03201d;
+  --color-neutral: #2e2e2e;
+  --color-neutral-content: #ececec;
+  --color-info: #6ea8fe;
+  --color-info-content: #071a33;
+  --color-success: #4cc38a;
+  --color-success-content: #052414;
+  --color-warning: #f0b43c;
+  --color-warning-content: #2a1b02;
+  --color-error: #f2645f;
+  --color-error-content: #2a0605;
+  --radius-selector: 0.375rem;
   --radius-field: 0.5rem;
   --radius-box: 0.75rem;
   --size-selector: 0.25rem;
@@ -47,27 +52,27 @@
   default: false;
   prefersdark: false;
   color-scheme: light;
-  --color-base-100: #fdfcfa;
-  --color-base-200: #f5f2ec;
-  --color-base-300: #ebe6dd;
-  --color-base-content: #2a2622;
-  --color-primary: #b35f3f;
-  --color-primary-content: #fffaf6;
-  --color-secondary: #7d7064;
-  --color-secondary-content: #fdfcfa;
-  --color-accent: #c0794e;
-  --color-accent-content: #fffaf6;
-  --color-neutral: #3a3632;
-  --color-neutral-content: #f5f2ec;
-  --color-info: #4b6fa5;
+  --color-base-100: #ffffff;
+  --color-base-200: #fafafa;
+  --color-base-300: #efefef;
+  --color-base-content: #1c1c1c;
+  --color-primary: #0d9488;
+  --color-primary-content: #ffffff;
+  --color-secondary: #6b6b6b;
+  --color-secondary-content: #ffffff;
+  --color-accent: #14b8a6;
+  --color-accent-content: #ffffff;
+  --color-neutral: #2e2e2e;
+  --color-neutral-content: #fafafa;
+  --color-info: #2563eb;
   --color-info-content: #ffffff;
-  --color-success: #567f45;
+  --color-success: #16a34a;
   --color-success-content: #ffffff;
-  --color-warning: #ad7a28;
+  --color-warning: #c27c0e;
   --color-warning-content: #ffffff;
-  --color-error: #b44a3e;
+  --color-error: #dc2626;
   --color-error-content: #ffffff;
-  --radius-selector: 0.5rem;
+  --radius-selector: 0.375rem;
   --radius-field: 0.5rem;
   --radius-box: 0.75rem;
   --size-selector: 0.25rem;
@@ -89,7 +94,7 @@
     height: 100%;
   }
   body {
-    @apply bg-base-200 text-base-content font-sans antialiased;
+    @apply bg-base-300 text-base-content font-sans antialiased;
     font-feature-settings: 'cv11', 'ss01';
     font-size: 14px;
     overflow: hidden;

@@ -24,6 +24,13 @@ const api: Api = {
   openPath: (p) => ipcRenderer.send('openPath', p),
   openExternal: (url) => ipcRenderer.send('openExternal', url),
   copy: (text) => ipcRenderer.send('copy', text),
+  window: {
+    minimize: () => ipcRenderer.send('window:minimize'),
+    toggleMaximize: () => ipcRenderer.send('window:toggleMaximize'),
+    close: () => ipcRenderer.send('window:close'),
+    isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+    onMaximized: (cb) => subscribe<boolean>('window:maximized', cb),
+  },
 }
 
 contextBridge.exposeInMainWorld('api', api)

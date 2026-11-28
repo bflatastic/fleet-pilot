@@ -60,7 +60,7 @@ export function ResourcesPage({ s }: { s: AppState }) {
           )
         }
       />
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {[
           ['CPU', `${Math.round(r.cpu)}%`, `${r.cores} cores · agents ${Math.round(r.history.at(-1)?.agentsCpu ?? 0)}%`, r.history.map((h) => h.cpu), 'text-primary'],
           ['Memory', `${Math.round((r.memTotal ? r.memUsed / r.memTotal : 0) * 100)}%`, `${bytes(r.memUsed)} of ${bytes(r.memTotal)}`, r.history.map((h) => h.mem * 100), 'text-info'],
@@ -77,7 +77,7 @@ export function ResourcesPage({ s }: { s: AppState }) {
         ))}
       </div>
 
-      <Card title="Running sessions" className="mt-5">
+      <Card title="Running sessions" className="mt-4">
         {!live.length ? (
           <p className="muted text-sm">No agents are running.</p>
         ) : (
@@ -124,7 +124,7 @@ export function ResourcesPage({ s }: { s: AppState }) {
         )}
       </Card>
 
-      <Card title="Limits" className="mt-5">
+      <Card title="Limits" className="mt-4">
         <div className="divide-y divide-base-content/6">
           <SettingRow title="Concurrent agents" description="Tasks that may run at once. Extra tasks wait in the queue.">
             {range('maxConcurrent', 1, 8, 1, (n) => String(n))}

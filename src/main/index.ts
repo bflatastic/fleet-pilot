@@ -6,8 +6,9 @@ import path from 'node:path'
 import type { AppState, Command } from '../shared/api'
 import { Engine } from './engine/engine'
 
-const DARK_BG = '#1d1c1a'
-const LIGHT_BG = '#f6f3ee'
+// Window chrome colours (base-300 in the daisyUI themes), shown before the renderer paints.
+const DARK_BG = '#141414'
+const LIGHT_BG = '#efefef'
 
 if (!app.requestSingleInstanceLock()) app.quit()
 
@@ -25,9 +26,6 @@ function applyTheme(theme: AppState['settings']['theme']) {
   nativeTheme.themeSource = theme
   const dark = nativeTheme.shouldUseDarkColors
   win?.setBackgroundColor(dark ? DARK_BG : LIGHT_BG)
-  if (process.platform === 'win32') {
-    win?.setTitleBarOverlay({ color: dark ? DARK_BG : LIGHT_BG, symbolColor: dark ? '#e9e4dc' : '#2a2622', height: 40 })
-  }
 }
 
 function createWindow() {
@@ -39,8 +37,8 @@ function createWindow() {
     show: false,
     backgroundColor: DARK_BG,
     title: 'Craft Pilot',
-    titleBarStyle: 'hidden',
-    titleBarOverlay: { color: DARK_BG, symbolColor: '#e9e4dc', height: 40 },
+    // Frameless: the renderer draws the title bar and window controls (see TitleBar.tsx).
+    frame: false,
     autoHideMenuBar: true,
     icon: path.join(import.meta.dirname, '../../build/icon.png'),
     webPreferences: {
@@ -51,6 +49,9 @@ function createWindow() {
     },
   })
   win.once('ready-to-show', () => win?.show())
+  const sendMaximized = () => win?.webContents.send('window:maximized', win.isMaximized())
+  win.on('maximize', sendMaximized)
+  win.on('unmaximize', sendMaximized)
   // Links open in the default browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url)
@@ -97,6 +98,10 @@ app.whenReady().then(() => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url)
   })
   ipcMain.on('copy', (_e, text: string) => clipboard.writeText(text))
+  ipcMain.on('window:minimize', () => win?.minimize())
+  ipcMain.on('window:toggleMaximize', () => (win?.isMaximized() ? win.unmaximize() : win?.maximize()))
+  ipcMain.on('window:close', () => win?.close())
+  ipcMain.handle('window:isMaximized', () => win?.isMaximized() ?? false)
 
   createWindow()
   applyTheme(engine.state.settings.theme)

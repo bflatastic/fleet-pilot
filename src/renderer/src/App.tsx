@@ -1,13 +1,4 @@
-import {
-  Keyboard,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Pause,
-  Play,
-  Search,
-  Sun,
-} from 'lucide-react'
+import { Pause, Play } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
 
 import type { AppState } from '../../shared/api'
@@ -15,7 +6,8 @@ import { isLive } from '../../shared/model'
 import { CommandPalette } from './components/CommandPalette'
 import { Dialogs } from './components/Dialogs'
 import { Toasts } from './components/Toasts'
-import { Dot, Kbd, Spinner } from './components/ui'
+import { TitleBar } from './components/TitleBar'
+import { Dot, Spinner } from './components/ui'
 import { PAGE_META } from './lib/pages'
 import { go, openDialog, PAGES, send, toast, ui, useAppState, useUi, type Page } from './lib/store'
 import { ActivityPage } from './pages/Activity'
@@ -97,22 +89,34 @@ function useActivityToasts(s: AppState | null) {
   }, [s])
 }
 
-function NavItem({ page, collapsed, badge, badgeTone = 'badge-primary' }: { page: Page; collapsed: boolean; badge?: number; badgeTone?: string }) {
+const BADGE_TONE = {
+  primary: 'bg-primary/15 text-primary',
+  warning: 'bg-warning/15 text-warning',
+  info: 'bg-info/15 text-info',
+} as const
+
+function NavItem({ page, collapsed, badge, tone = 'primary' }: { page: Page; collapsed: boolean; badge?: number; tone?: keyof typeof BADGE_TONE }) {
   const active = useUi((u) => u.page === page)
   const { label, icon: Icon } = PAGE_META[page]
   const shortcut = PAGES.indexOf(page)
   return (
-    <li>
-      <button
-        className={`relative gap-3 ${active ? '!bg-base-content/8 font-medium text-base-content' : 'text-base-content/75'} ${collapsed ? 'justify-center px-0' : ''}`}
-        onClick={() => go(page)}
-        title={collapsed ? `${label}${shortcut >= 0 && shortcut < 10 ? `  (Ctrl ${(shortcut + 1) % 10})` : ''}` : undefined}
-      >
-        <Icon size={17} className={active ? 'text-primary' : 'opacity-70'} />
-        {!collapsed && <span className="flex-1 text-left">{label}</span>}
-        {!!badge && (collapsed ? <span className="absolute top-1 right-2 size-2 rounded-full bg-warning" /> : <span className={`badge badge-xs ${badgeTone}`}>{badge}</span>)}
-      </button>
-    </li>
+    <button
+      onClick={() => go(page)}
+      title={collapsed ? `${label}${shortcut >= 0 && shortcut < 10 ? `  (Ctrl ${(shortcut + 1) % 10})` : ''}` : undefined}
+      aria-current={active ? 'page' : undefined}
+      className={`relative flex h-8 w-full items-center gap-3 rounded-lg text-[13px] transition-colors ${collapsed ? 'justify-center' : 'px-3'} ${
+        active ? 'bg-base-content/8 font-medium text-base-content' : 'text-base-content/70 hover:bg-base-content/5 hover:text-base-content'
+      }`}
+    >
+      <Icon size={16} className={active ? 'text-primary' : ''} />
+      {!collapsed && <span className="flex-1 truncate text-left">{label}</span>}
+      {!!badge &&
+        (collapsed ? (
+          <span className={`absolute top-1.5 right-2.5 size-1.5 rounded-full ${tone === 'warning' ? 'bg-warning' : tone === 'info' ? 'bg-info' : 'bg-primary'}`} />
+        ) : (
+          <span className={`grid h-5 min-w-5 place-items-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${BADGE_TONE[tone]}`}>{badge}</span>
+        ))}
+    </button>
   )
 }
 
@@ -122,50 +126,45 @@ function Sidebar({ s }: { s: AppState }) {
   const pending = s.questions.filter((q) => q.status === 'pending').length
   const drafts = s.tasks.filter((t) => t.status === 'draft').length
   const paused = s.settings.schedulerPaused
-  const badges: Partial<Record<Page, [number, string]>> = { inbox: [pending, 'badge-warning'], tasks: [drafts, 'badge-info'], sessions: [live, 'badge-primary'] }
+  const badges: Partial<Record<Page, [number, keyof typeof BADGE_TONE]>> = { inbox: [pending, 'warning'], tasks: [drafts, 'info'], sessions: [live, 'primary'] }
   return (
-    <aside className={`flex shrink-0 flex-col border-r hairline bg-base-300 transition-[width] duration-200 ${collapsed ? 'w-16' : 'w-60'}`}>
-      <div className="drag flex h-10 shrink-0 items-center gap-2.5 px-4">
-        <Logo />
-        {!collapsed && <span className="text-[15px] font-semibold tracking-tight">Craft Pilot</span>}
-      </div>
-      <div className="px-3 pt-2 pb-1">
-        <button
-          className={`btn btn-sm w-full justify-start border-base-content/10 bg-base-100 font-normal text-base-content/50 hover:text-base-content/80 ${collapsed ? 'btn-square justify-center' : ''}`}
-          onClick={() => ui.set({ palette: true })}
-          title="Search or run a command (Ctrl K)"
-        >
-          <Search size={14} />
-          {!collapsed && (
-            <>
-              <span className="flex-1 text-left">Search or run…</span>
-              <Kbd>Ctrl K</Kbd>
-            </>
-          )}
-        </button>
-      </div>
-      <nav className="scroll-thin flex-1 overflow-y-auto">
-        {GROUPS.map(([label, pages]) => (
-          <ul key={label} className="menu menu-sm w-full gap-0.5 px-2 py-1.5">
-            {!collapsed ? <li className="menu-title px-2 pt-2 text-[11px] uppercase tracking-wider">{label}</li> : <li className="my-1 h-px bg-base-content/5" />}
-            {pages.map((p) => (
-              <NavItem key={p} page={p} collapsed={collapsed} badge={badges[p]?.[0]} badgeTone={badges[p]?.[1]} />
-            ))}
-          </ul>
+    <aside className={`flex shrink-0 flex-col bg-base-300 transition-[width] duration-200 ${collapsed ? 'w-[60px] px-2.5' : 'w-60 px-3'}`}>
+      <nav className="scroll-thin -mx-1 flex-1 overflow-y-auto px-1 pt-1">
+        {GROUPS.map(([label, pages], i) => (
+          <div key={label} className={i ? 'mt-4' : ''}>
+            {collapsed ? (
+              i > 0 && <div className="mx-2 mb-4 h-px bg-base-content/8" />
+            ) : (
+              <div className="flex h-8 items-center px-3 text-[11px] font-semibold tracking-wider text-base-content/40 uppercase">{label}</div>
+            )}
+            <div className="space-y-0.5">
+              {pages.map((p) => (
+                <NavItem key={p} page={p} collapsed={collapsed} badge={badges[p]?.[0]} tone={badges[p]?.[1]} />
+              ))}
+            </div>
+          </div>
         ))}
       </nav>
-      <div className="space-y-2 border-t hairline p-3">
-        {!collapsed && (
-          <div className="flex items-center gap-2.5 rounded-field bg-base-100 px-3 py-2">
+      <div className="space-y-2 py-3">
+        {collapsed ? (
+          <button
+            className="grid h-8 w-full place-items-center rounded-lg hover:bg-base-content/5"
+            title={paused ? 'Queue paused: resume' : `Queue running: ${live} of ${s.settings.maxConcurrent} agents busy. Click to pause.`}
+            onClick={() => send({ type: 'setSchedulerPaused', paused: !paused })}
+          >
             <Dot tone={paused ? 'warning' : live ? 'primary' : 'success'} pulse={live > 0 && !paused} />
-            <div className="min-w-0 flex-1 leading-tight">
-              <div className="text-xs font-semibold">{paused ? 'Queue paused' : 'Queue running'}</div>
-              <div className="faint text-[11px]">
+          </button>
+        ) : (
+          <div className="flex items-center gap-3 rounded-lg border border-base-content/8 bg-base-content/3 py-2 pr-2 pl-3">
+            <Dot tone={paused ? 'warning' : live ? 'primary' : 'success'} pulse={live > 0 && !paused} />
+            <div className="min-w-0 flex-1">
+              <div className="text-xs leading-4 font-medium">{paused ? 'Queue paused' : 'Queue running'}</div>
+              <div className="text-[11px] leading-4 text-base-content/45">
                 {live} of {s.settings.maxConcurrent} agents busy
               </div>
             </div>
             <button
-              className="btn btn-ghost btn-xs btn-square"
+              className="grid size-7 place-items-center rounded-md text-base-content/60 hover:bg-base-content/8 hover:text-base-content"
               title={paused ? 'Resume the queue' : 'Pause the queue (running sessions continue)'}
               onClick={() => send({ type: 'setSchedulerPaused', paused: !paused })}
             >
@@ -173,31 +172,9 @@ function Sidebar({ s }: { s: AppState }) {
             </button>
           </div>
         )}
-        <ul className="menu menu-sm w-full p-0">
-          <NavItem page="settings" collapsed={collapsed} />
-        </ul>
-        <div className={`flex gap-1 ${collapsed ? 'flex-col items-center' : ''}`}>
-          <button className="btn btn-ghost btn-xs btn-square" title="Toggle sidebar (Ctrl B)" onClick={() => ui.set((u) => ({ sidebarCollapsed: !u.sidebarCollapsed }))}>
-            {collapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
-          </button>
-          <button className="btn btn-ghost btn-xs btn-square" title="Toggle theme (Ctrl Shift L)" onClick={() => toggleTheme(s)}>
-            {isDark() ? <Sun size={15} /> : <Moon size={15} />}
-          </button>
-          <button className="btn btn-ghost btn-xs btn-square" title="Keyboard shortcuts (F1)" onClick={() => openDialog({ kind: 'shortcuts' })}>
-            <Keyboard size={15} />
-          </button>
-        </div>
+        <NavItem page="settings" collapsed={collapsed} />
       </div>
     </aside>
-  )
-}
-
-export function Logo({ size = 22 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" className="shrink-0">
-      <rect width="24" height="24" rx="6" className="fill-primary" />
-      <path d="M12 4.5 13.4 10.6 19.5 12 13.4 13.4 12 19.5 10.6 13.4 4.5 12 10.6 10.6Z" className="fill-primary-content" />
-    </svg>
   )
 }
 
@@ -233,14 +210,18 @@ export function App() {
   }
   const Current = PAGE_COMPONENT[page]
   return (
-    <div className="flex h-full">
-      <Sidebar s={s} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Drag region under the native window controls (title bar overlay). */}
-        <div className="drag h-10 shrink-0" />
-        <main key={page} className="flex min-h-0 flex-1 flex-col px-8 pb-6 animate-in">
-          <Current s={s} />
-        </main>
+    <div className="flex h-full flex-col">
+      <TitleBar dark={isDark()} onToggleTheme={() => toggleTheme(s)} />
+      <div className="flex min-h-0 flex-1">
+        <Sidebar s={s} />
+        {/* Content sits in an inset panel on the window chrome. */}
+        <div className="min-w-0 flex-1 pr-2 pb-2">
+          <main className="flex h-full flex-col overflow-hidden rounded-xl border border-base-content/8 bg-base-200">
+            <div key={page} className="flex min-h-0 flex-1 flex-col px-8 pt-6 pb-6 animate-in">
+              <Current s={s} />
+            </div>
+          </main>
+        </div>
       </div>
       <CommandPalette s={s} />
       <Dialogs s={s} />

@@ -85,10 +85,10 @@ export function Dot({ tone, pulse = false }: { tone: Tone; pulse?: boolean }) {
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
-    <header className="mb-5 flex items-end justify-between gap-4">
+    <header className="mb-6 flex min-h-12 items-center justify-between gap-6">
       <div className="min-w-0">
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        {subtitle && <p className="muted mt-1 truncate text-sm">{subtitle}</p>}
+        <h1 className="text-[22px] leading-7 font-semibold tracking-tight">{title}</h1>
+        {subtitle && <p className="mt-1 truncate text-[13px] leading-5 text-base-content/55">{subtitle}</p>}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </header>
@@ -132,24 +132,25 @@ export function Banner({ tone, children, action }: { tone: keyof typeof ALERT; c
   )
 }
 
-export function Card({ title, action, children, className = '' }: { title?: string; action?: ReactNode; children: ReactNode; className?: string }) {
+/** `list`: rows inside align their content with the title (hover backgrounds bleed into the padding). */
+export function Card({ title, action, children, className = '', list = false }: { title?: string; action?: ReactNode; children: ReactNode; className?: string; list?: boolean }) {
   return (
-    <section className={`surface p-4 ${className}`}>
+    <section className={`surface p-5 ${className}`}>
       {title && (
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">{title}</h2>
+        <div className="mb-4 flex h-6 items-center justify-between gap-2">
+          <h2 className="text-[13px] font-semibold">{title}</h2>
           {action}
         </div>
       )}
-      {children}
+      {list ? <div className="-mx-3">{children}</div> : children}
     </section>
   )
 }
 
 export function Section({ label, action, children }: { label: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <div className="mt-6">
-      <div className="mb-2 flex items-center justify-between">
+    <div className="mt-8">
+      <div className="mb-3 flex h-6 items-center justify-between">
         <h3 className="section-label">{label}</h3>
         {action}
       </div>
@@ -192,15 +193,15 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
 
 export function Stat({ icon: Icon, label, value, sub, tone, onClick }: { icon: LucideIcon; label: string; value: ReactNode; sub?: string; tone: Tone; onClick?: () => void }) {
   return (
-    <button onClick={onClick} className="surface group flex flex-col gap-2 p-4 text-left transition hover:border-base-content/20 hover:bg-base-100/80">
-      <div className="flex items-center gap-2">
-        <span className={`grid size-7 place-items-center rounded-lg bg-base-content/5 ${TEXT[tone]}`}>
-          <Icon size={15} />
+    <button onClick={onClick} className="surface group flex flex-col p-5 text-left transition-colors hover:border-base-content/16">
+      <div className="flex h-8 items-center gap-3">
+        <span className={`grid size-8 place-items-center rounded-lg bg-base-content/5 ${TEXT[tone]}`}>
+          <Icon size={16} />
         </span>
-        <span className="muted text-xs font-medium">{label}</span>
+        <span className="truncate text-[13px] font-medium text-base-content/65">{label}</span>
       </div>
-      <div className="text-3xl font-semibold tracking-tight tabular-nums">{value}</div>
-      <div className="faint h-4 truncate text-xs">{sub}</div>
+      <div className="mt-4 text-[28px] leading-8 font-semibold tracking-tight tabular-nums">{value}</div>
+      <div className="mt-1 h-4 truncate text-xs leading-4 text-base-content/45">{sub}</div>
     </button>
   )
 }
@@ -276,14 +277,14 @@ export function LabelChip({ name, color }: { name: string; color: string }) {
 /** Detail panel header with title and close button. */
 export function DetailHeader({ title, onClose, children }: { title: string; onClose: () => void; children?: ReactNode }) {
   return (
-    <div className="mb-4">
+    <div className="mb-6">
       <div className="flex items-start gap-3">
-        <h2 className="min-w-0 flex-1 text-lg font-semibold leading-snug break-words">{title}</h2>
-        <button className="btn btn-ghost btn-sm btn-square -mr-2 -mt-1" onClick={onClose} aria-label="Close">
+        <h2 className="min-w-0 flex-1 pt-0.5 text-[17px] leading-6 font-semibold break-words">{title}</h2>
+        <button className="btn btn-ghost btn-sm btn-square -mt-1 -mr-2" onClick={onClose} aria-label="Close">
           <X size={16} />
         </button>
       </div>
-      {children && <div className="mt-2 flex flex-wrap items-center gap-2">{children}</div>}
+      {children && <div className="mt-3 flex flex-wrap items-center gap-2">{children}</div>}
     </div>
   )
 }
@@ -312,18 +313,21 @@ export function SplitView({ id, list, detail }: { id: string; list: ReactNode; d
   }, [key, width])
   return (
     <div className="flex min-h-0 flex-1 gap-0">
-      <div className="scroll-thin min-w-0 flex-1 overflow-y-auto pr-1">{list}</div>
+      <div className="scroll-thin -mx-2 min-w-0 flex-1 overflow-y-auto px-2">{list}</div>
       {detail && (
         <>
           <div
-            className="group mx-1.5 w-1.5 shrink-0 cursor-col-resize rounded-full transition hover:bg-primary/30"
+            className="group flex w-4 shrink-0 cursor-col-resize justify-center"
             onPointerDown={(e) => {
               drag.current = { x: e.clientX, w: width }
               document.body.style.cursor = 'col-resize'
             }}
             onDoubleClick={() => setWidth(520)}
-          />
-          <aside className="surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in" style={{ width }}>
+            title="Drag to resize · double-click to reset"
+          >
+            <span className="h-full w-0.5 rounded-full transition-colors group-hover:bg-primary/50" />
+          </div>
+          <aside className="surface scroll-thin shrink-0 overflow-y-auto p-6 animate-in" style={{ width }}>
             {detail}
           </aside>
         </>
@@ -340,12 +344,12 @@ export function Row({ selected, onClick, children, className = '', ...rest }: { 
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(e) => e.key === 'Enter' && onClick?.()}
-      className={`relative flex cursor-pointer items-center gap-3 rounded-field px-3 py-2.5 outline-none transition-colors ${
+      className={`relative flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-3 py-2 outline-none transition-colors ${
         selected ? 'bg-base-content/8' : 'hover:bg-base-content/5 focus-visible:bg-base-content/5'
       } ${className}`}
       {...rest}
     >
-      {selected && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-primary" />}
+      {selected && <span className="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-primary" />}
       {children}
     </div>
   )
@@ -358,7 +362,7 @@ export function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: 
 /** Settings-style row: label + description, control on the right. */
 export function SettingRow({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-6 py-3">
+    <div className="flex min-h-16 items-center justify-between gap-6 py-3">
       <div className="min-w-0">
         <div className="text-sm font-medium">{title}</div>
         {description && <div className="faint mt-0.5 text-xs leading-relaxed">{description}</div>}
