@@ -101,11 +101,11 @@ function NavItem({ page, collapsed, badge, tone = 'primary' }: { page: Page; col
       onClick={() => go(page)}
       title={collapsed ? `${label}  (Ctrl ${shortcut + 1})` : undefined}
       aria-current={active ? 'page' : undefined}
-      className={`relative flex h-8 w-full items-center gap-3 rounded-lg text-[13px] transition-colors ${collapsed ? 'justify-center' : 'px-3'} ${
-        active ? 'bg-base-content/8 font-medium text-base-content' : 'text-base-content/70 hover:bg-base-content/5 hover:text-base-content'
+      className={`group relative flex h-8 w-full items-center gap-3 rounded-lg text-[13px] font-medium transition-colors ${collapsed ? 'justify-center' : 'px-3'} ${
+        active ? 'bg-base-content/7 text-base-content shadow-[inset_0_1px_0_var(--edge)]' : 'text-muted hover:bg-base-content/4 hover:text-base-content'
       }`}
     >
-      <Icon size={16} className={active ? 'text-primary' : ''} />
+      <Icon size={16} className={active ? 'text-primary' : 'text-faint transition-colors group-hover:text-muted'} />
       {!collapsed && <span className="flex-1 truncate text-left">{label}</span>}
       {!!badge &&
         (collapsed ? (
@@ -209,7 +209,7 @@ export function App() {
         <Sidebar s={s} />
         {/* Content sits in an inset panel on the window chrome. */}
         <div className="min-w-0 flex-1 pr-2 pb-2">
-          <main className="flex h-full flex-col overflow-hidden rounded-xl border border-base-content/8 bg-base-200">
+          <main className="panel flex h-full flex-col overflow-hidden rounded-xl border border-base-content/8">
             <div key={page} className="flex min-h-0 flex-1 flex-col px-8 pt-6 pb-6 animate-in">
               <Current s={s} />
             </div>

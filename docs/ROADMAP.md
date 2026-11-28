@@ -2,6 +2,12 @@
 
 ## Done
 
+### Gradient theme
+
+- Near-black neutral surfaces. The content panel has a soft top light with a hint of teal, cards
+  lift slightly toward the top with a hairline top edge, and primary buttons have a gentle sheen.
+- Quieter chrome: sentence-case section labels, grey sidebar icons, and a softer active item.
+
 ### Simpler flow
 
 - Nine pages instead of eleven: Timeline is a view of Sessions, and the Resources limits live in

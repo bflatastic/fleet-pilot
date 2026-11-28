@@ -5,7 +5,7 @@ tasks, review and merge pull requests, fix issues, and answer agent questions fr
 without juggling terminals, branches and worktrees.
 
 Built with Electron, React, TypeScript, Tailwind CSS and daisyUI, with a local SQLite database.
-Neutral greys with a teal accent and a custom title bar; dark mode by default.
+Near-black neutrals lit by subtle gradients, a teal accent and a custom title bar; dark mode by default.
 
 ## What it does
 
