@@ -1,7 +1,8 @@
 // Stand-in for `claude -p --input-format stream-json --output-format stream-json`.
 // Keywords in the user message drive behaviour: ASK asks an AskUserQuestion and waits for the
 // answer, FAIL ends the turn with an error, HANG produces no output until stdin closes, MERGE runs
-// `gh pr merge` instead of the test command.
+// `gh pr merge` instead of the test command. Like the real CLI resuming an interrupted session,
+// `--resume` first emits an empty result for the earlier turn, before reading any message.
 import readline from 'node:readline'
 
 const args = process.argv.slice(2)
@@ -11,6 +12,8 @@ const emit = (v) => process.stdout.write(`${JSON.stringify(v)}\n`)
 const rl = readline.createInterface({ input: process.stdin })
 const lines = rl[Symbol.asyncIterator]()
 let cost = 0
+const replay = args.includes('--replay-user-messages')
+if (args.includes('--resume')) emit({ type: 'result', subtype: 'success', is_error: false, result: '', num_turns: 0, total_cost_usd: 0, session_id: session, usage: {} })
 
 async function next() {
   const r = await lines.next()
@@ -30,6 +33,7 @@ for (let line = await next(); line != null; line = await next()) {
   }
   if (msg.type !== 'user') continue
   const text = String(msg.message.content)
+  if (replay) emit({ type: 'user', message: { role: 'user', content: text }, isReplay: true, session_id: session })
   emit({ type: 'system', subtype: 'init', session_id: session, model: 'fake-model', cwd: process.cwd() })
   if (text.includes('HANG')) continue
   emit({ type: 'assistant', message: { content: [{ type: 'text', text: `Working on: ${text.split('\n')[0]}` }] }, parent_tool_use_id: null })

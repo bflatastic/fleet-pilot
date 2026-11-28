@@ -17,7 +17,7 @@ Craft Pilot uses the streaming host mode. Each session is one child process with
 
 ```
 claude -p --input-format stream-json --output-format stream-json --verbose
-       --permission-prompt-tool stdio
+       --replay-user-messages --permission-prompt-tool stdio
        --session-id <uuid> | --resume <uuid>
        [--model <m>] [--permission-mode <mode>] [--effort <level>]
        --append-system-prompt-file <session dir>/instructions.md
@@ -41,7 +41,8 @@ No separate model API key is needed: the CLI uses whatever authentication Claude
 
 - `system/init`: session id, model, cwd, tools.
 - `assistant`: content blocks `text`, `thinking`, `tool_use` (with `parent_tool_use_id` for subagents).
-- `user`: `tool_result` blocks.
+- `user`: `tool_result` blocks, or (with `--replay-user-messages`) an echo of a message from stdin
+  with `isReplay: true`, sent when Claude starts working on it.
 - `result`: end of turn with `subtype`, `is_error`, `result` text, `total_cost_usd`
   (cumulative for the process), `usage`, `num_turns`.
 - `control_request` with `subtype: "can_use_tool"`: a **permission prompt**. It carries
@@ -69,7 +70,13 @@ the host with `decision_reason_type: "rule"`.
 
 Every session gets a `--settings` file:
 
-- **deny** pushes to `main`/`master`. Agents work on task branches only.
+- **allow** pushes of task branches: `git push [-u] origin cp/…`, and refspecs onto `cp/…`
+  (`HEAD:cp/…`, `fix:refs/heads/cp/…`). An explicit allow rule also keeps auto mode's classifier from
+  blocking the push on a shared repository.
+- **deny** pushes to `main`/`master`, wherever `main` appears in the push (`origin cp/x main`,
+  `cp/x:main`, `…:refs/heads/main`). Agents work on task branches only.
+- **ask** for force pushes and remote branch deletions anywhere in the command (`--force`, `-f`, `+ref`,
+  `--delete`, `:cp/…`).
 - **ask** for destructive git operations: force push, `reset --hard`, `clean`, `branch -D`,
   `restore`, `rebase`, `merge`, `stash drop/clear`, `worktree remove`. These land in the Inbox.
 - **merge policy** (Settings → Pull request merges) for `gh pr merge`:
@@ -78,6 +85,9 @@ Every session gets a `--settings` file:
   - *Never*: blocked, and you merge from Issues & PRs.
 
   Every agent merge is logged in the activity feed and the git audit, and triggers a notification.
+
+Matching was verified against the CLI: `*` matches any text including spaces, a trailing `:*` is a
+prefix match (so a wildcard rule must never end in `:*`), and deny beats ask beats allow.
 
 The rules are generated per session from the current settings (`engine.gitGuard`). Together with
 isolated worktrees on `cp/…` branches, they enforce the default git rules.
@@ -90,6 +100,10 @@ isolated worktrees on `cp/…` branches, they enforce the default git rules.
    window, then sends `initialize` and the first user message.
 3. Stream events update the transcript, the timeline segments, costs, the Inbox and the git audit.
 4. After a turn's `result`, with no pending input, the host closes stdin and the CLI exits cleanly.
+   A result only counts once the CLI has echoed the message it answers. Resuming a session that
+   was interrupted mid-turn first emits an empty `result` (`num_turns: 0`) for the old turn, before
+   our message is picked up; counting it would close stdin while Claude works, and every later
+   permission prompt would fail with "Stream closed".
    Follow-up messages restart it with `--resume <session id>`, so conversations persist without
    holding a process (and a concurrency slot) open while idle.
 5. Stop and pause send `interrupt`, close stdin, and kill the process tree after 5 s if needed.

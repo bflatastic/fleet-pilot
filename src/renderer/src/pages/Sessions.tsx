@@ -1,6 +1,6 @@
 // Claude Code sessions: live output, conversation history, tool activity and follow-ups.
 
-import { CircleCheck, CircleX, Code, Copy, FolderOpen, ListTodo, Plus, Send, Square, SquareTerminal } from 'lucide-react'
+import { ChevronRight, CircleCheck, CircleX, Code, Copy, FolderOpen, ListTodo, Plus, Send, Square, SquareTerminal, Wrench } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState } from '../../../shared/api'
@@ -209,12 +209,81 @@ function Transcript({ entries, toolsOnly, working }: { entries: TranscriptEntry[
       className="scroll-thin min-h-40 flex-1 space-y-2 overflow-y-auto pr-1"
     >
       {!list.length && <p className="muted text-sm">{toolsOnly ? 'No tool calls yet.' : 'No messages yet.'}</p>}
-      {list.map((e) => (
-        <Entry key={e.id} e={e} />
-      ))}
+      {toolsOnly
+        ? list.map((e) => <Entry key={e.id} e={e} />)
+        : groupTools(list).map((g, i, all) =>
+            Array.isArray(g) ? <ToolGroup key={g[0]!.id} entries={g} active={working && i === all.length - 1} /> : <Entry key={g.id} e={g} />,
+          )}
       {working && (
         <div className="faint flex items-center gap-2 py-1 text-xs">
           <span className="loading loading-dots loading-xs" /> Claude is working…
+        </div>
+      )}
+    </div>
+  )
+}
+
+const isTool = (e: TranscriptEntry) => e.kind === 'tool_use' || e.kind === 'tool_result'
+
+/** Runs of consecutive tool calls and results become one group; other entries stay as they are. */
+function groupTools(list: TranscriptEntry[]): (TranscriptEntry | TranscriptEntry[])[] {
+  const out: (TranscriptEntry | TranscriptEntry[])[] = []
+  for (const e of list) {
+    const last = out.at(-1)
+    if (isTool(e) && Array.isArray(last)) last.push(e)
+    else out.push(isTool(e) ? [e] : e)
+  }
+  return out
+}
+
+const TOOL_VERBS: [RegExp, string, string][] = [
+  [/^(Bash|PowerShell)$/, 'ran', 'command'],
+  [/^Read$/, 'read', 'file'],
+  [/^(Edit|MultiEdit|Write|NotebookEdit)$/, 'edited', 'file'],
+  [/^(Grep|Glob)$/, 'searched', 'time'],
+  [/^(WebFetch|WebSearch)$/, 'looked up', 'page'],
+  [/^(Task|Agent)$/, 'started', 'subagent'],
+]
+
+/** "Ran 3 commands, read 2 files", in the order each kind first appears. */
+function summarizeTools(names: string[]): string {
+  const counts = new Map<string, [number, string]>()
+  for (const n of names) {
+    const [, verb, noun] = TOOL_VERBS.find(([re]) => re.test(n)) ?? [null, 'used', 'tool']
+    const k = `${verb} ${noun}`
+    counts.set(k, [(counts.get(k)?.[0] ?? 0) + 1, verb])
+  }
+  const parts = [...counts].map(([k, [n, verb]]) => `${verb} ${n} ${k.slice(verb.length + 1)}${n === 1 ? '' : 's'}`)
+  const text = parts.join(', ')
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** A collapsed line for a run of tool activity, like Claude's: a summary that expands to the calls. */
+function ToolGroup({ entries, active }: { entries: TranscriptEntry[]; active: boolean }) {
+  const [open, setOpen] = useState(false)
+  const calls = entries.filter((e) => e.kind === 'tool_use')
+  const failed = entries.filter((e) => e.kind === 'tool_result' && e.isError).length
+  const summary = summarizeTools(calls.map((e) => e.tool ?? e.text.split(':')[0]!))
+  const current = calls.at(-1)?.text
+  return (
+    <div>
+      <button
+        className="group flex w-full min-w-0 items-center gap-2 rounded-md py-1 text-left text-xs transition-colors hover:text-base-content"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {active ? <span className="loading loading-spinner size-3.5 shrink-0 text-primary" /> : <Wrench size={13} className="faint shrink-0" />}
+        <span className="muted min-w-0 truncate group-hover:text-base-content">
+          {active && current ? current : summary}
+        </span>
+        {failed > 0 && <span className="shrink-0 text-error">· {failed} failed</span>}
+        <ChevronRight size={13} className={`faint shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
+      </button>
+      {open && (
+        <div className="mt-1 mb-2 ml-1.5 space-y-1.5 border-l hairline pl-3">
+          {entries.map((e) => (
+            <Entry key={e.id} e={e} />
+          ))}
         </div>
       )}
     </div>

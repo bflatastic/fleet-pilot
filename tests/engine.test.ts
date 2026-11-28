@@ -106,6 +106,24 @@ describe('engine', () => {
     expect(e.state.gitAudit.some((a) => a.command.startsWith('git worktree add'))).toBe(true)
   })
 
+  it('keeps a resumed session able to ask, despite the stale result the CLI sends first', async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Resume me', 'plain run') })
+    await waitFor(e, 'first turn', (s) => status(s, 'Resume me') === 'completed')
+    const sid = e.state.tasks[0].sessionId!
+    await waitFor(e, 'exit', (s) => s.sessions.find((x) => x.id === sid)?.status === 'ended')
+
+    // The follow-up resumes the conversation; the fake CLI first emits an empty result for the old turn.
+    e.command({ type: 'sendMessage', session: sid, text: 'ASK again' })
+    await waitFor(e, 'question after resume', (s) => s.questions.some((q) => q.status === 'pending'))
+    const q = e.state.questions.find((x) => x.status === 'pending')!
+    e.command({ type: 'answer', questionId: q.id, answer: { kind: 'choices', answers: [['Proceed?', 'Yes']] } })
+    await waitFor(e, 'answer delivered', () => e.transcript(sid).some((x) => x.text.includes('Answer was Yes')))
+    await waitFor(e, 'clean exit', (s) => s.sessions.find((x) => x.id === sid)?.status === 'ended')
+    // The stale result isn't shown as a finished turn.
+    expect(e.transcript(sid).filter((x) => x.kind === 'result').map((x) => x.text)).toEqual(['all done', 'all done'])
+  })
+
   it('gates on approval, retries with the previous error, and refuses duplicate imports', async () => {
     const { e, repoId } = await setup({ requireApproval: true })
     e.command({ type: 'createTask', task: newTask(repoId, 'Flaky', 'FAIL please') })

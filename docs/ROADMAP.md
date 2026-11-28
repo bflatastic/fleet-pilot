@@ -2,6 +2,14 @@
 
 ## Done
 
+### Unreleased
+
+- Resuming an interrupted session no longer cuts Claude off from the Inbox ("Stream closed").
+- Agents push their `cp/…` task branches without asking; pushes naming main stay blocked and force
+  pushes and remote deletions still ask, wherever they appear in the command.
+- The Conversation view collapses each run of tool calls into one line ("Ran 3 commands, read 2
+  files") that expands on click; Tool activity keeps the full detail.
+
 ### v0.3: simpler flow, new look, GitHub repositories
 
 #### Add repositories from GitHub

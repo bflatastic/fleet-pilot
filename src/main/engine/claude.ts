@@ -34,6 +34,8 @@ export type Incoming =
   | { kind: 'init'; sessionId: string; model: string }
   | { kind: 'assistant'; blocks: Block[]; subagent: boolean }
   | { kind: 'tool_results'; results: ToolResult[] }
+  /** The CLI echoing a user message it has started on (`--replay-user-messages`). */
+  | { kind: 'user_replay' }
   | { kind: 'result'; result: TurnResult }
   | { kind: 'permission'; request: PermissionRequest }
   | { kind: 'other_control'; requestId: string; subtype: string }
@@ -76,6 +78,7 @@ export function parseLine(line: string): Incoming {
       return { kind: 'assistant', blocks, subagent: v.parent_tool_use_id != null }
     }
     case 'user': {
+      if (v.isReplay === true) return { kind: 'user_replay' }
       const content = ((v.message as J)?.content ?? []) as J[]
       const results = (Array.isArray(content) ? content : [])
         .filter((b) => b.type === 'tool_result')
@@ -169,7 +172,7 @@ export interface SpawnConfig {
 }
 
 export function buildArgs(cfg: SpawnConfig): string[] {
-  const a = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-prompt-tool', 'stdio']
+  const a = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', '--permission-prompt-tool', 'stdio']
   a.push(...('new' in cfg.mode ? ['--session-id', cfg.mode.new] : ['--resume', cfg.mode.resume]))
   const opt = (flag: string, v: string | undefined) => v?.trim() && a.push(flag, v.trim())
   opt('--model', cfg.model)

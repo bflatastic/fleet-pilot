@@ -74,18 +74,37 @@ const GUARD_ASK = [
 ]
 /** Never allowed: agents work on task branches only. */
 const GUARD_DENY = ['git push origin main', 'git push origin master']
-const both = (cmds: string[]) => cmds.flatMap((c) => [`Bash(${c}:*)`, `PowerShell(${c}:*)`])
 
-/** Permission rules for `--settings`; the merge policy decides what happens to `gh pr merge`. */
+// The rules below use Claude Code's `*` wildcard, which matches any text including spaces (verified
+// against the CLI). Deny beats ask, and ask beats allow.
+
+/** A push that names main or master anywhere (as a branch or a refspec target) is blocked. */
+const PUSH_DENY = ['main', 'master'].flatMap((b) => [`git push * ${b}`, `git push * ${b} *`, `git push *:${b}`, `git push *:${b} *`, `git push *:refs/heads/${b}`, `git push *:refs/heads/${b} *`])
+/**
+ * Force pushes and remote branch deletions ask wherever the flag or refspec appears. (No rule may
+ * end in `:*`: that is the prefix syntax, so `git push * :*` would match every push.)
+ */
+const PUSH_ASK = ['git push * --force*', 'git push * -f', 'git push * -f *', 'git push * +*', 'git push * --delete*', 'git push * -d *', 'git push * :cp/*', 'git push * :refs/heads/cp/*']
+/**
+ * Pushing a task branch (`cp/…`) is the normal workflow, so it runs without asking. An explicit
+ * allow rule also keeps Claude Code's auto-mode classifier from blocking it on shared repositories.
+ */
+const PUSH_ALLOW = ['', '-u ', '--set-upstream '].flatMap((f) => [`git push ${f}origin cp/*`, `git push ${f}origin *:cp/*`, `git push ${f}origin *:refs/heads/cp/*`])
+
+const both = (cmds: string[]) => cmds.flatMap((c) => [`Bash(${c}:*)`, `PowerShell(${c}:*)`])
+const exact = (cmds: string[]) => cmds.flatMap((c) => [`Bash(${c})`, `PowerShell(${c})`])
+
 /** The clone folder: the setting, or GitHub Desktop's conventional default. */
 const cloneRoot = (s: Settings) => s.cloneRoot.trim() || path.join(os.homedir(), 'Documents', 'GitHub')
 
+/** Permission rules for `--settings`; the merge policy decides what happens to `gh pr merge`. */
 export function gitGuard(merge: MergePolicy): string {
-  const deny = both(GUARD_DENY)
-  const ask = both(GUARD_ASK)
+  const deny = [...both(GUARD_DENY), ...exact(PUSH_DENY)]
+  const ask = [...both(GUARD_ASK), ...exact(PUSH_ASK)]
+  const allow = exact(PUSH_ALLOW)
   if (merge === 'ask') ask.push(...both(['gh pr merge']))
   if (merge === 'deny') deny.push(...both(['gh pr merge']))
-  return JSON.stringify({ permissions: { deny, ask } })
+  return JSON.stringify({ permissions: { allow, deny, ask } })
 }
 
 // ----- types -----------------------------------------------------------------------------
@@ -104,6 +123,10 @@ interface Live {
   lastResult: string | null
   /** User messages written to stdin without a result yet. */
   unanswered: number
+  /** Of those, how many the CLI has echoed back, i.e. started working on. */
+  acked: number
+  /** Whether this CLI echoes user messages at all (older versions don't). */
+  echoes: boolean
   started: number
   stderr: string[]
   /** tool_use id -> [tool name, shell command]. */
@@ -762,7 +785,7 @@ export class Engine {
     this.live.set(sid, {
       proc, generation, pending: new Map(), segment: null,
       base: { cost: session.costUsd, input: session.inputTokens, output: session.outputTokens, turns: session.turns },
-      stop: null, turnOk: null, lastResult: null, unanswered: 1, started: t, stderr: [], tools: new Map(),
+      stop: null, turnOk: null, lastResult: null, unanswered: 1, acked: 0, echoes: false, started: t, stderr: [], tools: new Map(),
     })
     this.saveSession(session)
     if (!this.transcripts.has(sid)) this.transcripts.set(sid, this.store.transcript(sid, TRANSCRIPT_CAP))
@@ -852,6 +875,10 @@ export class Engine {
         return this.setSegment(sid, 'Thinking', 'running')
       case 'assistant':
         for (const b of msg.blocks) this.onBlock(sid, live, b, msg.subagent)
+        return
+      case 'user_replay':
+        live.acked++
+        live.echoes = true
         return
       case 'tool_results':
         for (const r of msg.results) {
@@ -976,6 +1003,11 @@ export class Engine {
   }
 
   private onResult(sid: string, live: Live, r: claude.TurnResult) {
+    // A result before the CLI has picked up any of our messages closes a turn from an earlier
+    // process: resuming an interrupted session emits one (num_turns 0). Counting it would close
+    // stdin while Claude still works on our message, and its permission prompts would then fail.
+    if (live.acked === 0 && (live.echoes || r.numTurns === 0)) return
+    live.acked = Math.max(0, live.acked - 1)
     live.unanswered = Math.max(0, live.unanswered - 1)
     live.turnOk = !r.isError
     live.lastResult = r.result
