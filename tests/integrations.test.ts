@@ -10,6 +10,7 @@ import * as git from '../src/main/engine/git'
 import { treeStat, type ProcInfo } from '../src/main/engine/monitor'
 import { Store } from '../src/main/engine/store'
 import { parseRepoSlug } from '../src/shared/github'
+import { isTransient } from '../src/main/engine/github'
 import { tempRepo } from './helpers'
 
 describe('claude protocol', () => {
@@ -78,6 +79,14 @@ describe('claude protocol', () => {
 })
 
 describe('git', () => {
+  it('retries only GitHub-side hiccups', () => {
+    expect(isTransient('HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)')).toBe(true)
+    expect(isTransient('HTTP 502: Bad Gateway')).toBe(true)
+    expect(isTransient('Post "https://api.github.com/graphql": net/http: request canceled (Client.Timeout exceeded) i/o timeout')).toBe(true)
+    expect(isTransient('HTTP 401: Bad credentials')).toBe(false)
+    expect(isTransient('GraphQL: Could not resolve to a Repository with the name x/y')).toBe(false)
+  })
+
   it('reads owner/name from typed or pasted text', () => {
     expect(parseRepoSlug(' owner/repo ')).toBe('owner/repo')
     expect(parseRepoSlug('https://github.com/owner/my.repo.git')).toBe('owner/my.repo')
