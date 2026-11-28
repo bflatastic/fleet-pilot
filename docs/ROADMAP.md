@@ -7,6 +7,10 @@
 - Near-black neutral surfaces. The content panel has a soft top light with a hint of teal, cards
   lift slightly toward the top with a hairline top edge, and primary buttons have a gentle sheen.
 - Quieter chrome: sentence-case section labels, grey sidebar icons, and a softer active item.
+- Tighter, consistent spacing: a 44px header bar on every page (icon, title, context, 28px
+  controls), 28px sidebar rows, 16px card padding, and 6px / 10px / 12px corners for controls,
+  cards and the content panel.
+- The logo is the two-tone arrowhead alone, with no tile behind it.
 
 ### Simpler flow
 

@@ -101,7 +101,7 @@ function NavItem({ page, collapsed, badge, tone = 'primary' }: { page: Page; col
       onClick={() => go(page)}
       title={collapsed ? `${label}  (Ctrl ${shortcut + 1})` : undefined}
       aria-current={active ? 'page' : undefined}
-      className={`group relative flex h-8 w-full items-center gap-3 rounded-lg text-[13px] font-medium transition-colors ${collapsed ? 'justify-center' : 'px-3'} ${
+      className={`group relative flex h-7 w-full items-center gap-2.5 rounded-md text-[13px] font-medium transition-colors ${collapsed ? 'justify-center' : 'px-2'} ${
         active ? 'bg-base-content/7 text-base-content shadow-[inset_0_1px_0_var(--edge)]' : 'text-muted hover:bg-base-content/4 hover:text-base-content'
       }`}
     >
@@ -109,9 +109,9 @@ function NavItem({ page, collapsed, badge, tone = 'primary' }: { page: Page; col
       {!collapsed && <span className="flex-1 truncate text-left">{label}</span>}
       {!!badge &&
         (collapsed ? (
-          <span className={`absolute top-1.5 right-2.5 size-1.5 rounded-full ${tone === 'warning' ? 'bg-warning' : tone === 'info' ? 'bg-info' : 'bg-primary'}`} />
+          <span className={`absolute top-1 right-2.5 size-1.5 rounded-full ${tone === 'warning' ? 'bg-warning' : tone === 'info' ? 'bg-info' : 'bg-primary'}`} />
         ) : (
-          <span className={`grid h-5 min-w-5 place-items-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${BADGE_TONE[tone]}`}>{badge}</span>
+          <span className={`grid h-[18px] min-w-[18px] place-items-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${BADGE_TONE[tone]}`}>{badge}</span>
         ))}
     </button>
   )
@@ -126,13 +126,13 @@ function Sidebar({ s }: { s: AppState }) {
     <aside className={`flex shrink-0 flex-col bg-base-300 transition-[width] duration-200 ${collapsed ? 'w-[60px] px-2.5' : 'w-60 px-3'}`}>
       <nav className="scroll-thin -mx-1 flex-1 overflow-y-auto px-1 pt-1">
         {GROUPS.map(([label, pages], i) => (
-          <div key={label} className={i ? 'mt-4' : ''}>
+          <div key={label} className={i ? 'mt-5' : ''}>
             {collapsed ? (
-              i > 0 && <div className="mx-2 mb-4 h-px bg-base-content/8" />
+              i > 0 && <div className="mx-2 mb-5 h-px bg-base-content/8" />
             ) : (
-              <div className="section-label flex h-8 items-center px-3">{label}</div>
+              <div className="section-label flex h-7 items-center px-2">{label}</div>
             )}
-            <div className="space-y-0.5">
+            <div className="space-y-px">
               {pages.map((p) => (
                 <NavItem key={p} page={p} collapsed={collapsed} badge={badges[p]?.[0]} tone={badges[p]?.[1]} />
               ))}
@@ -210,7 +210,7 @@ export function App() {
         {/* Content sits in an inset panel on the window chrome. */}
         <div className="min-w-0 flex-1 pr-2 pb-2">
           <main className="panel flex h-full flex-col overflow-hidden rounded-xl border border-base-content/8">
-            <div key={page} className="flex min-h-0 flex-1 flex-col px-8 pt-6 pb-6 animate-in">
+            <div key={page} className="flex min-h-0 flex-1 flex-col px-6 pb-6 animate-in">
               <Current s={s} />
             </div>
           </main>

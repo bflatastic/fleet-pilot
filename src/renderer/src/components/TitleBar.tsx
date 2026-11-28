@@ -3,25 +3,17 @@
 // drag region (double-click maximizes natively); interactive children opt out with `no-drag`.
 
 import { Copy, Keyboard, Minus, Moon, PanelLeftClose, PanelLeftOpen, Search, Square, Sun, X } from 'lucide-react'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 import { openDialog, ui, useUi } from '../lib/store'
 import { Kbd } from './ui'
 
-/** The brand mark, same geometry as build/logo.svg: a two-tone pilot arrowhead on a teal tile. */
-export function Logo({ size = 20 }: { size?: number }) {
-  const tile = useId()
+/** The brand mark, same geometry as build/logo.svg: a two-tone pilot arrowhead in the theme's teals. */
+export function Logo({ size = 18 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" className="shrink-0" aria-hidden>
-      <defs>
-        <linearGradient id={tile} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#3dd6c6" />
-          <stop offset="1" stopColor="#0a7d72" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="8" fill={`url(#${tile})`} />
-      <path d="M22.6 9.4 9.3 15.1 15.4 16.6Z" fill="#fff" />
-      <path d="M22.6 9.4 16.9 22.7 15.4 16.6Z" fill="#fff" fillOpacity="0.72" />
+    <svg width={size} height={size} viewBox="8.6 8.7 14.7 14.7" className="shrink-0" aria-hidden>
+      <path d="M22.6 9.4 9.3 15.1 15.4 16.6Z" className="fill-accent" />
+      <path d="M22.6 9.4 16.9 22.7 15.4 16.6Z" className="fill-primary" />
     </svg>
   )
 }
@@ -59,7 +51,7 @@ export function TitleBar({ dark, onToggleTheme }: { dark: boolean; onToggleTheme
   return (
     <header className="drag flex h-10 shrink-0 items-center bg-base-300 select-none">
       {/* Same width as the sidebar below, so the brand lines up with the navigation. */}
-      <div className={`flex h-full shrink-0 items-center transition-[width] duration-200 ${collapsed ? 'w-[60px] justify-center' : 'w-60 justify-between pr-2 pl-4'}`}>
+      <div className={`flex h-full shrink-0 items-center transition-[width] duration-200 ${collapsed ? 'w-[60px] justify-center' : 'w-60 justify-between pr-2 pl-5'}`}>
         {!collapsed && (
           <div className="flex items-center gap-2">
             <Logo />

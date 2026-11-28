@@ -99,97 +99,99 @@ export function SettingsPage({ s }: { s: AppState }) {
   }
 
   return (
-    <div className="scroll-thin -mr-4 flex-1 overflow-y-auto pr-4">
+    <>
       <PageHeader title="Settings" subtitle="Changes are saved as you make them." />
-      <div className="max-w-3xl space-y-4 pb-8">
-        <Group title="Claude Code">
-          <SettingRow title="CLI path" description="Leave empty to use `claude` from PATH.">
-            <Field className="input input-sm w-72" aria-label="CLI path" placeholder="claude" value={v.claudePath} parse={trim} onSave={(claudePath) => save({ claudePath })} />
-          </SettingRow>
-          <SettingRow title="Model" description="Alias or full model name. Empty uses Claude Code's default.">
-            <Field className="input input-sm w-72" aria-label="Model" placeholder="default" list="models" value={v.model} parse={trim} onSave={(model) => save({ model })} />
-            <datalist id="models">
-              {MODELS.map((m) => <option key={m} value={m} />)}
-            </datalist>
-          </SettingRow>
-          <SettingRow title="Permission mode" description="Claude Code's own permission system stays in charge; prompts arrive in the Inbox.">
-            <select className="select select-sm w-72" aria-label="Permission mode" value={v.permissionMode} onChange={(e) => save({ permissionMode: e.target.value })}>
-              {PERMISSION_MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            </select>
-          </SettingRow>
-          <SettingRow title="Effort" description="Reasoning effort passed with --effort.">
-            <select className="select select-sm w-72" aria-label="Effort" value={v.effort} onChange={(e) => save({ effort: e.target.value })}>
-              {EFFORTS.map((e) => <option key={e} value={e}>{e || 'Default'}</option>)}
-            </select>
-          </SettingRow>
-        </Group>
+      <div className="scroll-thin -mr-4 flex-1 overflow-y-auto pr-4">
+        <div className="max-w-3xl space-y-4 pb-8">
+          <Group title="Claude Code">
+            <SettingRow title="CLI path" description="Leave empty to use `claude` from PATH.">
+              <Field className="input input-sm w-72" aria-label="CLI path" placeholder="claude" value={v.claudePath} parse={trim} onSave={(claudePath) => save({ claudePath })} />
+            </SettingRow>
+            <SettingRow title="Model" description="Alias or full model name. Empty uses Claude Code's default.">
+              <Field className="input input-sm w-72" aria-label="Model" placeholder="default" list="models" value={v.model} parse={trim} onSave={(model) => save({ model })} />
+              <datalist id="models">
+                {MODELS.map((m) => <option key={m} value={m} />)}
+              </datalist>
+            </SettingRow>
+            <SettingRow title="Permission mode" description="Claude Code's own permission system stays in charge; prompts arrive in the Inbox.">
+              <select className="select select-sm w-72" aria-label="Permission mode" value={v.permissionMode} onChange={(e) => save({ permissionMode: e.target.value })}>
+                {PERMISSION_MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              </select>
+            </SettingRow>
+            <SettingRow title="Effort" description="Reasoning effort passed with --effort.">
+              <select className="select select-sm w-72" aria-label="Effort" value={v.effort} onChange={(e) => save({ effort: e.target.value })}>
+                {EFFORTS.map((e) => <option key={e} value={e}>{e || 'Default'}</option>)}
+              </select>
+            </SettingRow>
+          </Group>
 
-        <Group title="Tasks & pull requests">
-          <SettingRow title="Pull request merges" description="Whether agents may run `gh pr merge`. Every agent merge is logged and notified; pushes to the default branch stay blocked either way.">
-            <select className="select select-sm w-72" aria-label="Pull request merges" value={v.mergePolicy} onChange={(e) => save({ mergePolicy: e.target.value as MergePolicy })}>
-              {(Object.keys(MERGE_POLICY_LABEL) as MergePolicy[]).map((k) => <option key={k} value={k}>{MERGE_POLICY_LABEL[k]}</option>)}
-            </select>
-          </SettingRow>
-          <SettingRow title="Require approval" description="New tasks wait in the Inbox for your approval before they can run. Starting from Issues & PRs counts as approval.">
-            <Toggle label="Require approval" checked={v.requireApproval}onChange={(requireApproval) => save({ requireApproval })} />
-          </SettingRow>
-          <SettingRow title="Worktree folder" description="Where isolated worktrees are created. Empty uses Craft Pilot's data folder.">
-            <Field className="input input-sm w-72" aria-label="Worktree folder" placeholder="default" value={v.worktreeRoot} parse={trim} onSave={(worktreeRoot) => save({ worktreeRoot })} />
-          </SettingRow>
-          <SettingRow title="GitHub refresh" description="How often issues, pull requests and checks are re-fetched. 0 = manual only.">
-            <label className="input input-sm w-32">
-              <Field type="number" min={0} max={120} aria-label="GitHub refresh in minutes" value={v.githubRefreshMinutes} parse={(raw) => Math.min(120, nonNegative(raw))} onSave={(githubRefreshMinutes) => save({ githubRefreshMinutes })} />
-              min
-            </label>
-          </SettingRow>
-        </Group>
+          <Group title="Tasks & pull requests">
+            <SettingRow title="Pull request merges" description="Whether agents may run `gh pr merge`. Every agent merge is logged and notified; pushes to the default branch stay blocked either way.">
+              <select className="select select-sm w-72" aria-label="Pull request merges" value={v.mergePolicy} onChange={(e) => save({ mergePolicy: e.target.value as MergePolicy })}>
+                {(Object.keys(MERGE_POLICY_LABEL) as MergePolicy[]).map((k) => <option key={k} value={k}>{MERGE_POLICY_LABEL[k]}</option>)}
+              </select>
+            </SettingRow>
+            <SettingRow title="Require approval" description="New tasks wait in the Inbox for your approval before they can run. Starting from Issues & PRs counts as approval.">
+              <Toggle label="Require approval" checked={v.requireApproval}onChange={(requireApproval) => save({ requireApproval })} />
+            </SettingRow>
+            <SettingRow title="Worktree folder" description="Where isolated worktrees are created. Empty uses Craft Pilot's data folder.">
+              <Field className="input input-sm w-72" aria-label="Worktree folder" placeholder="default" value={v.worktreeRoot} parse={trim} onSave={(worktreeRoot) => save({ worktreeRoot })} />
+            </SettingRow>
+            <SettingRow title="GitHub refresh" description="How often issues, pull requests and checks are re-fetched. 0 = manual only.">
+              <label className="input input-sm w-32">
+                <Field type="number" min={0} max={120} aria-label="GitHub refresh in minutes" value={v.githubRefreshMinutes} parse={(raw) => Math.min(120, nonNegative(raw))} onSave={(githubRefreshMinutes) => save({ githubRefreshMinutes })} />
+                min
+              </label>
+            </SettingRow>
+          </Group>
 
-        <Group title="Agents & limits">
-          <SettingRow title="Concurrent agents" description="Tasks that may run at once. Extra tasks wait in the queue.">
-            {range('maxConcurrent', 'Concurrent agents', 1, 8, 1, String)}
-          </SettingRow>
-          <SettingRow title="Build jobs per agent" description="Passed to agents as CARGO_BUILD_JOBS. 0 lets cargo use every core.">
-            {range('buildJobs', 'Build jobs per agent', 0, s.resources.cores || 16, 1, (n) => (n ? String(n) : 'Auto'))}
-          </SettingRow>
-          <SettingRow title="Run agents at low priority" description="Agents and the builds they start run below normal priority, so the desktop stays responsive.">
-            <Toggle label="Run agents at low priority" checked={v.lowPriorityAgents}onChange={(lowPriorityAgents) => save({ lowPriorityAgents })} />
-          </SettingRow>
-          <SettingRow title="Stall warning after" description="Warn when a working session produces no output for this long. 0 disables.">
-            {range('stallMinutes', 'Stall warning after', 0, 60, 1, (n) => (n ? `${n} min` : 'Off'))}
-          </SettingRow>
-          <SettingRow title="Session time limit" description="Stop sessions that run longer than this. 0 means no limit.">
-            {range('maxSessionMinutes', 'Session time limit', 0, 480, 5, (n) => (n ? `${n} min` : 'None'))}
-          </SettingRow>
-          <SettingRow title="Budget per session" description="Passed to Claude Code as --max-budget-usd. 0 means no limit.">
-            <label className="input input-sm w-32">
-              $
-              <Field type="number" min={0} step={0.5} aria-label="Budget per session in dollars" value={v.maxBudgetUsd} parse={nonNegative} onSave={(maxBudgetUsd) => save({ maxBudgetUsd })} />
-            </label>
-          </SettingRow>
-        </Group>
+          <Group title="Agents & limits">
+            <SettingRow title="Concurrent agents" description="Tasks that may run at once. Extra tasks wait in the queue.">
+              {range('maxConcurrent', 'Concurrent agents', 1, 8, 1, String)}
+            </SettingRow>
+            <SettingRow title="Build jobs per agent" description="Passed to agents as CARGO_BUILD_JOBS. 0 lets cargo use every core.">
+              {range('buildJobs', 'Build jobs per agent', 0, s.resources.cores || 16, 1, (n) => (n ? String(n) : 'Auto'))}
+            </SettingRow>
+            <SettingRow title="Run agents at low priority" description="Agents and the builds they start run below normal priority, so the desktop stays responsive.">
+              <Toggle label="Run agents at low priority" checked={v.lowPriorityAgents}onChange={(lowPriorityAgents) => save({ lowPriorityAgents })} />
+            </SettingRow>
+            <SettingRow title="Stall warning after" description="Warn when a working session produces no output for this long. 0 disables.">
+              {range('stallMinutes', 'Stall warning after', 0, 60, 1, (n) => (n ? `${n} min` : 'Off'))}
+            </SettingRow>
+            <SettingRow title="Session time limit" description="Stop sessions that run longer than this. 0 means no limit.">
+              {range('maxSessionMinutes', 'Session time limit', 0, 480, 5, (n) => (n ? `${n} min` : 'None'))}
+            </SettingRow>
+            <SettingRow title="Budget per session" description="Passed to Claude Code as --max-budget-usd. 0 means no limit.">
+              <label className="input input-sm w-32">
+                $
+                <Field type="number" min={0} step={0.5} aria-label="Budget per session in dollars" value={v.maxBudgetUsd} parse={nonNegative} onSave={(maxBudgetUsd) => save({ maxBudgetUsd })} />
+              </label>
+            </SettingRow>
+          </Group>
 
-        <Group title="Notifications & appearance">
-          <SettingRow title="Windows notifications" description="Notify when Claude needs input, a task finishes or fails, a session stalls, or an agent merges a PR.">
-            <Toggle label="Windows notifications" checked={v.notifications}onChange={(notifications) => save({ notifications })} />
-          </SettingRow>
-          <SettingRow title="Theme">
-            <Segmented<Settings['theme']> value={v.theme} onChange={(theme) => save({ theme })} options={[['dark', 'Dark'], ['light', 'Light'], ['system', 'System']]} />
-          </SettingRow>
-        </Group>
+          <Group title="Notifications & appearance">
+            <SettingRow title="Windows notifications" description="Notify when Claude needs input, a task finishes or fails, a session stalls, or an agent merges a PR.">
+              <Toggle label="Windows notifications" checked={v.notifications}onChange={(notifications) => save({ notifications })} />
+            </SettingRow>
+            <SettingRow title="Theme">
+              <Segmented<Settings['theme']> value={v.theme} onChange={(theme) => save({ theme })} options={[['dark', 'Dark'], ['light', 'Light'], ['system', 'System']]} />
+            </SettingRow>
+          </Group>
 
-        <Group title="Environment">
-          <EnvRow name="Claude Code" check={s.env.claude} />
-          <EnvRow name="GitHub CLI" check={s.env.gh} />
-          <EnvRow name="Git" check={s.env.git} />
-          <div className="flex items-center gap-3 py-2 text-sm">
-            <span className="w-[calc(7rem+27px)] shrink-0 font-medium">Data folder</span>
-            <span className="muted min-w-0 flex-1 truncate font-mono text-xs">{s.dataDir}</span>
-            <button className="btn btn-ghost btn-xs btn-square" title="Open data folder" aria-label="Open data folder" onClick={() => window.api.openPath(s.dataDir)}>
-              <FolderOpen size={14} />
-            </button>
-          </div>
-        </Group>
+          <Group title="Environment">
+            <EnvRow name="Claude Code" check={s.env.claude} />
+            <EnvRow name="GitHub CLI" check={s.env.gh} />
+            <EnvRow name="Git" check={s.env.git} />
+            <div className="flex items-center gap-3 py-2 text-sm">
+              <span className="w-[calc(7rem+27px)] shrink-0 font-medium">Data folder</span>
+              <span className="muted min-w-0 flex-1 truncate font-mono text-xs">{s.dataDir}</span>
+              <button className="btn btn-ghost btn-xs btn-square" title="Open data folder" aria-label="Open data folder" onClick={() => window.api.openPath(s.dataDir)}>
+                <FolderOpen size={14} />
+              </button>
+            </div>
+          </Group>
+        </div>
       </div>
-    </div>
+    </>
   )
 }
