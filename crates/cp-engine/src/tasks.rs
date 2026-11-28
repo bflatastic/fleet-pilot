@@ -12,7 +12,11 @@ impl Engine {
     fn task_refs(&self, id: Id) -> Refs {
         let s = self.state.read();
         let t = s.task(Some(id));
-        Refs { session: t.and_then(|t| t.session_id.clone()), task: Some(id), repo: t.and_then(|t| t.repo_id) }
+        Refs {
+            session: t.and_then(|t| t.session_id.clone()),
+            task: Some(id),
+            repo: t.and_then(|t| t.repo_id),
+        }
     }
 
     /// Applies `f` to a task in state and persists it.
@@ -29,7 +33,9 @@ impl Engine {
 
     /// Validated status change with history entry. Returns false if the transition is not allowed.
     pub(crate) fn set_task_status(&mut self, id: Id, to: TaskStatus, note: &str) -> bool {
-        let Some(from) = self.state.read().task(Some(id)).map(|t| t.status) else { return false };
+        let Some(from) = self.state.read().task(Some(id)).map(|t| t.status) else {
+            return false;
+        };
         if !queue::can_transition(from, to) {
             return false;
         }
@@ -54,9 +60,19 @@ impl Engine {
             TaskStatus::Blocked => return true, // the question itself is already in the feed
             _ => Level::Info,
         };
-        let title = self.state.read().task(Some(id)).map(|t| t.title.clone()).unwrap_or_default();
+        let title = self
+            .state
+            .read()
+            .task(Some(id))
+            .map(|t| t.title.clone())
+            .unwrap_or_default();
         let refs = self.task_refs(id);
-        self.log(ActivityKind::Task, level, format!("Task #{id} {}: {title}", to.label().to_lowercase()), refs);
+        self.log(
+            ActivityKind::Task,
+            level,
+            format!("Task #{id} {}: {title}", to.label().to_lowercase()),
+            refs,
+        );
         true
     }
 
@@ -71,8 +87,20 @@ impl Engine {
             (dup, s.settings.require_approval)
         };
         if let Some(existing) = duplicate {
-            let msg = format!("{} {} is already tracked by task #{existing}", new.source.label(), new.source_number.unwrap_or_default());
-            self.log(ActivityKind::Task, Level::Warning, msg, Refs { task: Some(existing), ..Default::default() });
+            let msg = format!(
+                "{} {} is already tracked by task #{existing}",
+                new.source.label(),
+                new.source_number.unwrap_or_default()
+            );
+            self.log(
+                ActivityKind::Task,
+                Level::Warning,
+                msg,
+                Refs {
+                    task: Some(existing),
+                    ..Default::default()
+                },
+            );
             return None;
         }
         let mut task = Task::new(title, new.repo_id);
@@ -82,10 +110,18 @@ impl Engine {
         task.source = new.source;
         task.source_number = new.source_number;
         task.source_url = new.source_url;
-        task.status = if new.approved || !require_approval { TaskStatus::Queued } else { TaskStatus::Draft };
+        task.status = if new.approved || !require_approval {
+            TaskStatus::Queued
+        } else {
+            TaskStatus::Draft
+        };
         let task = self.db(self.store.insert_task(&task))?;
         let id = task.id;
-        let note = if task.status == TaskStatus::Queued { "Created and queued" } else { "Created; awaiting approval" };
+        let note = if task.status == TaskStatus::Queued {
+            "Created and queued"
+        } else {
+            "Created; awaiting approval"
+        };
         self.db(self.store.add_task_event(id, task.status, note));
         let title = task.title.clone();
         self.mutate(|s| s.tasks.push(task));
@@ -93,13 +129,28 @@ impl Engine {
             self.add_dependency(id, dep);
         }
         let refs = self.task_refs(id);
-        self.log(ActivityKind::Task, Level::Info, format!("Task #{id} created: {title}"), refs);
+        self.log(
+            ActivityKind::Task,
+            Level::Info,
+            format!("Task #{id} created: {title}"),
+            refs,
+        );
         self.schedule();
         Some(id)
     }
 
-    pub(crate) fn update_task_fields(&mut self, id: Id, title: String, description: String, workflow: Option<String>, priority: i32, repo_id: Option<Id>) {
-        let Some(task) = self.state.read().task(Some(id)).cloned() else { return };
+    pub(crate) fn update_task_fields(
+        &mut self,
+        id: Id,
+        title: String,
+        description: String,
+        workflow: Option<String>,
+        priority: i32,
+        repo_id: Option<Id>,
+    ) {
+        let Some(task) = self.state.read().task(Some(id)).cloned() else {
+            return;
+        };
         // Changing the repository of a task that already has a worktree would orphan it.
         let repo_locked = task.status.is_active() || task.worktree.is_some();
         if title.trim().is_empty() {
@@ -123,7 +174,9 @@ impl Engine {
     }
 
     pub(crate) fn pause_task(&mut self, id: Id) {
-        let Some(task) = self.state.read().task(Some(id)).cloned() else { return };
+        let Some(task) = self.state.read().task(Some(id)).cloned() else {
+            return;
+        };
         match (task.status, task.session_id.as_deref()) {
             (s, Some(sid)) if s.is_active() && self.live.contains_key(sid) => self.stop_session(sid, StopReason::Pause),
             // Queued, or still preparing its worktree (on_worktree_ready then won't launch it).
@@ -134,7 +187,9 @@ impl Engine {
     }
 
     pub(crate) fn resume_task(&mut self, id: Id) {
-        let Some(task) = self.state.read().task(Some(id)).cloned() else { return };
+        let Some(task) = self.state.read().task(Some(id)).cloned() else {
+            return;
+        };
         if task.status != TaskStatus::Paused {
             return;
         }
@@ -147,9 +202,13 @@ impl Engine {
     }
 
     pub(crate) fn cancel_task(&mut self, id: Id) {
-        let Some(task) = self.state.read().task(Some(id)).cloned() else { return };
+        let Some(task) = self.state.read().task(Some(id)).cloned() else {
+            return;
+        };
         match task.session_id.as_deref() {
-            Some(sid) if task.status.is_active() && self.live.contains_key(sid) => self.stop_session(sid, StopReason::Cancel),
+            Some(sid) if task.status.is_active() && self.live.contains_key(sid) => {
+                self.stop_session(sid, StopReason::Cancel)
+            }
             _ => {
                 self.set_task_status(id, TaskStatus::Cancelled, "Cancelled");
             }
@@ -158,7 +217,9 @@ impl Engine {
     }
 
     pub(crate) fn retry_task(&mut self, id: Id) {
-        let Some(task) = self.state.read().task(Some(id)).cloned() else { return };
+        let Some(task) = self.state.read().task(Some(id)).cloned() else {
+            return;
+        };
         if !task.status.is_terminal() {
             return;
         }
@@ -176,9 +237,16 @@ impl Engine {
     }
 
     pub(crate) fn delete_task(&mut self, id: Id) {
-        let Some(task) = self.state.read().task(Some(id)).cloned() else { return };
+        let Some(task) = self.state.read().task(Some(id)).cloned() else {
+            return;
+        };
         if task.status.is_active() || self.preparing.contains(&id) {
-            self.log(ActivityKind::Task, Level::Warning, "Stop a running task before deleting it", Refs::default());
+            self.log(
+                ActivityKind::Task,
+                Level::Warning,
+                "Stop a running task before deleting it",
+                Refs::default(),
+            );
             return;
         }
         if self.db(self.store.delete_task(id)).is_some() {
@@ -187,7 +255,12 @@ impl Engine {
                 s.deps.retain(|(a, b)| *a != id && *b != id);
                 s.task_events.remove(&id);
             });
-            self.log(ActivityKind::Manual, Level::Info, format!("Deleted task #{id}: {}", task.title), Refs::default());
+            self.log(
+                ActivityKind::Manual,
+                Level::Info,
+                format!("Deleted task #{id}: {}", task.title),
+                Refs::default(),
+            );
         }
     }
 
@@ -204,10 +277,15 @@ impl Engine {
         };
         let order: Vec<(Id, i64)> = waiting.iter().map(|(i, p, _)| (*i, *p)).collect();
         let mut ids: Vec<Id> = order.iter().map(|(i, _)| *i).collect();
-        let Some(cur) = ids.iter().position(|i| *i == id) else { return };
+        let Some(cur) = ids.iter().position(|i| *i == id) else {
+            return;
+        };
         ids.remove(cur);
         let to = to_index.min(ids.len());
-        let neighbour = ids.get(to).or_else(|| to.checked_sub(1).and_then(|i| ids.get(i))).copied();
+        let neighbour = ids
+            .get(to)
+            .or_else(|| to.checked_sub(1).and_then(|i| ids.get(i)))
+            .copied();
         let new_priority = neighbour.and_then(|n| waiting.iter().find(|w| w.0 == n)).map(|w| w.2);
         if let Some(p) = new_priority {
             self.update_task(id, |t| t.priority = p);
@@ -225,7 +303,12 @@ impl Engine {
     pub(crate) fn add_dependency(&mut self, task: Id, depends_on: Id) {
         let cycle = queue::would_cycle(&self.state.read().deps, task, depends_on);
         if cycle {
-            self.log(ActivityKind::Task, Level::Warning, format!("Task #{task} cannot depend on #{depends_on}: that would create a cycle"), Refs::default());
+            self.log(
+                ActivityKind::Task,
+                Level::Warning,
+                format!("Task #{task} cannot depend on #{depends_on}: that would create a cycle"),
+                Refs::default(),
+            );
             return;
         }
         if self.db(self.store.add_dep(task, depends_on)).is_some() {
@@ -253,10 +336,18 @@ impl Engine {
                 if s.session(sid).is_none() {
                     return;
                 }
-                s.tasks.iter().find(|t| t.id != id && !t.status.is_terminal() && t.assigned_session.as_deref() == Some(sid)).map(|t| t.id)
+                s.tasks
+                    .iter()
+                    .find(|t| t.id != id && !t.status.is_terminal() && t.assigned_session.as_deref() == Some(sid))
+                    .map(|t| t.id)
             };
             if let Some(other) = conflict {
-                self.log(ActivityKind::Task, Level::Warning, format!("That session is already assigned to task #{other}"), Refs::default());
+                self.log(
+                    ActivityKind::Task,
+                    Level::Warning,
+                    format!("That session is already assigned to task #{other}"),
+                    Refs::default(),
+                );
                 return;
             }
         }
@@ -277,7 +368,8 @@ impl Engine {
                 let s = self.state.read();
                 let busy: HashSet<String> = self.live.keys().cloned().collect();
                 let slots = self.live.len() + self.preparing.len();
-                queue::next_runnable(&s.tasks, &s.deps, slots, settings.max_concurrent.max(1) as usize, &busy).map(|t| t.id)
+                queue::next_runnable(&s.tasks, &s.deps, slots, settings.max_concurrent.max(1) as usize, &busy)
+                    .map(|t| t.id)
             };
             let Some(id) = next else { break };
             self.launch_task(id);
@@ -290,14 +382,25 @@ impl Engine {
         if !self.set_task_status(id, TaskStatus::Running, "Starting") {
             return;
         }
-        let Some(task) = self.update_task(id, |t| t.attempts += 1) else { return };
+        let Some(task) = self.update_task(id, |t| t.attempts += 1) else {
+            return;
+        };
         let (repo, pinned) = {
             let s = self.state.read();
-            (s.repo(task.repo_id).cloned(), task.assigned_session.as_ref().and_then(|sid| s.session(sid).cloned()))
+            (
+                s.repo(task.repo_id).cloned(),
+                task.assigned_session.as_ref().and_then(|sid| s.session(sid).cloned()),
+            )
         };
 
         if let Some(session) = pinned {
-            let message = prompt::task_message(&task, repo.as_ref(), None, &session.cwd, self.prev_errors.remove(&id).as_deref());
+            let message = prompt::task_message(
+                &task,
+                repo.as_ref(),
+                None,
+                &session.cwd,
+                self.prev_errors.remove(&id).as_deref(),
+            );
             let spec = LaunchSpec {
                 session_id: session.id.clone(),
                 resume: true,
@@ -312,23 +415,29 @@ impl Engine {
             return self.finish_launch(id, Some(session.id), spec);
         }
 
-        let Some(repo) = repo else { return self.fail_task(id, "The task has no repository. Edit it and choose one.") };
+        let Some(repo) = repo else {
+            return self.fail_task(id, "The task has no repository. Edit it and choose one.");
+        };
         let worktree_exists = task.worktree.as_deref().is_some_and(|p| Path::new(p).is_dir());
-        if worktree_exists && self.resume_next.remove(&id) {
-            if let Some(sid) = task.session_id.clone().filter(|sid| self.state.read().session(sid).is_some()) {
-                let spec = LaunchSpec {
-                    session_id: sid.clone(),
-                    resume: true,
-                    task_id: Some(id),
-                    repo_id: Some(repo.id),
-                    cwd: task.worktree.clone().unwrap_or_default(),
-                    title: format!("#{id} {}", task.title),
-                    message: "Continue working on this task from where you left off.".into(),
-                    workflow: task.workflow.clone(),
-                    branch: task.branch.clone(),
-                };
-                return self.finish_launch(id, Some(sid), spec);
-            }
+        if worktree_exists
+            && self.resume_next.remove(&id)
+            && let Some(sid) = task
+                .session_id
+                .clone()
+                .filter(|sid| self.state.read().session(sid).is_some())
+        {
+            let spec = LaunchSpec {
+                session_id: sid.clone(),
+                resume: true,
+                task_id: Some(id),
+                repo_id: Some(repo.id),
+                cwd: task.worktree.clone().unwrap_or_default(),
+                title: format!("#{id} {}", task.title),
+                message: "Continue working on this task from where you left off.".into(),
+                workflow: task.workflow.clone(),
+                branch: task.branch.clone(),
+            };
+            return self.finish_launch(id, Some(sid), spec);
         }
         if worktree_exists {
             return self.start_task_session(id);
@@ -338,9 +447,15 @@ impl Engine {
         self.preparing.insert(id);
         let settings = self.settings();
         let data_dir = self.state.read().data_dir.clone();
-        let root = if settings.worktree_root.trim().is_empty() { data_dir.join("worktrees") } else { PathBuf::from(settings.worktree_root.trim()) };
+        let root = if settings.worktree_root.trim().is_empty() {
+            data_dir.join("worktrees")
+        } else {
+            PathBuf::from(settings.worktree_root.trim())
+        };
         let slug = slugify(&task.title, 32);
-        let pr = (task.source == TaskSource::PullRequest).then_some(task.source_number).flatten();
+        let pr = (task.source == TaskSource::PullRequest)
+            .then_some(task.source_number)
+            .flatten();
         let branch = task.branch.clone().unwrap_or_else(|| match pr {
             Some(n) => format!("cp/pr-{n}-{id}"),
             None => format!("cp/{id}-{slug}"),
@@ -351,40 +466,75 @@ impl Engine {
             let mut log = cp_git::GitLog::new();
             let repo_path = Path::new(&repo.path);
             let result = cp_git::prepare_base(repo_path, &repo.default_branch, pr, &mut log)
-                .and_then(|base| cp_git::create_worktree(repo_path, &path, &branch, &base, &repo.default_branch, &mut log))
+                .and_then(|base| {
+                    cp_git::create_worktree(repo_path, &path, &branch, &base, &repo.default_branch, &mut log)
+                })
                 .map(|_| (path.to_string_lossy().into_owned(), branch))
                 .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(Msg::WorktreeReady { task_id: id, repo_id: repo.id, log, result });
+            let _ = tx.send(Msg::WorktreeReady {
+                task_id: id,
+                repo_id: repo.id,
+                log,
+                result,
+            });
         });
     }
 
-    pub(crate) fn on_worktree_ready(&mut self, task_id: Id, repo_id: Id, log: cp_git::GitLog, result: Result<(String, String), String>) {
+    pub(crate) fn on_worktree_ready(
+        &mut self,
+        task_id: Id,
+        repo_id: Id,
+        log: cp_git::GitLog,
+        result: Result<(String, String), String>,
+    ) {
         self.preparing.remove(&task_id);
         self.audit(Some(repo_id), "app", &log);
         self.inspect_repo(repo_id);
-        let still_running = self.state.read().task(Some(task_id)).is_some_and(|t| t.status == TaskStatus::Running);
+        let still_running = self
+            .state
+            .read()
+            .task(Some(task_id))
+            .is_some_and(|t| t.status == TaskStatus::Running);
         match result {
             Ok((path, branch)) => {
                 self.update_task(task_id, |t| {
                     t.worktree = Some(path);
                     t.branch = Some(branch.clone());
                 });
-                self.log(ActivityKind::Git, Level::Info, format!("Created worktree on branch {branch}"), self.task_refs(task_id));
+                self.log(
+                    ActivityKind::Git,
+                    Level::Info,
+                    format!("Created worktree on branch {branch}"),
+                    self.task_refs(task_id),
+                );
                 if still_running {
                     self.start_task_session(task_id);
                 }
             }
             Err(e) if still_running => self.fail_task(task_id, &format!("Could not prepare the worktree: {e}")),
-            Err(e) => self.log(ActivityKind::Git, Level::Warning, format!("Worktree preparation failed: {e}"), self.task_refs(task_id)),
+            Err(e) => self.log(
+                ActivityKind::Git,
+                Level::Warning,
+                format!("Worktree preparation failed: {e}"),
+                self.task_refs(task_id),
+            ),
         }
         self.schedule();
     }
 
     fn start_task_session(&mut self, id: Id) {
-        let Some(task) = self.state.read().task(Some(id)).cloned() else { return };
+        let Some(task) = self.state.read().task(Some(id)).cloned() else {
+            return;
+        };
         let repo = self.state.read().repo(task.repo_id).cloned();
         let cwd = task.worktree.clone().unwrap_or_default();
-        let message = prompt::task_message(&task, repo.as_ref(), task.branch.as_deref(), &cwd, self.prev_errors.remove(&id).as_deref());
+        let message = prompt::task_message(
+            &task,
+            repo.as_ref(),
+            task.branch.as_deref(),
+            &cwd,
+            self.prev_errors.remove(&id).as_deref(),
+        );
         let session_id = uuid::Uuid::new_v4().to_string();
         let spec = LaunchSpec {
             session_id: session_id.clone(),
@@ -412,7 +562,12 @@ impl Engine {
     pub(crate) fn fail_task(&mut self, id: Id, error: &str) {
         self.set_task_status(id, TaskStatus::Failed, &truncate(error, 300));
         self.update_task(id, |t| t.error = Some(error.to_string()));
-        let title = self.state.read().task(Some(id)).map(|t| t.title.clone()).unwrap_or_default();
+        let title = self
+            .state
+            .read()
+            .task(Some(id))
+            .map(|t| t.title.clone())
+            .unwrap_or_default();
         self.notify("Task failed", &format!("#{id} {title}: {}", truncate(error, 120)));
     }
 }

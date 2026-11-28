@@ -58,14 +58,22 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<GitRun> {
 /// Runs a read-only git command and returns trimmed stdout, or an error with git's message.
 fn read(cwd: &Path, args: &[&str]) -> Result<String> {
     let r = run(cwd, args)?;
-    if r.ok() { Ok(r.stdout.trim().to_string()) } else { bail!("{} failed: {}", r.command_line(), r.output()) }
+    if r.ok() {
+        Ok(r.stdout.trim().to_string())
+    } else {
+        bail!("{} failed: {}", r.command_line(), r.output())
+    }
 }
 
 /// Runs a mutating git command, records it in `log`, errors on failure.
 fn exec(cwd: &Path, args: &[&str], log: &mut GitLog) -> Result<GitRun> {
     let r = run(cwd, args)?;
     log.push(r.clone());
-    if r.ok() { Ok(r) } else { bail!("{} failed: {}", r.command_line(), r.output()) }
+    if r.ok() {
+        Ok(r)
+    } else {
+        bail!("{} failed: {}", r.command_line(), r.output())
+    }
 }
 
 pub fn version() -> Result<String> {
@@ -104,18 +112,29 @@ pub fn inspect(path: &Path) -> Result<RepoInfo> {
         .lines()
         .map(str::to_string)
         .collect();
-    let current_branch = read(&root_path, &["branch", "--show-current"]).ok().filter(|b| !b.is_empty());
+    let current_branch = read(&root_path, &["branch", "--show-current"])
+        .ok()
+        .filter(|b| !b.is_empty());
     let default_branch = default_branch(&root_path, &branches, current_branch.as_deref());
     let worktrees = parse_worktrees(&read(&root_path, &["worktree", "list", "--porcelain"])?);
     let dirty_files = status(&root_path)?.len();
-    Ok(RepoInfo { root, remote_url, github, default_branch, current_branch, branches, worktrees, dirty_files })
+    Ok(RepoInfo {
+        root,
+        remote_url,
+        github,
+        default_branch,
+        current_branch,
+        branches,
+        worktrees,
+        dirty_files,
+    })
 }
 
 fn default_branch(root: &Path, branches: &[String], current: Option<&str>) -> String {
-    if let Ok(head) = read(root, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]) {
-        if let Some(b) = head.strip_prefix("origin/") {
-            return b.to_string();
-        }
+    if let Ok(head) = read(root, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+        && let Some(b) = head.strip_prefix("origin/")
+    {
+        return b.to_string();
     }
     ["main", "master", "develop"]
         .into_iter()
@@ -127,7 +146,10 @@ fn default_branch(root: &Path, branches: &[String], current: Option<&str>) -> St
 
 /// `git status --porcelain` entries (uncommitted changes, including untracked files).
 pub fn status(path: &Path) -> Result<Vec<String>> {
-    Ok(read(path, &["status", "--porcelain"])?.lines().map(str::to_string).collect())
+    Ok(read(path, &["status", "--porcelain"])?
+        .lines()
+        .map(str::to_string)
+        .collect())
 }
 
 /// `owner/name` from an HTTPS or SSH GitHub remote URL.
@@ -195,12 +217,23 @@ pub fn prepare_base(repo: &Path, default_branch: &str, pr: Option<i64>, log: &mu
     let remote_ref = format!("origin/{default_branch}");
     let fetched = exec(repo, &["fetch", "origin", default_branch], log).is_ok();
     let has_remote = run(repo, &["rev-parse", "--verify", "--quiet", &remote_ref])?.ok();
-    Ok(if fetched || has_remote { remote_ref } else { default_branch.to_string() })
+    Ok(if fetched || has_remote {
+        remote_ref
+    } else {
+        default_branch.to_string()
+    })
 }
 
 /// Creates an isolated worktree at `path` on a new branch from `base`. If the branch already
 /// exists (e.g. a retried task) it is checked out as-is, keeping its commits.
-pub fn create_worktree(repo: &Path, path: &Path, branch: &str, base: &str, default_branch: &str, log: &mut GitLog) -> Result<()> {
+pub fn create_worktree(
+    repo: &Path,
+    path: &Path,
+    branch: &str,
+    base: &str,
+    default_branch: &str,
+    log: &mut GitLog,
+) -> Result<()> {
     if is_protected(branch, default_branch) {
         bail!("refusing to create a worktree on protected branch `{branch}`");
     }
@@ -211,7 +244,11 @@ pub fn create_worktree(repo: &Path, path: &Path, branch: &str, base: &str, defau
         std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
     let path_str = path.to_string_lossy();
-    let branch_exists = run(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")])?.ok();
+    let branch_exists = run(
+        repo,
+        &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")],
+    )?
+    .ok();
     if branch_exists {
         exec(repo, &["worktree", "add", &path_str, branch], log)?;
     } else {
@@ -252,7 +289,10 @@ mod tests {
 
     #[test]
     fn slug_parsing() {
-        assert_eq!(parse_github_slug("https://github.com/owner/repo.git").as_deref(), Some("owner/repo"));
+        assert_eq!(
+            parse_github_slug("https://github.com/owner/repo.git").as_deref(),
+            Some("owner/repo")
+        );
         assert_eq!(parse_github_slug("git@github.com:a/b.git").as_deref(), Some("a/b"));
         assert_eq!(parse_github_slug("ssh://git@github.com/a/b").as_deref(), Some("a/b"));
         assert_eq!(parse_github_slug("https://gitlab.com/a/b.git"), None);
@@ -261,7 +301,8 @@ mod tests {
 
     #[test]
     fn worktree_porcelain() {
-        let p = "worktree C:/r\nHEAD abc\nbranch refs/heads/main\n\nworktree C:/w/1\nHEAD def\ndetached\nlocked reason\n\n";
+        let p =
+            "worktree C:/r\nHEAD abc\nbranch refs/heads/main\n\nworktree C:/w/1\nHEAD def\ndetached\nlocked reason\n\n";
         let w = parse_worktrees(p);
         assert_eq!(w.len(), 2);
         assert_eq!(w[0].branch.as_deref(), Some("main"));

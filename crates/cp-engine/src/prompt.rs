@@ -28,7 +28,10 @@ pub fn vars(task: Option<&Task>, repo: Option<&Repo>, branch: Option<&str>, cwd:
         set("task.id", t.id.to_string());
         set("task.title", t.title.clone());
         set("task.source", t.source.as_str().to_string());
-        set("task.number", t.source_number.map(|n| n.to_string()).unwrap_or_default());
+        set(
+            "task.number",
+            t.source_number.map(|n| n.to_string()).unwrap_or_default(),
+        );
         set("task.url", t.source_url.clone().unwrap_or_default());
     }
     if let Some(r) = repo {
@@ -45,7 +48,13 @@ pub fn vars(task: Option<&Task>, repo: Option<&Repo>, branch: Option<&str>, cwd:
 
 /// The first user message for a task session. Neutral on purpose: *how* to do the work comes
 /// from the developer's rules and workflow directives, not from hardcoded instructions.
-pub fn task_message(task: &Task, repo: Option<&Repo>, branch: Option<&str>, cwd: &str, previous_error: Option<&str>) -> String {
+pub fn task_message(
+    task: &Task,
+    repo: Option<&Repo>,
+    branch: Option<&str>,
+    cwd: &str,
+    previous_error: Option<&str>,
+) -> String {
     let mut m = format!("# Task: {}\n\n", task.title);
     if let Some(r) = repo {
         m.push_str(&format!("- Repository: {}", r.name));
@@ -78,7 +87,10 @@ pub fn task_message(task: &Task, repo: Option<&Repo>, branch: Option<&str>, cwd:
         m.push_str(&format!("\n## {heading}\n\n{}\n", task.description.trim()));
     }
     if let Some(err) = previous_error.filter(|e| !e.trim().is_empty()) {
-        m.push_str(&format!("\n## Previous attempt\n\nA previous attempt at this task failed with:\n\n```\n{}\n```\n", err.trim()));
+        m.push_str(&format!(
+            "\n## Previous attempt\n\nA previous attempt at this task failed with:\n\n```\n{}\n```\n",
+            err.trim()
+        ));
     }
     m
 }

@@ -8,7 +8,11 @@ use serde_json::{Value, json};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Incoming {
     /// `system/init`: the session is ready.
-    Init { session_id: String, model: String, cwd: String },
+    Init {
+        session_id: String,
+        model: String,
+        cwd: String,
+    },
     /// An assistant message (text, thinking, tool calls).
     Assistant { blocks: Vec<Block>, subagent: bool },
     /// Tool results reported back to the model (carried in `user` messages).
@@ -98,7 +102,11 @@ fn classify(v: &Value) -> Incoming {
         "system" => {
             let subtype = s(v, "subtype");
             if subtype == "init" {
-                Incoming::Init { session_id: s(v, "session_id"), model: s(v, "model"), cwd: s(v, "cwd") }
+                Incoming::Init {
+                    session_id: s(v, "session_id"),
+                    model: s(v, "model"),
+                    cwd: s(v, "cwd"),
+                }
             } else {
                 let detail = ["status_detail", "detail", "message"]
                     .iter()
@@ -146,7 +154,11 @@ fn classify(v: &Value) -> Incoming {
                         .collect()
                 })
                 .unwrap_or_default();
-            if results.is_empty() { Incoming::Other { kind } } else { Incoming::ToolResults(results) }
+            if results.is_empty() {
+                Incoming::Other { kind }
+            } else {
+                Incoming::ToolResults(results)
+            }
         }
         "result" => {
             let usage = v.get("usage").cloned().unwrap_or(Value::Null);
@@ -222,8 +234,10 @@ pub fn control_error(request_id: &str, error: &str) -> String {
 pub fn with_answers(input: &Value, answers: &[(String, String)]) -> Value {
     let mut out = input.clone();
     if let Value::Object(map) = &mut out {
-        let answers: serde_json::Map<String, Value> =
-            answers.iter().map(|(q, a)| (q.clone(), Value::String(a.clone()))).collect();
+        let answers: serde_json::Map<String, Value> = answers
+            .iter()
+            .map(|(q, a)| (q.clone(), Value::String(a.clone())))
+            .collect();
         map.insert("answers".into(), Value::Object(answers));
     }
     out
@@ -234,7 +248,9 @@ pub fn summarize_tool(name: &str, input: &Value) -> String {
     let field = |k: &str| input.get(k).and_then(Value::as_str).map(str::to_string);
     let detail = match name {
         "Bash" | "PowerShell" => field("command"),
-        "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => field("file_path").or_else(|| field("notebook_path")),
+        "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => {
+            field("file_path").or_else(|| field("notebook_path"))
+        }
         "Grep" | "Glob" => field("pattern"),
         "WebFetch" => field("url"),
         "WebSearch" => field("query"),
@@ -262,13 +278,22 @@ mod tests {
     #[test]
     fn parses_init() {
         let m = parse_line(r#"{"type":"system","subtype":"init","cwd":"C:\\w","session_id":"abc","model":"claude-haiku-5-5","tools":[]}"#).unwrap();
-        assert_eq!(m, Incoming::Init { session_id: "abc".into(), model: "claude-haiku-5-5".into(), cwd: "C:\\w".into() });
+        assert_eq!(
+            m,
+            Incoming::Init {
+                session_id: "abc".into(),
+                model: "claude-haiku-5-5".into(),
+                cwd: "C:\\w".into()
+            }
+        );
     }
 
     #[test]
     fn parses_assistant_blocks() {
         let m = parse_line(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"hi"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"git status"}}]},"parent_tool_use_id":null}"#).unwrap();
-        let Incoming::Assistant { blocks, subagent } = m else { panic!() };
+        let Incoming::Assistant { blocks, subagent } = m else {
+            panic!()
+        };
         assert!(!subagent);
         assert_eq!(blocks[0], Block::Text("hi".into()));
         assert!(matches!(&blocks[1], Block::ToolUse { name, .. } if name == "Bash"));
@@ -296,7 +321,9 @@ mod tests {
     #[test]
     fn parses_permission_request() {
         let line = r#"{"type":"control_request","request_id":"f70d","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which color?","options":[{"label":"Red"}]}]},"tool_use_id":"toolu_1"}}"#;
-        let Incoming::Permission(p) = parse_line(line).unwrap() else { panic!() };
+        let Incoming::Permission(p) = parse_line(line).unwrap() else {
+            panic!()
+        };
         assert_eq!(p.request_id, "f70d");
         assert_eq!(p.tool_name, "AskUserQuestion");
         let updated = with_answers(&p.input, &[("Which color?".into(), "Red".into())]);
@@ -306,15 +333,34 @@ mod tests {
 
     #[test]
     fn other_control_request_and_unknown() {
-        let m = parse_line(r#"{"type":"control_request","request_id":"x","request":{"subtype":"hook_callback"}}"#).unwrap();
-        assert_eq!(m, Incoming::OtherControlRequest { request_id: "x".into(), subtype: "hook_callback".into() });
-        assert_eq!(parse_line(r#"{"type":"rate_limit_event"}"#).unwrap(), Incoming::Other { kind: "rate_limit_event".into() });
+        let m =
+            parse_line(r#"{"type":"control_request","request_id":"x","request":{"subtype":"hook_callback"}}"#).unwrap();
+        assert_eq!(
+            m,
+            Incoming::OtherControlRequest {
+                request_id: "x".into(),
+                subtype: "hook_callback".into()
+            }
+        );
+        assert_eq!(
+            parse_line(r#"{"type":"rate_limit_event"}"#).unwrap(),
+            Incoming::Other {
+                kind: "rate_limit_event".into()
+            }
+        );
         assert!(parse_line("not json").is_err());
     }
 
     #[test]
     fn outgoing_messages_are_valid_json() {
-        for line in [user_message("hi \"there\""), allow("r", json!({"a":1})), deny("r", "no"), interrupt("i"), initialize("i"), control_error("r", "x")] {
+        for line in [
+            user_message("hi \"there\""),
+            allow("r", json!({"a":1})),
+            deny("r", "no"),
+            interrupt("i"),
+            initialize("i"),
+            control_error("r", "x"),
+        ] {
             let v: Value = serde_json::from_str(&line).unwrap();
             assert!(v.get("type").is_some());
             assert!(!line.contains('\n'));
@@ -326,10 +372,16 @@ mod tests {
 
     #[test]
     fn summarizes_tools() {
-        assert_eq!(summarize_tool("Bash", &json!({"command":"cargo test\nmore"})), "Bash: cargo test");
+        assert_eq!(
+            summarize_tool("Bash", &json!({"command":"cargo test\nmore"})),
+            "Bash: cargo test"
+        );
         assert_eq!(summarize_tool("Read", &json!({"file_path":"a.rs"})), "Read: a.rs");
         assert_eq!(summarize_tool("Mystery", &json!({})), "Mystery");
-        assert_eq!(shell_command("Bash", &json!({"command":"git push"})).as_deref(), Some("git push"));
+        assert_eq!(
+            shell_command("Bash", &json!({"command":"git push"})).as_deref(),
+            Some("git push")
+        );
         assert_eq!(shell_command("Read", &json!({"command":"x"})), None);
     }
 }

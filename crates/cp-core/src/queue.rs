@@ -66,18 +66,13 @@ pub fn would_cycle(deps: &[(Id, Id)], task: Id, depends_on: Id) -> bool {
 }
 
 /// An unfinished task already tracking the same GitHub issue/PR in the same repo.
-pub fn find_duplicate<'a>(
-    tasks: &'a [Task],
-    repo_id: Option<Id>,
-    source: TaskSource,
-    number: Option<i64>,
-) -> Option<&'a Task> {
+pub fn find_duplicate(tasks: &[Task], repo_id: Option<Id>, source: TaskSource, number: Option<i64>) -> Option<&Task> {
     if source == TaskSource::Manual || number.is_none() {
         return None;
     }
-    tasks.iter().find(|t| {
-        !t.status.is_terminal() && t.repo_id == repo_id && t.source == source && t.source_number == number
-    })
+    tasks
+        .iter()
+        .find(|t| !t.status.is_terminal() && t.repo_id == repo_id && t.source == source && t.source_number == number)
 }
 
 /// Allowed manual/automatic status transitions. Keeps the queue consistent (e.g. no
@@ -154,7 +149,10 @@ mod tests {
         assert!(next_runnable(&tasks, &deps, 0, 2, &HashSet::new()).is_none());
         assert_eq!(open_dependencies(1, &deps, &tasks), vec![2]);
 
-        let tasks = vec![task(1, TaskStatus::Queued, 3, 10), task(2, TaskStatus::Completed, 1, 20)];
+        let tasks = vec![
+            task(1, TaskStatus::Queued, 3, 10),
+            task(2, TaskStatus::Completed, 1, 20),
+        ];
         assert_eq!(next_runnable(&tasks, &deps, 0, 2, &HashSet::new()).unwrap().id, 1);
     }
 

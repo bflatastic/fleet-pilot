@@ -60,7 +60,11 @@ pub enum CheckState {
 
 impl Check {
     pub fn label(&self) -> String {
-        let name = self.name.clone().or_else(|| self.context.clone()).unwrap_or_else(|| "check".into());
+        let name = self
+            .name
+            .clone()
+            .or_else(|| self.context.clone())
+            .unwrap_or_else(|| "check".into());
         match &self.workflow_name {
             Some(w) if !w.is_empty() && *w != name => format!("{w} / {name}"),
             _ => name,
@@ -72,7 +76,12 @@ impl Check {
     }
 
     pub fn state(&self) -> CheckState {
-        let v = self.conclusion.as_deref().filter(|c| !c.is_empty()).or(self.state.as_deref()).unwrap_or("");
+        let v = self
+            .conclusion
+            .as_deref()
+            .filter(|c| !c.is_empty())
+            .or(self.state.as_deref())
+            .unwrap_or("");
         match v.to_ascii_uppercase().as_str() {
             "SUCCESS" | "NEUTRAL" | "SKIPPED" => CheckState::Passed,
             "FAILURE" | "ERROR" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" | "STARTUP_FAILURE" | "STALE" => {
@@ -202,18 +211,39 @@ impl MergeMethod {
 /// A GitHub write operation. Constructed by the UI only after explicit confirmation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WriteOp {
-    MergePr { number: i64, method: MergeMethod, delete_branch: bool },
-    ApprovePr { number: i64, body: String },
-    ClosePr { number: i64, comment: String },
-    CloseIssue { number: i64, comment: String },
-    Comment { number: i64, is_pr: bool, body: String },
+    MergePr {
+        number: i64,
+        method: MergeMethod,
+        delete_branch: bool,
+    },
+    ApprovePr {
+        number: i64,
+        body: String,
+    },
+    ClosePr {
+        number: i64,
+        comment: String,
+    },
+    CloseIssue {
+        number: i64,
+        comment: String,
+    },
+    Comment {
+        number: i64,
+        is_pr: bool,
+        body: String,
+    },
 }
 
 impl WriteOp {
     pub fn args(&self, repo: &str) -> Vec<String> {
         let s = |v: &str| v.to_string();
         let mut a: Vec<String> = match self {
-            Self::MergePr { number, method, delete_branch } => {
+            Self::MergePr {
+                number,
+                method,
+                delete_branch,
+            } => {
                 let mut a = vec![s("pr"), s("merge"), number.to_string(), s(method.flag())];
                 if *delete_branch {
                     a.push(s("--delete-branch"));
@@ -228,7 +258,11 @@ impl WriteOp {
                 a
             }
             Self::ClosePr { number, comment } | Self::CloseIssue { number, comment } => {
-                let kind = if matches!(self, Self::ClosePr { .. }) { "pr" } else { "issue" };
+                let kind = if matches!(self, Self::ClosePr { .. }) {
+                    "pr"
+                } else {
+                    "issue"
+                };
                 let mut a = vec![s(kind), s("close"), number.to_string()];
                 if !comment.trim().is_empty() {
                     a.extend([s("--comment"), comment.clone()]);
@@ -236,7 +270,13 @@ impl WriteOp {
                 a
             }
             Self::Comment { number, is_pr, body } => {
-                vec![s(if *is_pr { "pr" } else { "issue" }), s("comment"), number.to_string(), s("--body"), body.clone()]
+                vec![
+                    s(if *is_pr { "pr" } else { "issue" }),
+                    s("comment"),
+                    number.to_string(),
+                    s("--body"),
+                    body.clone(),
+                ]
             }
         };
         a.extend([s("--repo"), s(repo)]);
@@ -249,7 +289,9 @@ impl WriteOp {
             Self::ApprovePr { number, .. } => format!("Approve PR #{number}"),
             Self::ClosePr { number, .. } => format!("Close PR #{number}"),
             Self::CloseIssue { number, .. } => format!("Close issue #{number}"),
-            Self::Comment { number, is_pr, .. } => format!("Comment on {} #{number}", if *is_pr { "PR" } else { "issue" }),
+            Self::Comment { number, is_pr, .. } => {
+                format!("Comment on {} #{number}", if *is_pr { "PR" } else { "issue" })
+            }
         }
     }
 }
@@ -258,9 +300,15 @@ fn gh(args: &[String]) -> Result<String> {
     let mut cmd = Command::new("gh");
     cmd.args(args).env("GH_PROMPT_DISABLED", "1").env("NO_COLOR", "1");
     cp_core::sys::hide_window(&mut cmd);
-    let out = cmd.output().context("running gh (is the GitHub CLI installed and on PATH?)")?;
+    let out = cmd
+        .output()
+        .context("running gh (is the GitHub CLI installed and on PATH?)")?;
     if !out.status.success() {
-        bail!("gh {}: {}", args.first().map(String::as_str).unwrap_or(""), String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "gh {}: {}",
+            args.first().map(String::as_str).unwrap_or(""),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -275,11 +323,33 @@ const ISSUE_FIELDS: &str = "number,title,body,state,url,author,labels,assignees,
 const PR_FIELDS: &str = "number,title,body,url,author,labels,headRefName,baseRefName,isDraft,mergeable,reviewDecision,statusCheckRollup,additions,deletions,changedFiles,updatedAt";
 
 pub fn list_issues(repo: &str, limit: usize) -> Result<Vec<Issue>> {
-    gh_json(&["issue", "list", "--repo", repo, "--state", "open", "--limit", &limit.to_string(), "--json", ISSUE_FIELDS])
+    gh_json(&[
+        "issue",
+        "list",
+        "--repo",
+        repo,
+        "--state",
+        "open",
+        "--limit",
+        &limit.to_string(),
+        "--json",
+        ISSUE_FIELDS,
+    ])
 }
 
 pub fn list_prs(repo: &str, limit: usize) -> Result<Vec<PullRequest>> {
-    gh_json(&["pr", "list", "--repo", repo, "--state", "open", "--limit", &limit.to_string(), "--json", PR_FIELDS])
+    gh_json(&[
+        "pr",
+        "list",
+        "--repo",
+        repo,
+        "--state",
+        "open",
+        "--limit",
+        &limit.to_string(),
+        "--json",
+        PR_FIELDS,
+    ])
 }
 
 pub fn pr_detail(repo: &str, number: i64) -> Result<PrDetail> {
@@ -305,8 +375,19 @@ pub fn auth_status() -> Result<String, String> {
     cp_core::sys::hide_window(&mut cmd);
     match cmd.output() {
         Ok(o) if o.status.success() => {
-            let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-            Ok(text.lines().find(|l| l.contains("Logged in")).unwrap_or("Authenticated").trim().trim_start_matches('✓').trim().to_string())
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            );
+            Ok(text
+                .lines()
+                .find(|l| l.contains("Logged in"))
+                .unwrap_or("Authenticated")
+                .trim()
+                .trim_start_matches('✓')
+                .trim()
+                .to_string())
         }
         Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
         Err(e) => Err(format!("GitHub CLI not found ({e})")),
@@ -331,27 +412,57 @@ mod tests {
         assert!(pr.has_conflicts());
         assert_eq!(pr.labels[0].name, "bug");
         let sum = CheckSummary::of(pr.checks());
-        assert_eq!(sum, CheckSummary { passed: 1, failed: 1, pending: 1 });
+        assert_eq!(
+            sum,
+            CheckSummary {
+                passed: 1,
+                failed: 1,
+                pending: 1
+            }
+        );
         assert_eq!(pr.checks()[0].label(), "CI / build");
         assert_eq!(pr.checks()[2].url(), Some("t"));
     }
 
     #[test]
     fn parses_null_rollup_and_issue() {
-        let pr: PullRequest = serde_json::from_str(r#"{"number":1,"statusCheckRollup":null,"reviewDecision":null}"#).unwrap();
+        let pr: PullRequest =
+            serde_json::from_str(r#"{"number":1,"statusCheckRollup":null,"reviewDecision":null}"#).unwrap();
         assert!(pr.checks().is_empty());
-        let issue: Issue = serde_json::from_str(r#"{"number":3,"title":"t","author":{"login":"x"},"labels":[]}"#).unwrap();
+        let issue: Issue =
+            serde_json::from_str(r#"{"number":3,"title":"t","author":{"login":"x"},"labels":[]}"#).unwrap();
         assert_eq!(issue.author.unwrap().login, "x");
     }
 
     #[test]
     fn write_op_args() {
-        let op = WriteOp::MergePr { number: 7, method: MergeMethod::Squash, delete_branch: true };
-        assert_eq!(op.args("a/b"), ["pr", "merge", "7", "--squash", "--delete-branch", "--repo", "a/b"]);
-        let op = WriteOp::CloseIssue { number: 3, comment: String::new() };
+        let op = WriteOp::MergePr {
+            number: 7,
+            method: MergeMethod::Squash,
+            delete_branch: true,
+        };
+        assert_eq!(
+            op.args("a/b"),
+            ["pr", "merge", "7", "--squash", "--delete-branch", "--repo", "a/b"]
+        );
+        let op = WriteOp::CloseIssue {
+            number: 3,
+            comment: String::new(),
+        };
         assert_eq!(op.args("a/b"), ["issue", "close", "3", "--repo", "a/b"]);
-        let op = WriteOp::Comment { number: 3, is_pr: true, body: "hi".into() };
+        let op = WriteOp::Comment {
+            number: 3,
+            is_pr: true,
+            body: "hi".into(),
+        };
         assert_eq!(op.args("a/b"), ["pr", "comment", "3", "--body", "hi", "--repo", "a/b"]);
-        assert_eq!(WriteOp::ApprovePr { number: 2, body: " ".into() }.describe(), "Approve PR #2");
+        assert_eq!(
+            WriteOp::ApprovePr {
+                number: 2,
+                body: " ".into()
+            }
+            .describe(),
+            "Approve PR #2"
+        );
     }
 }

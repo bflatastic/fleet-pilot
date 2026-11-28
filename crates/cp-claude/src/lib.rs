@@ -112,7 +112,9 @@ pub fn cli_version(program: &std::path::Path) -> Result<String, String> {
     match cmd.output() {
         Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
         Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-        Err(e) => Err(format!("Claude Code CLI not found ({e}). Install it and make sure `claude` is on PATH.")),
+        Err(e) => Err(format!(
+            "Claude Code CLI not found ({e}). Install it and make sure `claude` is on PATH."
+        )),
     }
 }
 
@@ -121,7 +123,10 @@ mod tests {
     use super::*;
 
     fn strs(cfg: &SpawnConfig) -> Vec<String> {
-        cfg.args().into_iter().map(|s| s.to_string_lossy().into_owned()).collect()
+        cfg.args()
+            .into_iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect()
     }
 
     #[test]
@@ -135,7 +140,10 @@ mod tests {
         assert!(a.windows(2).any(|w| w == ["--model", "opus"]));
         assert!(a.windows(2).any(|w| w == ["--max-budget-usd", "2.50"]));
         assert!(a.windows(2).any(|w| w == ["--permission-prompt-tool", "stdio"]));
-        assert!(!a.contains(&"--permission-mode".to_string()), "blank values are omitted");
+        assert!(
+            !a.contains(&"--permission-mode".to_string()),
+            "blank values are omitted"
+        );
     }
 
     #[test]

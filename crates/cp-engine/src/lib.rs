@@ -60,17 +60,34 @@ pub enum Answer {
 
 #[derive(Debug, Clone)]
 pub enum Command {
-    AddRepo { path: PathBuf, project_id: Option<Id> },
+    AddRepo {
+        path: PathBuf,
+        project_id: Option<Id>,
+    },
     RemoveRepo(Id),
     RefreshRepo(Id),
-    SetRepoProject { repo_id: Id, project_id: Option<Id> },
+    SetRepoProject {
+        repo_id: Id,
+        project_id: Option<Id>,
+    },
     AddProject(String),
     DeleteProject(Id),
     /// `force` discards uncommitted changes in the worktree; the UI must confirm it first.
-    RemoveWorktree { repo_id: Id, path: String, force: bool },
+    RemoveWorktree {
+        repo_id: Id,
+        path: String,
+        force: bool,
+    },
 
     CreateTask(NewTask),
-    UpdateTask { id: Id, title: String, description: String, workflow: Option<String>, priority: i32, repo_id: Option<Id> },
+    UpdateTask {
+        id: Id,
+        title: String,
+        description: String,
+        workflow: Option<String>,
+        priority: i32,
+        repo_id: Option<Id>,
+    },
     ApproveTask(Id),
     PauseTask(Id),
     ResumeTask(Id),
@@ -78,33 +95,93 @@ pub enum Command {
     RetryTask(Id),
     DeleteTask(Id),
     /// Move within the queue order (index into `AppState::queue()` restricted to waiting tasks).
-    MoveTask { id: Id, to_index: usize },
-    SetPriority { id: Id, priority: i32 },
-    AddDependency { task: Id, depends_on: Id },
-    RemoveDependency { task: Id, depends_on: Id },
-    AssignTask { id: Id, session: Option<String> },
+    MoveTask {
+        id: Id,
+        to_index: usize,
+    },
+    SetPriority {
+        id: Id,
+        priority: i32,
+    },
+    AddDependency {
+        task: Id,
+        depends_on: Id,
+    },
+    RemoveDependency {
+        task: Id,
+        depends_on: Id,
+    },
+    AssignTask {
+        id: Id,
+        session: Option<String>,
+    },
     LoadTaskEvents(Id),
 
-    StartSession { repo_id: Option<Id>, title: String, prompt: String, workflow: Option<String>, use_worktree: bool },
-    SendMessage { session: String, text: String },
+    StartSession {
+        repo_id: Option<Id>,
+        title: String,
+        prompt: String,
+        workflow: Option<String>,
+        use_worktree: bool,
+    },
+    SendMessage {
+        session: String,
+        text: String,
+    },
     StopSession(String),
     LoadTranscript(String),
-    Answer { question_id: Id, answer: Answer },
+    Answer {
+        question_id: Id,
+        answer: Answer,
+    },
 
-    AddRule { scope: RuleScope, repo_id: Option<Id>, workflow: Option<String>, name: String, body: String },
-    SaveRule { id: Id, name: String, enabled: bool, body: String, note: String },
+    AddRule {
+        scope: RuleScope,
+        repo_id: Option<Id>,
+        workflow: Option<String>,
+        name: String,
+        body: String,
+    },
+    SaveRule {
+        id: Id,
+        name: String,
+        enabled: bool,
+        body: String,
+        note: String,
+    },
     DeleteRule(Id),
     LoadRuleVersions(Id),
     ImportRepoRules(Id),
-    ImportRuleFile { path: PathBuf, scope: RuleScope, repo_id: Option<Id>, workflow: Option<String> },
-    AddWorkflow { key: String, name: String, description: String },
+    ImportRuleFile {
+        path: PathBuf,
+        scope: RuleScope,
+        repo_id: Option<Id>,
+        workflow: Option<String>,
+    },
+    AddWorkflow {
+        key: String,
+        name: String,
+        description: String,
+    },
 
     RefreshGithub(Option<Id>),
-    LoadPrDetail { repo_id: Id, number: i64 },
+    LoadPrDetail {
+        repo_id: Id,
+        number: i64,
+    },
     /// Create a task from an issue/PR. `start_now` counts as approval.
-    ImportFromGithub { repo_id: Id, number: i64, is_pr: bool, workflow: Option<String>, start_now: bool },
+    ImportFromGithub {
+        repo_id: Id,
+        number: i64,
+        is_pr: bool,
+        workflow: Option<String>,
+        start_now: bool,
+    },
     /// Must only be sent after the developer confirmed the operation in the UI.
-    GithubWrite { repo_id: Id, op: WriteOp },
+    GithubWrite {
+        repo_id: Id,
+        op: WriteOp,
+    },
 
     UpdateSettings(Settings),
     SetSchedulerPaused(bool),
@@ -124,18 +201,54 @@ impl EngineHandle {
 
 pub(crate) enum Msg {
     Cmd(Command),
-    Proc { session: String, generation: u64, event: ProcessEvent },
+    Proc {
+        session: String,
+        generation: u64,
+        event: ProcessEvent,
+    },
     Tick,
     Env(EnvStatus),
     Resources(cp_monitor::Sample),
-    RepoAdded { path: PathBuf, project_id: Option<Id>, result: Result<cp_git::RepoInfo, String> },
-    RepoInspected { repo_id: Id, result: Result<cp_git::RepoInfo, String> },
-    WorktreeReady { task_id: Id, repo_id: Id, log: cp_git::GitLog, result: Result<(String, String), String> },
-    GitDone { repo_id: Id, what: String, log: cp_git::GitLog, result: Result<(), String> },
-    GithubFetched { repo_id: Id, issues: Result<Vec<Issue>, String>, prs: Result<Vec<PullRequest>, String> },
-    PrDetail { repo_id: Id, number: i64, result: Result<PrDetail, String> },
-    GithubWriteDone { repo_id: Id, op: WriteOp, result: Result<String, String> },
-    KillIfAlive { session: String, generation: u64 },
+    RepoAdded {
+        path: PathBuf,
+        project_id: Option<Id>,
+        result: Result<cp_git::RepoInfo, String>,
+    },
+    RepoInspected {
+        repo_id: Id,
+        result: Result<cp_git::RepoInfo, String>,
+    },
+    WorktreeReady {
+        task_id: Id,
+        repo_id: Id,
+        log: cp_git::GitLog,
+        result: Result<(String, String), String>,
+    },
+    GitDone {
+        repo_id: Id,
+        what: String,
+        log: cp_git::GitLog,
+        result: Result<(), String>,
+    },
+    GithubFetched {
+        repo_id: Id,
+        issues: Result<Vec<Issue>, String>,
+        prs: Result<Vec<PullRequest>, String>,
+    },
+    PrDetail {
+        repo_id: Id,
+        number: i64,
+        result: Result<PrDetail, String>,
+    },
+    GithubWriteDone {
+        repo_id: Id,
+        op: WriteOp,
+        result: Result<String, String>,
+    },
+    KillIfAlive {
+        session: String,
+        generation: u64,
+    },
 }
 
 /// Who/what an activity entry refers to.
@@ -173,7 +286,10 @@ pub fn start(data_dir: PathBuf, repaint: Repaint) -> Result<EngineHandle> {
     let store = Arc::new(Store::open(&data_dir.join("craft-pilot.db"))?);
     let state = Arc::new(RwLock::new(load_state(&store, &data_dir)?));
     let (tx, rx) = mpsc::unbounded_channel();
-    let handle = EngineHandle { state: state.clone(), tx: tx.clone() };
+    let handle = EngineHandle {
+        state: state.clone(),
+        tx: tx.clone(),
+    };
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -194,7 +310,9 @@ pub fn start(data_dir: PathBuf, repaint: Repaint) -> Result<EngineHandle> {
                 preparing: HashSet::new(),
                 resume_next: HashSet::new(),
                 prev_errors: HashMap::new(),
-                monitor: cp_monitor::Monitor::new().ok().map(|m| Arc::new(parking_lot::Mutex::new(m))),
+                monitor: cp_monitor::Monitor::new()
+                    .ok()
+                    .map(|m| Arc::new(parking_lot::Mutex::new(m))),
                 sampling: false,
                 ticks: 0,
                 pr_state: HashMap::new(),
@@ -222,7 +340,9 @@ fn load_state(store: &Store, data_dir: &Path) -> Result<AppState> {
             at: now_ms(),
             kind: ActivityKind::System,
             level: Level::Warning,
-            message: format!("{recovered} session(s) were interrupted when Craft Pilot last closed; resume them from Tasks"),
+            message: format!(
+                "{recovered} session(s) were interrupted when Craft Pilot last closed; resume them from Tasks"
+            ),
             session_id: None,
             task_id: None,
             repo_id: None,
@@ -289,20 +409,45 @@ impl Engine {
     fn handle(&mut self, msg: Msg) {
         match msg {
             Msg::Cmd(cmd) => self.command(cmd),
-            Msg::Proc { session, generation, event } => self.on_process_event(&session, generation, event),
+            Msg::Proc {
+                session,
+                generation,
+                event,
+            } => self.on_process_event(&session, generation, event),
             Msg::Tick => self.tick(),
             Msg::Env(env) => self.mutate(|s| s.env = env),
             Msg::Resources(sample) => self.on_resources(sample),
-            Msg::RepoAdded { path, project_id, result } => self.on_repo_added(path, project_id, result),
+            Msg::RepoAdded {
+                path,
+                project_id,
+                result,
+            } => self.on_repo_added(path, project_id, result),
             Msg::RepoInspected { repo_id, result } => self.on_repo_inspected(repo_id, result),
-            Msg::WorktreeReady { task_id, repo_id, log, result } => self.on_worktree_ready(task_id, repo_id, log, result),
-            Msg::GitDone { repo_id, what, log, result } => self.on_git_done(repo_id, what, log, result),
+            Msg::WorktreeReady {
+                task_id,
+                repo_id,
+                log,
+                result,
+            } => self.on_worktree_ready(task_id, repo_id, log, result),
+            Msg::GitDone {
+                repo_id,
+                what,
+                log,
+                result,
+            } => self.on_git_done(repo_id, what, log, result),
             Msg::GithubFetched { repo_id, issues, prs } => self.on_github_fetched(repo_id, issues, prs),
-            Msg::PrDetail { repo_id, number, result } => self.mutate(|s| {
-                s.pr_details.insert((repo_id, number), match result {
-                    Ok(d) => Loadable::Ready(d),
-                    Err(e) => Loadable::Failed(e),
-                });
+            Msg::PrDetail {
+                repo_id,
+                number,
+                result,
+            } => self.mutate(|s| {
+                s.pr_details.insert(
+                    (repo_id, number),
+                    match result {
+                        Ok(d) => Loadable::Ready(d),
+                        Err(e) => Loadable::Failed(e),
+                    },
+                );
             }),
             Msg::GithubWriteDone { repo_id, op, result } => self.on_github_write_done(repo_id, op, result),
             Msg::KillIfAlive { session, generation } => {
@@ -329,9 +474,14 @@ impl Engine {
             Command::CreateTask(t) => {
                 self.create_task(t);
             }
-            Command::UpdateTask { id, title, description, workflow, priority, repo_id } => {
-                self.update_task_fields(id, title, description, workflow, priority, repo_id)
-            }
+            Command::UpdateTask {
+                id,
+                title,
+                description,
+                workflow,
+                priority,
+                repo_id,
+            } => self.update_task_fields(id, title, description, workflow, priority, repo_id),
             Command::ApproveTask(id) => self.approve_task(id),
             Command::PauseTask(id) => self.pause_task(id),
             Command::ResumeTask(id) => self.resume_task(id),
@@ -351,9 +501,13 @@ impl Engine {
                 }
             }
 
-            Command::StartSession { repo_id, title, prompt, workflow, use_worktree } => {
-                self.start_adhoc_session(repo_id, title, prompt, workflow, use_worktree)
-            }
+            Command::StartSession {
+                repo_id,
+                title,
+                prompt,
+                workflow,
+                use_worktree,
+            } => self.start_adhoc_session(repo_id, title, prompt, workflow, use_worktree),
             Command::SendMessage { session, text } => self.send_message(&session, text),
             Command::StopSession(id) => self.stop_session(&id, sessions::StopReason::User),
             Command::LoadTranscript(id) => {
@@ -365,12 +519,28 @@ impl Engine {
             }
             Command::Answer { question_id, answer } => self.answer(question_id, answer),
 
-            Command::AddRule { scope, repo_id, workflow, name, body } => {
-                if let Some(rule) = self.db(self.store.insert_rule(scope, repo_id, workflow.as_deref(), &name, &body, "Created")) {
+            Command::AddRule {
+                scope,
+                repo_id,
+                workflow,
+                name,
+                body,
+            } => {
+                if let Some(rule) =
+                    self.db(self
+                        .store
+                        .insert_rule(scope, repo_id, workflow.as_deref(), &name, &body, "Created"))
+                {
                     self.mutate(|s| s.rules.push(rule));
                 }
             }
-            Command::SaveRule { id, name, enabled, body, note } => self.save_rule(id, name, enabled, body, note),
+            Command::SaveRule {
+                id,
+                name,
+                enabled,
+                body,
+                note,
+            } => self.save_rule(id, name, enabled, body, note),
             Command::DeleteRule(id) => {
                 if self.db(self.store.delete_rule(id)).is_some() {
                     self.mutate(|s| s.rules.retain(|r| r.id != id));
@@ -384,14 +554,23 @@ impl Engine {
                 }
             }
             Command::ImportRepoRules(repo_id) => self.import_repo_rules(repo_id),
-            Command::ImportRuleFile { path, scope, repo_id, workflow } => self.import_rule_file(&path, scope, repo_id, workflow),
+            Command::ImportRuleFile {
+                path,
+                scope,
+                repo_id,
+                workflow,
+            } => self.import_rule_file(&path, scope, repo_id, workflow),
             Command::AddWorkflow { key, name, description } => self.add_workflow(key, name, description),
 
             Command::RefreshGithub(repo) => self.refresh_github(repo),
             Command::LoadPrDetail { repo_id, number } => self.load_pr_detail(repo_id, number),
-            Command::ImportFromGithub { repo_id, number, is_pr, workflow, start_now } => {
-                self.import_from_github(repo_id, number, is_pr, workflow, start_now)
-            }
+            Command::ImportFromGithub {
+                repo_id,
+                number,
+                is_pr,
+                workflow,
+                start_now,
+            } => self.import_from_github(repo_id, number, is_pr, workflow, start_now),
             Command::GithubWrite { repo_id, op } => self.github_write(repo_id, op),
 
             Command::UpdateSettings(settings) => {
@@ -405,7 +584,11 @@ impl Engine {
                 settings.scheduler_paused = paused;
                 if self.db(self.store.save_settings(&settings)).is_some() {
                     self.mutate(|s| s.settings = settings);
-                    let msg = if paused { "Queue paused: no new tasks will start" } else { "Queue resumed" };
+                    let msg = if paused {
+                        "Queue paused: no new tasks will start"
+                    } else {
+                        "Queue resumed"
+                    };
                     self.log(ActivityKind::Manual, Level::Info, msg, Refs::default());
                     self.schedule();
                 }
@@ -417,10 +600,10 @@ impl Engine {
         self.ticks += 1;
         self.schedule();
         self.check_live_sessions();
-        if self.ticks % 2 == 0 {
+        if self.ticks.is_multiple_of(2) {
             self.sample_resources();
         }
-        if self.ticks % 30 == 0 {
+        if self.ticks.is_multiple_of(30) {
             self.auto_refresh_github();
         }
     }
@@ -513,7 +696,11 @@ impl Engine {
 
     pub(crate) fn claude_program(&self) -> PathBuf {
         let path = self.state.read().settings.claude_path.trim().to_string();
-        if path.is_empty() { PathBuf::from("claude") } else { PathBuf::from(path) }
+        if path.is_empty() {
+            PathBuf::from("claude")
+        } else {
+            PathBuf::from(path)
+        }
     }
 
     pub(crate) fn check_environment(&self) {
@@ -530,7 +717,9 @@ impl Engine {
     }
 
     fn sample_resources(&mut self) {
-        let Some(monitor) = self.monitor.clone() else { return };
+        let Some(monitor) = self.monitor.clone() else {
+            return;
+        };
         if self.sampling {
             return;
         }
@@ -545,8 +734,11 @@ impl Engine {
 
     fn on_resources(&mut self, sample: cp_monitor::Sample) {
         self.sampling = false;
-        let pid_to_session: HashMap<u32, String> =
-            self.live.iter().filter_map(|(id, l)| l.proc.pid().map(|p| (p, id.clone()))).collect();
+        let pid_to_session: HashMap<u32, String> = self
+            .live
+            .iter()
+            .filter_map(|(id, l)| l.proc.pid().map(|p| (p, id.clone())))
+            .collect();
         self.mutate(|s| {
             let r = &mut s.resources;
             r.available = true;
@@ -559,7 +751,7 @@ impl Engine {
                 .iter()
                 .filter_map(|(pid, stat)| pid_to_session.get(pid).map(|sid| (sid.clone(), *stat)))
                 .collect();
-            let agents_cpu = sample.per_root.values().map(|p| p.cpu).sum::<f32>() / sample.cores as f32;
+            let agents_cpu = sample.per_root.values().map(|p| p.cpu).sum::<f32>() / sample.cores as f32 + 0.0;
             r.history.push_back(ResourcePoint {
                 at: now_ms(),
                 cpu: sample.cpu,
@@ -572,4 +764,3 @@ impl Engine {
         });
     }
 }
-

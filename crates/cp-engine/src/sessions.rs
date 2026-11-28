@@ -82,9 +82,29 @@ pub(crate) struct LaunchSpec {
 /// Commands whose result is worth a "build result" activity entry.
 pub(crate) fn is_build_command(cmd: &str) -> bool {
     const PATTERNS: &[&str] = &[
-        "cargo build", "cargo test", "cargo check", "cargo clippy", "cargo nextest", "npm run build", "npm test",
-        "npm run test", "pnpm build", "pnpm test", "pnpm run build", "pnpm run test", "yarn build", "yarn test",
-        "go build", "go test", "pytest", "dotnet build", "dotnet test", "gradle", "mvn ", "make ", "nx run",
+        "cargo build",
+        "cargo test",
+        "cargo check",
+        "cargo clippy",
+        "cargo nextest",
+        "npm run build",
+        "npm test",
+        "npm run test",
+        "pnpm build",
+        "pnpm test",
+        "pnpm run build",
+        "pnpm run test",
+        "yarn build",
+        "yarn test",
+        "go build",
+        "go test",
+        "pytest",
+        "dotnet build",
+        "dotnet test",
+        "gradle",
+        "mvn ",
+        "make ",
+        "nx run",
     ];
     let c = cmd.trim_start();
     PATTERNS.iter().any(|p| c.contains(p))
@@ -94,7 +114,11 @@ impl Engine {
     fn refs_for(&self, sid: &str) -> Refs {
         let s = self.state.read();
         let session = s.session(sid);
-        Refs { session: Some(sid.to_string()), task: session.and_then(|x| x.task_id), repo: session.and_then(|x| x.repo_id) }
+        Refs {
+            session: Some(sid.to_string()),
+            task: session.and_then(|x| x.task_id),
+            repo: session.and_then(|x| x.repo_id),
+        }
     }
 
     pub(crate) fn launch(&mut self, spec: LaunchSpec) -> Result<(), String> {
@@ -121,7 +145,13 @@ impl Engine {
         let (instructions, rules_used) = match (&existing, spec.resume) {
             (Some(e), true) => (e.instructions.clone(), e.rules_used.clone()),
             _ => {
-                let vars = prompt::vars(task.as_ref(), repo.as_ref(), spec.branch.as_deref(), &spec.cwd, spec.workflow.as_deref());
+                let vars = prompt::vars(
+                    task.as_ref(),
+                    repo.as_ref(),
+                    spec.branch.as_deref(),
+                    &spec.cwd,
+                    spec.workflow.as_deref(),
+                );
                 let applicable = rules::applicable(&rules, spec.repo_id, spec.workflow.as_deref());
                 let composed = rules::compose(&applicable, &vars);
                 (composed.text, composed.used)
@@ -139,7 +169,11 @@ impl Engine {
             Some(f)
         };
 
-        let mode = if spec.resume { SessionMode::Resume(spec.session_id.clone()) } else { SessionMode::New(spec.session_id.clone()) };
+        let mode = if spec.resume {
+            SessionMode::Resume(spec.session_id.clone())
+        } else {
+            SessionMode::New(spec.session_id.clone())
+        };
         let mut cfg = SpawnConfig::new(&spec.cwd, mode);
         cfg.program = self.claude_program();
         cfg.model = Some(settings.model.clone());
@@ -150,7 +184,8 @@ impl Engine {
         cfg.max_budget_usd = Some(settings.max_budget_usd);
         cfg.low_priority = settings.low_priority_agents;
         if settings.build_jobs > 0 {
-            cfg.env.push(("CARGO_BUILD_JOBS".into(), settings.build_jobs.to_string()));
+            cfg.env
+                .push(("CARGO_BUILD_JOBS".into(), settings.build_jobs.to_string()));
         }
 
         self.generation += 1;
@@ -158,7 +193,11 @@ impl Engine {
         let tx = self.tx.clone();
         let sid = spec.session_id.clone();
         let sink: cp_claude::process::EventSink = Arc::new(move |event| {
-            let _ = tx.send(Msg::Proc { session: sid.clone(), generation, event });
+            let _ = tx.send(Msg::Proc {
+                session: sid.clone(),
+                generation,
+                event,
+            });
         });
         let proc = ClaudeProcess::spawn(&cfg, sink).map_err(|e| format!("{e:#}"))?;
         proc.send(protocol::initialize(&format!("init-{generation}")));
@@ -181,7 +220,11 @@ impl Engine {
                 repo_id: spec.repo_id,
                 title: spec.title.clone(),
                 cwd: spec.cwd.clone(),
-                model: if settings.model.is_empty() { "default".into() } else { settings.model.clone() },
+                model: if settings.model.is_empty() {
+                    "default".into()
+                } else {
+                    settings.model.clone()
+                },
                 status: SessionStatus::Starting,
                 started_at: now,
                 ended_at: None,
@@ -221,7 +264,10 @@ impl Engine {
         let history = if has_transcript {
             None
         } else {
-            Some(self.db(self.store.transcript(&spec.session_id, TRANSCRIPT_CAP)).unwrap_or_default())
+            Some(
+                self.db(self.store.transcript(&spec.session_id, TRANSCRIPT_CAP))
+                    .unwrap_or_default(),
+            )
         };
         if let Some(h) = history {
             self.mutate(|s| {
@@ -232,7 +278,12 @@ impl Engine {
         self.set_segment(&spec.session_id, "Starting", SegmentState::Running);
         let verb = if spec.resume { "resumed" } else { "started" };
         let refs = self.refs_for(&spec.session_id);
-        self.log(ActivityKind::Session, Level::Info, format!("Session {verb}: {}", spec.title), refs);
+        self.log(
+            ActivityKind::Session,
+            Level::Info,
+            format!("Session {verb}: {}", spec.title),
+            refs,
+        );
         Ok(())
     }
 
@@ -256,7 +307,15 @@ impl Engine {
     }
 
     fn add_entry(&mut self, sid: &str, kind: EntryKind, tool: Option<String>, text: String, is_error: bool) {
-        let mut e = TranscriptEntry { id: 0, session_id: sid.to_string(), at: now_ms(), kind, tool, text, is_error };
+        let mut e = TranscriptEntry {
+            id: 0,
+            session_id: sid.to_string(),
+            at: now_ms(),
+            kind,
+            tool,
+            text,
+            is_error,
+        };
         if let Some(id) = self.db(self.store.add_transcript(&e)) {
             e.id = id;
         }
@@ -272,8 +331,14 @@ impl Engine {
 
     /// Switches the session's current timeline segment (no-op when unchanged).
     fn set_segment(&mut self, sid: &str, label: &str, state: SegmentState) {
-        let Some(live) = self.live.get_mut(sid) else { return };
-        if live.segment.as_ref().is_some_and(|(_, l, st)| l == label && *st == state) {
+        let Some(live) = self.live.get_mut(sid) else {
+            return;
+        };
+        if live
+            .segment
+            .as_ref()
+            .is_some_and(|(_, l, st)| l == label && *st == state)
+        {
             return;
         }
         let previous = live.segment.take();
@@ -282,8 +347,18 @@ impl Engine {
             self.close_segment(id, now, st);
         }
         let task_id = self.state.read().session(sid).and_then(|s| s.task_id);
-        let mut seg = Segment { id: 0, session_id: sid.to_string(), task_id, label: label.to_string(), state, start: now, end: None };
-        let Some(id) = self.db(self.store.insert_segment(&seg)) else { return };
+        let mut seg = Segment {
+            id: 0,
+            session_id: sid.to_string(),
+            task_id,
+            label: label.to_string(),
+            state,
+            start: now,
+            end: None,
+        };
+        let Some(id) = self.db(self.store.insert_segment(&seg)) else {
+            return;
+        };
         seg.id = id;
         self.mutate(|s| s.segments.push(seg));
         if let Some(live) = self.live.get_mut(sid) {
@@ -307,7 +382,9 @@ impl Engine {
         }
         match event {
             ProcessEvent::Message(msg) => self.on_message(sid, msg),
-            ProcessEvent::Unparsed(line) => tracing::debug!(session = sid, "unparsed CLI output: {line}"),
+            ProcessEvent::Unparsed(line) => {
+                tracing::debug!(session = sid, "unparsed CLI output: {line}")
+            }
             ProcessEvent::Stderr(line) => {
                 if let Some(live) = self.live.get_mut(sid) {
                     live.stderr.push_back(line);
@@ -346,21 +423,35 @@ impl Engine {
             Incoming::ToolResults(results) => {
                 for r in results {
                     let tool = self.live.get(sid).and_then(|l| l.tools.get(&r.tool_use_id).cloned());
-                    if let Some((_, Some(cmd))) = &tool {
-                        if is_build_command(cmd) {
-                            let level = if r.is_error { Level::Error } else { Level::Success };
-                            let outcome = if r.is_error { "failed" } else { "passed" };
-                            let refs = self.refs_for(sid);
-                            self.log(ActivityKind::Build, level, format!("`{}` {outcome}", truncate(cmd, 80)), refs);
-                        }
+                    if let Some((_, Some(cmd))) = &tool
+                        && is_build_command(cmd)
+                    {
+                        let level = if r.is_error { Level::Error } else { Level::Success };
+                        let outcome = if r.is_error { "failed" } else { "passed" };
+                        let refs = self.refs_for(sid);
+                        self.log(
+                            ActivityKind::Build,
+                            level,
+                            format!("`{}` {outcome}", truncate(cmd, 80)),
+                            refs,
+                        );
                     }
-                    self.add_entry(sid, EntryKind::ToolResult, tool.map(|t| t.0), truncate(&r.content, TOOL_RESULT_MAX), r.is_error);
+                    self.add_entry(
+                        sid,
+                        EntryKind::ToolResult,
+                        tool.map(|t| t.0),
+                        truncate(&r.content, TOOL_RESULT_MAX),
+                        r.is_error,
+                    );
                 }
             }
             Incoming::Permission(req) => self.on_permission(sid, req),
             Incoming::OtherControlRequest { request_id, subtype } => {
                 if let Some(live) = self.live.get(sid) {
-                    live.proc.send(protocol::control_error(&request_id, &format!("Craft Pilot does not handle `{subtype}` requests")));
+                    live.proc.send(protocol::control_error(
+                        &request_id,
+                        &format!("Craft Pilot does not handle `{subtype}` requests"),
+                    ));
                 }
             }
             Incoming::Result(r) => self.on_result(sid, r),
@@ -389,7 +480,10 @@ impl Engine {
                     let (repo_id, cwd) = {
                         let s = self.state.read();
                         let session = s.session(sid);
-                        (session.and_then(|x| x.repo_id), session.map(|x| x.cwd.clone()).unwrap_or_default())
+                        (
+                            session.and_then(|x| x.repo_id),
+                            session.map(|x| x.cwd.clone()).unwrap_or_default(),
+                        )
                     };
                     let entry = GitAudit {
                         id: 0,
@@ -419,7 +513,11 @@ impl Engine {
         let (task_id, repo_id, title) = {
             let s = self.state.read();
             let session = s.session(sid);
-            (session.and_then(|x| x.task_id), session.and_then(|x| x.repo_id), session.map(|x| x.title.clone()).unwrap_or_default())
+            (
+                session.and_then(|x| x.task_id),
+                session.and_then(|x| x.repo_id),
+                session.map(|x| x.title.clone()).unwrap_or_default(),
+            )
         };
         let kind = match req.tool_name.as_str() {
             "AskUserQuestion" => QuestionKind::Question,
@@ -429,7 +527,12 @@ impl Engine {
         let summary = protocol::summarize_tool(&req.tool_name, &req.input);
         let context = match kind {
             QuestionKind::Question => String::new(),
-            QuestionKind::Plan => req.input.get("plan").and_then(|p| p.as_str()).unwrap_or_default().to_string(),
+            QuestionKind::Plan => req
+                .input
+                .get("plan")
+                .and_then(|p| p.as_str())
+                .unwrap_or_default()
+                .to_string(),
             QuestionKind::Permission => {
                 let pretty = serde_json::to_string_pretty(&req.input).unwrap_or_default();
                 let mut c = req.description.clone().unwrap_or_default();
@@ -458,7 +561,10 @@ impl Engine {
         let Some(id) = self.db(self.store.insert_question(&q)) else {
             // Without a stored question nobody could answer it; reject so the session is not stuck.
             if let Some(live) = self.live.get(sid) {
-                live.proc.send(protocol::deny(&req.request_id, "Craft Pilot could not record this request."));
+                live.proc.send(protocol::deny(
+                    &req.request_id,
+                    "Craft Pilot could not record this request.",
+                ));
             }
             return;
         };
@@ -488,14 +594,24 @@ impl Engine {
     }
 
     pub(crate) fn answer(&mut self, question_id: Id, answer: Answer) {
-        let Some(q) = self.state.read().questions.iter().find(|q| q.id == question_id && q.status == QuestionStatus::Pending).cloned()
+        let Some(q) = self
+            .state
+            .read()
+            .questions
+            .iter()
+            .find(|q| q.id == question_id && q.status == QuestionStatus::Pending)
+            .cloned()
         else {
             return;
         };
         let line = match &answer {
             Answer::Allow => protocol::allow(&q.request_id, q.input.clone()),
             Answer::Deny(msg) => {
-                let msg = if msg.trim().is_empty() { "The developer declined this action." } else { msg.trim() };
+                let msg = if msg.trim().is_empty() {
+                    "The developer declined this action."
+                } else {
+                    msg.trim()
+                };
                 protocol::deny(&q.request_id, msg)
             }
             Answer::Choices(pairs) => protocol::allow(&q.request_id, protocol::with_answers(&q.input, pairs)),
@@ -508,14 +624,23 @@ impl Engine {
         let now = now_ms();
         let Some(all_answered) = delivered else {
             self.resolve_question(q.id, QuestionStatus::Expired, None, now);
-            self.log(ActivityKind::Question, Level::Warning, "That session has ended; the answer could not be delivered", Refs::default());
+            self.log(
+                ActivityKind::Question,
+                Level::Warning,
+                "That session has ended; the answer could not be delivered",
+                Refs::default(),
+            );
             return;
         };
         let text = match &answer {
             Answer::Allow => "Allowed".to_string(),
             Answer::Deny(m) if m.trim().is_empty() => "Denied".to_string(),
             Answer::Deny(m) => format!("Denied: {}", m.trim()),
-            Answer::Choices(pairs) => pairs.iter().map(|(q, a)| format!("{q} → {a}")).collect::<Vec<_>>().join("\n"),
+            Answer::Choices(pairs) => pairs
+                .iter()
+                .map(|(q, a)| format!("{q} → {a}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
         };
         self.resolve_question(q.id, QuestionStatus::Answered, Some(text.clone()), now);
         if all_answered {
@@ -526,7 +651,12 @@ impl Engine {
             }
         }
         let refs = self.refs_for(&q.session_id);
-        self.log(ActivityKind::Decision, Level::Info, format!("{}: {}", q.kind, truncate(&text, 140)), refs);
+        self.log(
+            ActivityKind::Decision,
+            Level::Info,
+            format!("{}: {}", q.kind, truncate(&text, 140)),
+            refs,
+        );
     }
 
     fn resolve_question(&mut self, id: Id, status: QuestionStatus, answer: Option<String>, at: Millis) {
@@ -543,12 +673,18 @@ impl Engine {
     }
 
     fn on_result(&mut self, sid: &str, r: TurnResult) {
-        let Some(live) = self.live.get_mut(sid) else { return };
+        let Some(live) = self.live.get_mut(sid) else {
+            return;
+        };
         live.unanswered = live.unanswered.saturating_sub(1);
         live.turn_ok = Some(!r.is_error);
         live.last_result = r.result.clone();
-        let (cost, tin, tout, turns) =
-            (live.base_cost + r.total_cost_usd, live.base_in + r.input_tokens, live.base_out + r.output_tokens, live.base_turns + r.num_turns);
+        let (cost, tin, tout, turns) = (
+            live.base_cost + r.total_cost_usd,
+            live.base_in + r.input_tokens,
+            live.base_out + r.output_tokens,
+            live.base_turns + r.num_turns,
+        );
         if live.unanswered == 0 && live.pending.is_empty() {
             // One turn per process: EOF lets the CLI exit cleanly; follow-ups resume the session.
             live.proc.close_stdin();
@@ -566,40 +702,78 @@ impl Engine {
             _ => "Turn finished".into(),
         };
         self.add_entry(sid, EntryKind::Result, None, text, r.is_error);
-        if let Some(tid) = session.and_then(|s| s.task_id) {
-            if let Some(result) = r.result.filter(|t| !t.trim().is_empty()) {
-                self.update_task(tid, |t| t.result = Some(result));
-            }
+        if let Some(tid) = session.and_then(|s| s.task_id)
+            && let Some(result) = r.result.filter(|t| !t.trim().is_empty())
+        {
+            self.update_task(tid, |t| t.result = Some(result));
         }
     }
 
     fn on_exit(&mut self, sid: &str, code: Option<i32>) {
-        let Some(live) = self.live.remove(sid) else { return };
+        let Some(live) = self.live.remove(sid) else {
+            return;
+        };
         let now = now_ms();
         let pending: Vec<Id> = live.pending.values().copied().collect();
         for qid in pending {
             self.resolve_question(qid, QuestionStatus::Expired, None, now);
         }
-        let stderr = live.stderr.iter().rev().take(6).rev().cloned().collect::<Vec<_>>().join("\n");
+        let stderr = live
+            .stderr
+            .iter()
+            .rev()
+            .take(6)
+            .rev()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
         let (status, seg_state, task_status, error) = match (live.stop, live.turn_ok) {
-            (Some(StopReason::Pause | StopReason::User), _) => (SessionStatus::Stopped, SegmentState::Paused, TaskStatus::Paused, None),
-            (Some(StopReason::Cancel), _) => (SessionStatus::Stopped, SegmentState::Paused, TaskStatus::Cancelled, None),
-            (Some(StopReason::TimeLimit), _) => {
-                (SessionStatus::Failed, SegmentState::Failed, TaskStatus::Failed, Some("Session exceeded the configured time limit".to_string()))
+            (Some(StopReason::Pause | StopReason::User), _) => {
+                (SessionStatus::Stopped, SegmentState::Paused, TaskStatus::Paused, None)
             }
-            (None, Some(true)) => (SessionStatus::Ended, SegmentState::Completed, TaskStatus::Completed, None),
+            (Some(StopReason::Cancel), _) => (
+                SessionStatus::Stopped,
+                SegmentState::Paused,
+                TaskStatus::Cancelled,
+                None,
+            ),
+            (Some(StopReason::TimeLimit), _) => (
+                SessionStatus::Failed,
+                SegmentState::Failed,
+                TaskStatus::Failed,
+                Some("Session exceeded the configured time limit".to_string()),
+            ),
+            (None, Some(true)) => (
+                SessionStatus::Ended,
+                SegmentState::Completed,
+                TaskStatus::Completed,
+                None,
+            ),
             (None, Some(false)) => (
                 SessionStatus::Failed,
                 SegmentState::Failed,
                 TaskStatus::Failed,
-                Some(live.last_result.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| "The turn ended with an error".into())),
+                Some(
+                    live.last_result
+                        .clone()
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| "The turn ended with an error".into()),
+                ),
             ),
             (None, None) => {
-                let mut msg = format!("Claude Code exited before finishing (exit code {})", code.map_or("unknown".into(), |c| c.to_string()));
+                let mut msg = format!(
+                    "Claude Code exited before finishing (exit code {})",
+                    code.map_or("unknown".into(), |c| c.to_string())
+                );
                 if !stderr.is_empty() {
                     msg.push_str(&format!(":\n{stderr}"));
                 }
-                (SessionStatus::Failed, SegmentState::Failed, TaskStatus::Failed, Some(msg))
+                (
+                    SessionStatus::Failed,
+                    SegmentState::Failed,
+                    TaskStatus::Failed,
+                    Some(msg),
+                )
             }
         };
         if let Some((id, _, _)) = live.segment {
@@ -623,7 +797,10 @@ impl Engine {
 
         // Only a session that currently owns its task decides the task's outcome; follow-up
         // conversations on a finished task leave it alone.
-        let owns_task = session.task_id.and_then(|tid| self.state.read().task(Some(tid)).map(|t| t.status.is_active())).unwrap_or(false);
+        let owns_task = session
+            .task_id
+            .and_then(|tid| self.state.read().task(Some(tid)).map(|t| t.status.is_active()))
+            .unwrap_or(false);
         if let (true, Some(tid)) = (owns_task, session.task_id) {
             let note = error.clone().unwrap_or_else(|| status.label().to_string());
             self.set_task_status(tid, task_status, &truncate(&note, 300));
@@ -633,26 +810,44 @@ impl Engine {
         }
         match status {
             SessionStatus::Ended => {
-                self.log(ActivityKind::Session, Level::Success, format!("Session finished: {}", session.title), refs);
+                self.log(
+                    ActivityKind::Session,
+                    Level::Success,
+                    format!("Session finished: {}", session.title),
+                    refs,
+                );
                 if session.task_id.is_some() {
                     self.notify("Task finished", &session.title);
                 }
             }
             SessionStatus::Failed => {
                 let e = error.unwrap_or_default();
-                self.log(ActivityKind::Session, Level::Error, format!("Session failed: {} — {}", session.title, truncate(&e, 200)), refs);
+                self.log(
+                    ActivityKind::Session,
+                    Level::Error,
+                    format!("Session failed: {} — {}", session.title, truncate(&e, 200)),
+                    refs,
+                );
                 self.notify("Session failed", &format!("{}: {}", session.title, truncate(&e, 120)));
             }
-            _ => self.log(ActivityKind::Session, Level::Info, format!("Session stopped: {}", session.title), refs),
+            _ => self.log(
+                ActivityKind::Session,
+                Level::Info,
+                format!("Session stopped: {}", session.title),
+                refs,
+            ),
         }
         self.schedule();
     }
 
     /// Stops a live session gracefully (interrupt + EOF), killing it if it has not exited after 5 s.
     pub(crate) fn stop_session(&mut self, sid: &str, reason: StopReason) {
-        let Some(live) = self.live.get_mut(sid) else { return };
+        let Some(live) = self.live.get_mut(sid) else {
+            return;
+        };
         live.stop = Some(reason);
-        live.proc.send(protocol::interrupt(&format!("stop-{}", live.generation)));
+        live.proc
+            .send(protocol::interrupt(&format!("stop-{}", live.generation)));
         live.proc.close_stdin();
         let (generation, tx, session) = (live.generation, self.tx.clone(), sid.to_string());
         tokio::spawn(async move {
@@ -676,11 +871,18 @@ impl Engine {
                 live.unanswered += 1;
                 self.add_entry(sid, EntryKind::User, None, text, false);
             } else {
-                self.log(ActivityKind::Session, Level::Warning, "That session is finishing its turn; send again in a moment", Refs::default());
+                self.log(
+                    ActivityKind::Session,
+                    Level::Warning,
+                    "That session is finishing its turn; send again in a moment",
+                    Refs::default(),
+                );
             }
             return;
         }
-        let Some(session) = self.state.read().session(sid).cloned() else { return };
+        let Some(session) = self.state.read().session(sid).cloned() else {
+            return;
+        };
         let spec = LaunchSpec {
             session_id: session.id.clone(),
             resume: true,
@@ -693,15 +895,31 @@ impl Engine {
             branch: None,
         };
         if let Err(e) = self.launch(spec) {
-            self.log(ActivityKind::Error, Level::Error, format!("Could not resume {}: {e}", session.title), Refs::default());
+            self.log(
+                ActivityKind::Error,
+                Level::Error,
+                format!("Could not resume {}: {e}", session.title),
+                Refs::default(),
+            );
         }
     }
 
-    pub(crate) fn start_adhoc_session(&mut self, repo_id: Option<Id>, title: String, prompt_text: String, workflow: Option<String>, use_worktree: bool) {
+    pub(crate) fn start_adhoc_session(
+        &mut self,
+        repo_id: Option<Id>,
+        title: String,
+        prompt_text: String,
+        workflow: Option<String>,
+        use_worktree: bool,
+    ) {
         if prompt_text.trim().is_empty() {
             return;
         }
-        let title = if title.trim().is_empty() { truncate(prompt_text.lines().next().unwrap_or("Session"), 60) } else { title };
+        let title = if title.trim().is_empty() {
+            truncate(prompt_text.lines().next().unwrap_or("Session"), 60)
+        } else {
+            title
+        };
         // A worktree-backed ad-hoc session is just an approved task, so it gets the same isolation.
         if use_worktree && repo_id.is_some() {
             let id = self.create_task(crate::NewTask {
@@ -718,7 +936,12 @@ impl Engine {
             });
             if let Some(id) = id {
                 // Explicit "start now": jump the queue even when all slots are busy.
-                if self.state.read().task(Some(id)).is_some_and(|t| t.status == TaskStatus::Queued) {
+                if self
+                    .state
+                    .read()
+                    .task(Some(id))
+                    .is_some_and(|t| t.status == TaskStatus::Queued)
+                {
                     self.launch_task(id);
                 }
             }
@@ -740,7 +963,12 @@ impl Engine {
             branch: None,
         };
         if let Err(e) = self.launch(spec) {
-            self.log(ActivityKind::Error, Level::Error, format!("Could not start session: {e}"), Refs::default());
+            self.log(
+                ActivityKind::Error,
+                Level::Error,
+                format!("Could not start session: {e}"),
+                Refs::default(),
+            );
         }
     }
 
@@ -753,9 +981,15 @@ impl Engine {
         {
             let s = self.state.read();
             for (sid, live) in &self.live {
-                let Some(session) = s.session(sid) else { continue };
+                let Some(session) = s.session(sid) else {
+                    continue;
+                };
                 let stall_ms = settings.stall_minutes as i64 * 60_000;
-                if stall_ms > 0 && session.status == SessionStatus::Working && now - session.last_activity > stall_ms && !s.stalled.contains(sid) {
+                if stall_ms > 0
+                    && session.status == SessionStatus::Working
+                    && now - session.last_activity > stall_ms
+                    && !s.stalled.contains(sid)
+                {
                     newly_stalled.push((sid.clone(), session.title.clone()));
                 }
                 let limit_ms = settings.max_session_minutes as i64 * 60_000;
@@ -767,7 +1001,10 @@ impl Engine {
         for (sid, title) in newly_stalled {
             self.mutate(|s| s.stalled.insert(sid.clone()));
             let refs = self.refs_for(&sid);
-            let msg = format!("{title} has produced no output for {} min — it may be stalled", settings.stall_minutes);
+            let msg = format!(
+                "{title} has produced no output for {} min — it may be stalled",
+                settings.stall_minutes
+            );
             self.log(ActivityKind::Session, Level::Warning, msg.clone(), refs);
             self.notify("Session may be stalled", &msg);
         }
@@ -778,7 +1015,9 @@ impl Engine {
 }
 
 fn dirs_home() -> String {
-    std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into())
+    std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_else(|_| ".".into())
 }
 
 #[cfg(test)]
@@ -795,6 +1034,12 @@ mod tests {
     #[test]
     fn git_guard_is_valid_json() {
         let v: serde_json::Value = serde_json::from_str(GIT_GUARD).unwrap();
-        assert!(v["permissions"]["deny"].as_array().unwrap().iter().any(|r| r == "Bash(gh pr merge:*)"));
+        assert!(
+            v["permissions"]["deny"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r == "Bash(gh pr merge:*)")
+        );
     }
 }

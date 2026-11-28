@@ -165,11 +165,23 @@ const WORKFLOWS: &[(&str, &str, &str)] = &[
     ("issue-triage", "Issue triage", "Assess, label and plan GitHub issues."),
     ("bug-fix", "Bug fix", "Reproduce and fix a reported defect."),
     ("feature", "Feature implementation", "Implement new functionality."),
-    ("pr-review", "PR review", "Review a pull request and summarise findings."),
-    ("security-review", "Defensive security review", "Review code for vulnerabilities and hardening gaps."),
+    (
+        "pr-review",
+        "PR review",
+        "Review a pull request and summarise findings.",
+    ),
+    (
+        "security-review",
+        "Defensive security review",
+        "Review code for vulnerabilities and hardening gaps.",
+    ),
     ("testing", "Testing", "Add or repair automated tests."),
     ("documentation", "Documentation", "Write or update documentation."),
-    ("maintenance", "Code maintenance", "Refactors, dependency updates and cleanup."),
+    (
+        "maintenance",
+        "Code maintenance",
+        "Refactors, dependency updates and cleanup.",
+    ),
 ];
 
 const GIT_SAFETY: &str = "\

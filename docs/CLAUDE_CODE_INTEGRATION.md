@@ -1,0 +1,97 @@
+# Claude Code integration
+
+How Craft Pilot drives the locally installed Claude Code CLI, and why. Verified against Claude Code
+2.1.331 on Windows 11 (November 2026).
+
+## Interface choice
+
+Claude Code offers three ways to run it:
+
+| Mode | How | Fit for Craft Pilot |
+| --- | --- | --- |
+| Interactive TUI | `claude` in a terminal | No: needs a terminal, can't be parsed reliably. |
+| One-shot print | `claude -p "prompt" --output-format json` | Partly: no way to answer permission prompts mid-run. |
+| **Streaming SDK host** | `claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio` | **Yes.** It is the interface the Agent SDK uses. |
+
+Craft Pilot uses the streaming host mode. Each session is one child process with these flags:
+
+```
+claude -p --input-format stream-json --output-format stream-json --verbose
+       --permission-prompt-tool stdio
+       --session-id <uuid> | --resume <uuid>
+       [--model <m>] [--permission-mode <mode>] [--effort <level>]
+       --append-system-prompt-file <session dir>/instructions.md
+       --settings <session dir>/settings.json
+       [--max-budget-usd <n>]
+```
+
+No separate model API key is needed: the CLI uses whatever authentication Claude Code already has.
+
+## Protocol (newline-delimited JSON)
+
+**Host → CLI (stdin)**
+
+- `{"type":"user","message":{"role":"user","content":"..."}}`: a user turn.
+- `{"type":"control_request","request_id":"…","request":{"subtype":"initialize"}}`: handshake.
+- `{"type":"control_request","request_id":"…","request":{"subtype":"interrupt"}}`: stop the current turn.
+- `{"type":"control_response","response":{"subtype":"success","request_id":"…","response":{"behavior":"allow","updatedInput":{…}}}}`: approve a tool call.
+- `… "response":{"behavior":"deny","message":"…"}`: reject a tool call; Claude sees the message as the reason.
+
+**CLI → host (stdout)**
+
+- `system/init`: session id, model, cwd, tools.
+- `assistant`: content blocks `text`, `thinking`, `tool_use` (with `parent_tool_use_id` for subagents).
+- `user`: `tool_result` blocks.
+- `result`: end of turn with `subtype`, `is_error`, `result` text, `total_cost_usd`
+  (cumulative for the process), `usage`, `num_turns`.
+- `control_request` with `subtype: "can_use_tool"`: a **permission prompt**. It carries
+  `tool_name`, `input`, `tool_use_id`, an optional `description`, and `permission_suggestions`.
+- `system/permission_denied`: a tool call blocked by a deny rule.
+- Other control requests (`hook_callback`, …) must still be answered; Craft Pilot replies with an error.
+
+## Questions, permissions and plans
+
+Everything that needs the developer arrives as `can_use_tool`, which is how the Inbox works
+without bypassing Claude Code's permission system:
+
+| tool_name | Inbox kind | Answer |
+| --- | --- | --- |
+| `AskUserQuestion` | Question | `allow` with `updatedInput.answers = { "<question>": "<answer>" }` |
+| `ExitPlanMode` | Plan approval | `allow` to approve, `deny` + feedback to request changes |
+| anything else | Permission | `allow` (original input) or `deny` + guidance |
+
+Claude Code's own rules still apply first. Allow rules, the permission mode and managed settings
+decide what is asked at all; only real prompts reach the host. This was verified with a live probe:
+a `deny` rule blocked `gh pr merge` without asking, and an `ask` rule routed `git push --force` to
+the host with `decision_reason_type: "rule"`.
+
+## Git guard
+
+Every session gets a `--settings` file:
+
+- **deny** `gh pr merge` and pushes to `main`/`master`. Merging is the developer's decision, made in the app.
+- **ask** for destructive git operations: force push, `reset --hard`, `clean`, `branch -D`,
+  `restore`, `rebase`, `merge`, `stash drop/clear`, `worktree remove`. These land in the Inbox.
+
+Together with isolated worktrees on `cp/…` branches, this enforces the default git rules.
+
+## Session lifecycle
+
+1. The engine creates (or reuses) the task's worktree, composes rules into `instructions.md`, and
+   writes `settings.json`.
+2. It spawns the CLI below normal priority, without a console window, inside a kill-on-close
+   Job Object, then sends `initialize` and the first user message.
+3. Stream events update the transcript, the timeline segments, costs, the Inbox and the git audit.
+4. After a turn's `result`, with no pending input, the host closes stdin and the CLI exits cleanly.
+   Follow-up messages restart it with `--resume <session id>`, so conversations persist without
+   holding a process (and a concurrency slot) open while idle.
+5. Stop and pause send `interrupt`, close stdin, and kill after 5 s if needed. The conversation stays
+   resumable.
+
+## Notes and limits
+
+- `--system-prompt-snapshot` (on by default) means a resumed session keeps the rules it started
+  with. Craft Pilot records those rule versions per session.
+- `total_cost_usd` and `usage` in `result` are per process, so Craft Pilot adds them to the
+  session's earlier totals when a session is resumed.
+- `claude.exe` is a native executable on Windows; for an unusual install, set the CLI path in Settings.

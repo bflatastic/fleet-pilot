@@ -157,7 +157,11 @@ impl ClaudeProcess {
             sink(ProcessEvent::Exited(status.ok().and_then(|s| s.code())));
         });
 
-        Ok(Self { stdin: Some(stdin_tx), kill: Some(kill_tx), pid })
+        Ok(Self {
+            stdin: Some(stdin_tx),
+            kill: Some(kill_tx),
+            pid,
+        })
     }
 
     /// Sends one JSON line. Returns false when stdin is closed.

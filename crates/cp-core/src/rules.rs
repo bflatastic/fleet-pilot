@@ -56,7 +56,12 @@ pub fn applicable<'a>(rules: &'a [Rule], repo_id: Option<Id>, workflow: Option<&
         RuleScope::Repo => 1,
         RuleScope::Workflow => 2,
     };
-    out.sort_by(|a, b| rank(a.scope).cmp(&rank(b.scope)).then(a.position.cmp(&b.position)).then(a.id.cmp(&b.id)));
+    out.sort_by(|a, b| {
+        rank(a.scope)
+            .cmp(&rank(b.scope))
+            .then(a.position.cmp(&b.position))
+            .then(a.id.cmp(&b.id))
+    });
     out
 }
 
@@ -74,12 +79,20 @@ pub fn compose(rules: &[&Rule], vars: &Vars) -> Composed {
             let heading = match rule.scope {
                 RuleScope::Global => "Global rules".to_string(),
                 RuleScope::Repo => "Repository rules".to_string(),
-                RuleScope::Workflow => format!("Workflow: {}", rule.workflow.as_deref().unwrap_or_default()),
+                RuleScope::Workflow => {
+                    format!("Workflow: {}", rule.workflow.as_deref().unwrap_or_default())
+                }
             };
             composed.text.push_str(&format!("\n## {heading}\n"));
         }
-        composed.text.push_str(&format!("\n### {}\n\n{}\n", rule.name, render(rule.body.trim(), vars)));
-        composed.used.push(RuleRef { rule_id: rule.id, version: rule.version, name: rule.name.clone() });
+        composed
+            .text
+            .push_str(&format!("\n### {}\n\n{}\n", rule.name, render(rule.body.trim(), vars)));
+        composed.used.push(RuleRef {
+            rule_id: rule.id,
+            version: rule.version,
+            name: rule.name.clone(),
+        });
     }
     composed
 }
@@ -119,7 +132,10 @@ mod tests {
             rule(4, RuleScope::Global, None, None, "g"),
             rule(5, RuleScope::Global, None, None, "   "),
         ];
-        let ids: Vec<Id> = applicable(&rules, Some(5), Some("bug-fix")).iter().map(|r| r.id).collect();
+        let ids: Vec<Id> = applicable(&rules, Some(5), Some("bug-fix"))
+            .iter()
+            .map(|r| r.id)
+            .collect();
         assert_eq!(ids, vec![4, 2, 1]);
         let ids: Vec<Id> = applicable(&rules, None, None).iter().map(|r| r.id).collect();
         assert_eq!(ids, vec![4]);
@@ -127,13 +143,20 @@ mod tests {
 
     #[test]
     fn compose_records_versions() {
-        let rules = vec![rule(4, RuleScope::Global, None, None, "Hello {{repo}}")];
+        let rules = [rule(4, RuleScope::Global, None, None, "Hello {{repo}}")];
         let refs: Vec<&Rule> = rules.iter().collect();
         let vars: Vars = [("repo".to_string(), "x".to_string())].into();
         let c = compose(&refs, &vars);
         assert!(c.text.contains("## Global rules"));
         assert!(c.text.contains("Hello x"));
-        assert_eq!(c.used, vec![RuleRef { rule_id: 4, version: 2, name: "r4".into() }]);
+        assert_eq!(
+            c.used,
+            vec![RuleRef {
+                rule_id: 4,
+                version: 2,
+                name: "r4".into()
+            }]
+        );
         assert_eq!(compose(&[], &vars), Composed::default());
     }
 }

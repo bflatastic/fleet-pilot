@@ -315,7 +315,11 @@ impl Question {
         };
         list.iter()
             .map(|q| Choice {
-                question: q.get("question").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+                question: q
+                    .get("question")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
                 header: q.get("header").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
                 multi_select: q.get("multiSelect").and_then(|v| v.as_bool()).unwrap_or(false),
                 options: q

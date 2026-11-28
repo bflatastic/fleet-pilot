@@ -110,7 +110,14 @@ mod tests {
             (5, Some(4), 5.0, 5),
         ];
         let s = tree_stat(&procs, 1);
-        assert_eq!(s, ProcStat { cpu: 6.0, memory: 60, processes: 3 });
+        assert_eq!(
+            s,
+            ProcStat {
+                cpu: 6.0,
+                memory: 60,
+                processes: 3
+            }
+        );
         assert_eq!(tree_stat(&procs, 99), ProcStat::default());
     }
 
@@ -125,6 +132,9 @@ mod tests {
         let mut m = Monitor::new().unwrap();
         let s = m.sample(&[std::process::id()]);
         assert!(s.mem_total > 0);
-        assert_eq!(s.per_root.get(&std::process::id()).map(|p| p.processes >= 1), Some(true));
+        assert_eq!(
+            s.per_root.get(&std::process::id()).map(|p| p.processes >= 1),
+            Some(true)
+        );
     }
 }

@@ -160,18 +160,33 @@ impl Store {
     // ----- projects & repos -------------------------------------------------------------
 
     pub fn projects(&self) -> Result<Vec<Project>> {
-        self.query("SELECT id, name, created_at FROM projects ORDER BY name COLLATE NOCASE", [], |r| {
-            Ok(Project { id: r.get(0)?, name: r.get(1)?, created_at: r.get(2)? })
-        })
+        self.query(
+            "SELECT id, name, created_at FROM projects ORDER BY name COLLATE NOCASE",
+            [],
+            |r| {
+                Ok(Project {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    created_at: r.get(2)?,
+                })
+            },
+        )
     }
 
     pub fn insert_project(&self, name: &str) -> Result<Project> {
         let now = now_ms();
         let id = self.with(|c| {
-            c.execute("INSERT INTO projects(name, created_at) VALUES (?1, ?2)", params![name, now])?;
+            c.execute(
+                "INSERT INTO projects(name, created_at) VALUES (?1, ?2)",
+                params![name, now],
+            )?;
             Ok(c.last_insert_rowid())
         })?;
-        Ok(Project { id, name: name.into(), created_at: now })
+        Ok(Project {
+            id,
+            name: name.into(),
+            created_at: now,
+        })
     }
 
     pub fn delete_project(&self, id: Id) -> Result<()> {
@@ -266,7 +281,13 @@ impl Store {
             )?;
             Ok(c.last_insert_rowid())
         })?;
-        Ok(TaskEvent { id, task_id, at, status, note: note.into() })
+        Ok(TaskEvent {
+            id,
+            task_id,
+            at,
+            status,
+            note: note.into(),
+        })
     }
 
     pub fn task_events(&self, task_id: Id) -> Result<Vec<TaskEvent>> {
@@ -286,18 +307,28 @@ impl Store {
     }
 
     pub fn deps(&self) -> Result<Vec<(Id, Id)>> {
-        self.query("SELECT task_id, depends_on FROM task_deps", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        self.query("SELECT task_id, depends_on FROM task_deps", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
     }
 
     pub fn add_dep(&self, task: Id, depends_on: Id) -> Result<()> {
         self.with(|c| {
-            c.execute("INSERT OR IGNORE INTO task_deps(task_id, depends_on) VALUES (?1, ?2)", [task, depends_on]).map(drop)
+            c.execute(
+                "INSERT OR IGNORE INTO task_deps(task_id, depends_on) VALUES (?1, ?2)",
+                [task, depends_on],
+            )
+            .map(drop)
         })
     }
 
     pub fn remove_dep(&self, task: Id, depends_on: Id) -> Result<()> {
         self.with(|c| {
-            c.execute("DELETE FROM task_deps WHERE task_id = ?1 AND depends_on = ?2", [task, depends_on]).map(drop)
+            c.execute(
+                "DELETE FROM task_deps WHERE task_id = ?1 AND depends_on = ?2",
+                [task, depends_on],
+            )
+            .map(drop)
         })
     }
 
@@ -393,7 +424,11 @@ impl Store {
 
     pub fn close_segment(&self, id: Id, end: Millis, state: SegmentState) -> Result<()> {
         self.with(|c| {
-            c.execute("UPDATE segments SET end = ?2, state = ?3 WHERE id = ?1", params![id, end, state.as_str()]).map(drop)
+            c.execute(
+                "UPDATE segments SET end = ?2, state = ?3 WHERE id = ?1",
+                params![id, end, state.as_str()],
+            )
+            .map(drop)
         })
     }
 
@@ -447,9 +482,17 @@ impl Store {
     // ----- rules & workflows ------------------------------------------------------------
 
     pub fn workflows(&self) -> Result<Vec<Workflow>> {
-        self.query("SELECT key, name, description FROM workflows ORDER BY position, name", [], |r| {
-            Ok(Workflow { key: r.get(0)?, name: r.get(1)?, description: r.get(2)? })
-        })
+        self.query(
+            "SELECT key, name, description FROM workflows ORDER BY position, name",
+            [],
+            |r| {
+                Ok(Workflow {
+                    key: r.get(0)?,
+                    name: r.get(1)?,
+                    description: r.get(2)?,
+                })
+            },
+        )
     }
 
     pub fn upsert_workflow(&self, w: &Workflow) -> Result<()> {
@@ -464,17 +507,30 @@ impl Store {
     }
 
     pub fn rules(&self) -> Result<Vec<Rule>> {
-        self.query(&format!("SELECT {RULE_COLS} FROM rules ORDER BY position, id"), [], rule_row)
+        self.query(
+            &format!("SELECT {RULE_COLS} FROM rules ORDER BY position, id"),
+            [],
+            rule_row,
+        )
     }
 
     pub fn rule(&self, id: Id) -> Result<Option<Rule>> {
         self.with(|c| {
-            c.query_row(&format!("SELECT {RULE_COLS} FROM rules WHERE id = ?1"), [id], rule_row).optional()
+            c.query_row(&format!("SELECT {RULE_COLS} FROM rules WHERE id = ?1"), [id], rule_row)
+                .optional()
         })
     }
 
     /// Creates a rule with version 1.
-    pub fn insert_rule(&self, scope: RuleScope, repo_id: Option<Id>, workflow: Option<&str>, name: &str, body: &str, note: &str) -> Result<Rule> {
+    pub fn insert_rule(
+        &self,
+        scope: RuleScope,
+        repo_id: Option<Id>,
+        workflow: Option<&str>,
+        name: &str,
+        body: &str,
+        note: &str,
+    ) -> Result<Rule> {
         let now = now_ms();
         let id = self.with(|c| {
             let tx = c.unchecked_transaction()?;
@@ -500,23 +556,32 @@ impl Store {
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
             let (version, current): (i64, String) =
-                tx.query_row("SELECT version, body FROM rules WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                tx.query_row("SELECT version, body FROM rules WHERE id = ?1", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?;
             if current != body {
                 let next = version + 1;
                 tx.execute(
                     "INSERT INTO rule_versions(rule_id, version, body, note, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![id, next, body, note, now],
                 )?;
-                tx.execute("UPDATE rules SET version = ?2, body = ?3, updated_at = ?4 WHERE id = ?1", params![id, next, body, now])?;
+                tx.execute(
+                    "UPDATE rules SET version = ?2, body = ?3, updated_at = ?4 WHERE id = ?1",
+                    params![id, next, body, now],
+                )?;
             }
             tx.commit()
         })?;
-        Ok(self.rule(id)?.context("rule not found")?)
+        self.rule(id)?.context("rule not found")
     }
 
     pub fn update_rule_meta(&self, id: Id, name: &str, enabled: bool) -> Result<()> {
         self.with(|c| {
-            c.execute("UPDATE rules SET name = ?2, enabled = ?3 WHERE id = ?1", params![id, name, enabled]).map(drop)
+            c.execute(
+                "UPDATE rules SET name = ?2, enabled = ?3 WHERE id = ?1",
+                params![id, name, enabled],
+            )
+            .map(drop)
         })
     }
 
@@ -587,7 +652,8 @@ impl Store {
 
     pub fn settings(&self) -> Result<Settings> {
         let raw: Option<String> = self.with(|c| {
-            c.query_row("SELECT value FROM kv WHERE key = 'settings'", [], |r| r.get(0)).optional()
+            c.query_row("SELECT value FROM kv WHERE key = 'settings'", [], |r| r.get(0))
+                .optional()
         })?;
         Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
     }
@@ -612,9 +678,16 @@ mod tests {
         assert!(wfs.iter().any(|w| w.key == "pr-review"));
         assert!(wfs.iter().any(|w| w.key == "security-review"));
         let rules = s.rules().unwrap();
-        assert!(rules.iter().any(|r| r.scope == RuleScope::Global && r.body.contains("main")));
+        assert!(
+            rules
+                .iter()
+                .any(|r| r.scope == RuleScope::Global && r.body.contains("main"))
+        );
         // One (empty) template rule per workflow, so each has a place to put directives.
-        assert_eq!(rules.iter().filter(|r| r.scope == RuleScope::Workflow).count(), wfs.len());
+        assert_eq!(
+            rules.iter().filter(|r| r.scope == RuleScope::Workflow).count(),
+            wfs.len()
+        );
     }
 
     #[test]
@@ -643,7 +716,9 @@ mod tests {
     #[test]
     fn rule_versions_only_on_change() {
         let s = Store::open_in_memory().unwrap();
-        let r = s.insert_rule(RuleScope::Global, None, None, "Style", "v1", "created").unwrap();
+        let r = s
+            .insert_rule(RuleScope::Global, None, None, "Style", "v1", "created")
+            .unwrap();
         assert_eq!(r.version, 1);
         let r = s.save_rule_body(r.id, "v1", "noop").unwrap();
         assert_eq!(r.version, 1);
@@ -673,12 +748,20 @@ mod tests {
             output_tokens: 2,
             turns: 1,
             instructions: String::new(),
-            rules_used: vec![RuleRef { rule_id: 1, version: 3, name: "x".into() }],
+            rules_used: vec![RuleRef {
+                rule_id: 1,
+                version: 3,
+                name: "x".into(),
+            }],
             pid: Some(42),
             error: None,
         };
         s.upsert_session(&sess).unwrap();
-        s.upsert_session(&Session { cost_usd: 1.0, ..sess.clone() }).unwrap();
+        s.upsert_session(&Session {
+            cost_usd: 1.0,
+            ..sess.clone()
+        })
+        .unwrap();
         assert_eq!(s.recover_after_restart().unwrap(), 1);
         let loaded = &s.sessions(10).unwrap()[0];
         assert_eq!(loaded.status, SessionStatus::Stopped);
@@ -690,8 +773,10 @@ mod tests {
     fn settings_persist() {
         let s = Store::open_in_memory().unwrap();
         assert_eq!(s.settings().unwrap(), Settings::default());
-        let mut st = Settings::default();
-        st.max_concurrent = 4;
+        let st = Settings {
+            max_concurrent: 4,
+            ..Default::default()
+        };
         s.save_settings(&st).unwrap();
         assert_eq!(s.settings().unwrap().max_concurrent, 4);
     }

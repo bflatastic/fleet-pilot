@@ -59,7 +59,11 @@ impl Resources {
     pub const HISTORY: usize = 180;
 
     pub fn mem_fraction(&self) -> f32 {
-        if self.mem_total == 0 { 0.0 } else { self.mem_used as f32 / self.mem_total as f32 }
+        if self.mem_total == 0 {
+            0.0
+        } else {
+            self.mem_used as f32 / self.mem_total as f32
+        }
     }
 }
 
@@ -120,7 +124,11 @@ impl AppState {
         self.questions.iter().filter(|q| q.status == QuestionStatus::Pending)
     }
     pub fn workflow_name<'a>(&'a self, key: &'a str) -> &'a str {
-        self.workflows.iter().find(|w| w.key == key).map(|w| w.name.as_str()).unwrap_or(key)
+        self.workflows
+            .iter()
+            .find(|w| w.key == key)
+            .map(|w| w.name.as_str())
+            .unwrap_or(key)
     }
     /// Tasks in queue order (priority, then manual position).
     pub fn queue(&self) -> Vec<&Task> {
@@ -129,6 +137,8 @@ impl AppState {
         v
     }
     pub fn tasks_for_source(&self, repo_id: Id, number: i64) -> impl Iterator<Item = &Task> {
-        self.tasks.iter().filter(move |t| t.repo_id == Some(repo_id) && t.source_number == Some(number))
+        self.tasks
+            .iter()
+            .filter(move |t| t.repo_id == Some(repo_id) && t.source_number == Some(number))
     }
 }
