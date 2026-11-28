@@ -318,7 +318,8 @@ export function SplitView({ id, list, detail }: { id: string; list: ReactNode; d
           <div
             className="group flex w-4 shrink-0 cursor-col-resize justify-center"
             onPointerDown={(e) => {
-              drag.current = { x: e.clientX, w: width }
+              // Start from the width on screen: the half-page floor can make it wider than the saved width.
+              drag.current = { x: e.clientX, w: (e.currentTarget.nextElementSibling as HTMLElement).offsetWidth }
               document.body.style.cursor = 'col-resize'
             }}
             onDoubleClick={() => setWidth(520)}
@@ -326,7 +327,7 @@ export function SplitView({ id, list, detail }: { id: string; list: ReactNode; d
           >
             <span className="h-full w-0.5 rounded-full transition-colors group-hover:bg-primary/50" />
           </div>
-          <aside className="surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in" style={{ width }}>
+          <aside className="surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in" style={{ width: `max(${width}px, 50%)` }}>
             {detail}
           </aside>
         </>
