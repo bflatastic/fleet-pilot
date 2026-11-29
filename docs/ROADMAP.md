@@ -8,8 +8,8 @@
   layout: tab bar, full-screen details that slide in, the system back gesture to close them, and
   dialogs as bottom sheets. The server listens on this computer only; see
   `src/main/remote.ts`.
-- With "Agents merge on their own", `gh pr merge` is explicitly allowed, so auto mode no longer
-  blocks it on shared repositories.
+- With "Agents merge on their own", `gh pr merge` and `gh pr close` are explicitly allowed, so auto
+  mode no longer blocks them on shared repositories.
 - In auto mode, local git commands (`merge`, `rebase`, `reset --hard`, …) no longer wait in the
   Inbox; Claude Code's own check reviews them. Force pushes still ask and pushes to main stay blocked.
 - Messages to a busy session queue, like in Claude Code, and go out when the turn ends; each has

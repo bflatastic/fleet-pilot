@@ -73,6 +73,10 @@ Every session gets a `--settings` file:
 - **allow** pushes of task branches: `git push [-u] origin cp/…`, and refspecs onto `cp/…`
   (`HEAD:cp/…`, `fix:refs/heads/cp/…`). An explicit allow rule also keeps auto mode's classifier from
   blocking the push on a shared repository.
+- **allow** read-only commands agents chain after a write: `gh pr view/list/checks/diff/status`,
+  `gh issue view/list`, `gh run view/list`, `git fetch`. A chained command skips the classifier
+  only when every part is allowed (verified: `gh pr close …; gh pr view …` prompted with only the
+  close rule, and ran with both).
 - **deny** pushes to `main`/`master`, wherever `main` appears in the push (`origin cp/x main`,
   `cp/x:main`, `…:refs/heads/main`). Agents work on task branches only.
 - **ask** for force pushes and remote branch deletions anywhere in the command (`--force`, `-f`, `+ref`,
@@ -83,10 +87,12 @@ Every session gets a `--settings` file:
   scratch worktree stopped the agent until someone answered. In auto mode Claude Code's classifier
   reviews these instead (it checks for uncommitted work before commands that would discard it).
 - **merge policy** (Settings → Pull request merges) for `gh pr merge`:
-  - *Allow* (the default): agents land their own PRs. This is an explicit allow rule, because
+  - *Allow* (the default): agents land their own PRs, and may close one (`gh pr close`) that
+    another PR carried. This is an explicit allow rule, because
     without one auto mode's classifier blocks merges into a shared repository. Verified against the
     CLI: the rule covers `gh pr merge … | tail` and `cd x && gh pr merge …`, but not a command
-    that contains `$(…)`, which the classifier still reviews;
+    that contains `$(…)`, which the classifier still reviews (verified again with the read-only
+    rules in place);
   - *Ask*: each merge waits for approval in the Inbox;
   - *Never*: blocked, and you merge from Issues & PRs.
 
