@@ -23,7 +23,7 @@ const PERMISSION_MODES: [string, string][] = [
 const MODELS = ['opus', 'sonnet', 'haiku', 'fable']
 const EFFORTS = ['', 'low', 'medium', 'high', 'xhigh', 'max']
 
-type Range = 'maxConcurrent' | 'buildJobs' | 'stallMinutes' | 'maxSessionMinutes'
+type Range = 'maxConcurrent' | 'buildJobs' | 'stallMinutes' | 'maxSessionMinutes' | 'freeSpaceBelowGb'
 
 const save = (settings: Partial<Settings>) => send({ type: 'updateSettings', settings })
 const trim = (raw: string) => raw.trim()
@@ -331,6 +331,9 @@ export function SettingsPage({ s }: { s: AppState }) {
             </SettingRow>
             <SettingRow title="Worktree folder" description="Where isolated worktrees are created. Empty uses Craft Pilot's data folder.">
               <Field className="input input-sm w-72" aria-label="Worktree folder" placeholder="default" value={v.worktreeRoot} parse={trim} onSave={(worktreeRoot) => save({ worktreeRoot })} />
+            </SettingRow>
+            <SettingRow title="Free disk space by itself" description="When the worktree disk has less than this free, Craft Pilot deletes build output (target, node_modules and the like) from the worktrees of tasks no agent is working in. Your files, uncommitted work and .env files stay. Off: it only warns, and you free space from Repositories.">
+              {range('freeSpaceBelowGb', 'Free disk space by itself', 0, 200, 5, (n) => (n ? `Below ${n} GB` : 'Off'))}
             </SettingRow>
             <SettingRow title="Always-allowed commands" description="Commands you chose to always allow from a blocked action in the Inbox. Agents run them without Claude Code's safety check; pushes to main stay blocked.">
               {v.extraAllow.length ? (

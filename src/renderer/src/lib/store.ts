@@ -233,6 +233,16 @@ export const closeDialog = () => ui.set({ dialog: null })
 export const confirmThen = (title: string, body: string, confirm: string, danger: boolean, commands: Command[]) =>
   openDialog({ kind: 'confirm', title, body, confirm, danger, commands })
 
+/** Asks before deleting build output from idle worktrees: it comes back, but only with the next build. */
+export const confirmFreeSpace = () =>
+  confirmThen(
+    'Free disk space?',
+    'Deletes build output (target, node_modules, dist, build, out, .next, .turbo) from the worktrees of tasks no agent is working in. Only folders git ignores are deleted: your files, uncommitted work and .env files stay. The next build in such a worktree starts from scratch.',
+    'Delete build output',
+    false,
+    [{ type: 'freeSpace' }],
+  )
+
 let toastId = 0
 export function toast(level: Level, text: string) {
   const id = ++toastId

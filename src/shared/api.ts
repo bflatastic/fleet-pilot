@@ -90,6 +90,17 @@ export interface EnvStatus {
   git: EnvCheck
 }
 
+/** The drive that holds the task worktrees. */
+export interface Disk {
+  free: number
+  total: number
+  /** Build output is being deleted from idle worktrees right now. */
+  freeing: boolean
+}
+
+/** Less free space than this is worth a warning: a large build fills it within the hour. */
+export const LOW_DISK_BYTES = 10 * 1024 ** 3
+
 /** Everything the UI renders. Transcripts are fetched separately (they can be large). */
 export interface AppState {
   dataDir: string
@@ -122,6 +133,8 @@ export interface AppState {
   github: Record<Id, GithubState>
   prDetails: Record<string, Loadable<PrDetail>>
   resources: Resources
+  /** Null until first measured, or where the system cannot say. */
+  disk: Disk | null
   remote: RemoteStatus
   stalled: string[]
   /** Messages waiting for a busy session, per session id, oldest first. Kept across restarts. */
@@ -258,6 +271,8 @@ export type Command =
   /** Only the given fields change. */
   | { type: 'updateSettings'; settings: Partial<Settings> }
   | { type: 'setSchedulerPaused'; paused: boolean }
+  /** Delete build output (`target`, `node_modules`, …) from the worktrees of tasks no agent is working in. */
+  | { type: 'freeSpace' }
 
 /** Exposed to the renderer by the preload script as `window.api`. */
 export interface Api {

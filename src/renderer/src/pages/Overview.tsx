@@ -1,6 +1,7 @@
 import { CalendarDays, CircleCheck, CircleDollarSign, CircleX, FolderGit2, GitPullRequest, Inbox, ListTodo, Plus, SquareTerminal } from 'lucide-react'
 
 import type { AppState } from '../../../shared/api'
+import { LOW_DISK_BYTES } from '../../../shared/api'
 import { summarizeChecks } from '../../../shared/github'
 import { activeAccount, AGENT_LABEL, isLive, questionSummary } from '../../../shared/model'
 import { ActivityRow } from './Activity'
@@ -9,7 +10,7 @@ import { decisionCount } from './Inbox'
 import { limitBanner, UsageCard } from '../components/Usage'
 import { Badge, Banner, Card, Dot, EmptyState, PageHeader, Row, SESSION_TONE, Sparkline, Spinner, Stat } from '../components/ui'
 import { ago, bytes, duration, money, spend, startOfToday } from '../lib/format'
-import { go, openDialog, openGithub, openSession, openTask, send } from '../lib/store'
+import { confirmFreeSpace, go, openDialog, openGithub, openSession, openTask, send } from '../lib/store'
 
 function greeting() {
   const h = new Date().getHours()
@@ -24,6 +25,11 @@ export function EnvironmentBanners({ s }: { s: AppState }) {
     // The other agents are optional: a missing CLI only matters once new work is set to start with it.
     other?.ok === false && <Banner key="x" tone="warning" action={<button className="btn btn-xs btn-ghost" onClick={() => go('settings')}>Settings</button>}>New work starts with {AGENT_LABEL[s.settings.agent]}, but its CLI is unavailable: {other.detail}</Banner>,
     s.env.gh?.ok === false && <Banner key="g" tone="warning">GitHub CLI not ready ({s.env.gh.detail}). Run `gh auth login` to see issues and pull requests.</Banner>,
+    s.disk && (s.disk.freeing || s.disk.free < LOW_DISK_BYTES) && (
+      <Banner key="d" tone="warning" action={s.disk.freeing ? undefined : <button className="btn btn-xs btn-ghost" onClick={confirmFreeSpace}>Free space</button>}>
+        {s.disk.freeing ? 'Deleting build output from idle worktrees…' : `The disk the agents work on has ${bytes(s.disk.free)} free. Builds fail when it is full.`}
+      </Banner>
+    ),
     s.env.git?.ok === false && <Banner key="t" tone="error">Git unavailable: {s.env.git.detail}</Banner>,
     s.settings.schedulerPaused && (
       <Banner key="p" tone="info" action={<button className="btn btn-xs btn-ghost" onClick={() => send({ type: 'setSchedulerPaused', paused: false })}>Resume</button>}>

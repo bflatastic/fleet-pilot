@@ -180,3 +180,15 @@ export async function changes(cwd: string, base: string | null, scope: ChangeSco
   }
   return { against, diff: diff.slice(0, DIFF_LIMIT), truncated: diff.length > DIFF_LIMIT }
 }
+
+/** Folders that build tools and package managers fill, and fill again when asked. */
+const BUILD_DIRS = new Set(['target', 'node_modules', 'dist', 'build', 'out', '.next', '.turbo'])
+
+/**
+ * The build output in a checkout, as absolute paths: folders with one of those names that git
+ * ignores. A folder of that name that is committed, and every other ignored file (`.env`), is not in it.
+ */
+export async function buildOutput(cwd: string): Promise<string[]> {
+  const ignored = (await read(cwd, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'])).split('\0')
+  return ignored.filter((p) => p.endsWith('/') && BUILD_DIRS.has(path.basename(p))).map((p) => path.resolve(cwd, p))
+}
