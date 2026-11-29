@@ -278,7 +278,10 @@ export class Engine {
     const recovered = this.store.recoverAfterRestart()
     const tasks = this.store.tasks()
     // Tasks mid-flight when the app closed are paused; `start` continues them (see resumeOnStart).
-    this.interrupted = { tasks: tasks.filter((t) => isActive(t.status)).map((t) => t.id), sessions: recovered.filter((r) => r.taskId == null).map((r) => r.id) }
+    // So are sessions that were working outside one: started by hand, or belonging to a task that
+    // had already stopped while the developer kept talking to its session.
+    const active = tasks.filter((t) => isActive(t.status)).map((t) => t.id)
+    this.interrupted = { tasks: active, sessions: recovered.filter((r) => r.taskId == null || !active.includes(r.taskId)).map((r) => r.id) }
     for (const t of tasks.filter((t) => isActive(t.status))) {
       t.status = 'paused'
       t.updatedAt = now()
