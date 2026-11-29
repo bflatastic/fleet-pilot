@@ -10,7 +10,7 @@ import * as git from '../src/main/engine/git'
 import { treeStat, type ProcInfo } from '../src/main/engine/monitor'
 import { Store } from '../src/main/engine/store'
 import { allowPrefixes, commandParts, isRulePrefix } from '../src/shared/commands'
-import { parseRepoSlug } from '../src/shared/github'
+import { mergePrs, parseRepoSlug, type PullRequest } from '../src/shared/github'
 import { parseInline, parseMarkdown } from '../src/shared/markdown'
 import { interrupts } from '../src/shared/model'
 import { isTransient } from '../src/main/engine/github'
@@ -94,6 +94,15 @@ describe('claude protocol', () => {
     expect([...allow, ...deny, ...ask].filter((r) => r.endsWith(':*)') && r.includes('*', 0) && r.slice(0, -3).includes('*'))).toEqual([])
     // Pushes elsewhere are left to the permission mode (auto mode's own check decides).
     expect(decide('git push origin feature/x')).toBe('default')
+  })
+})
+
+describe('pull request lists', () => {
+  it('keeps the detailed entries and adds only the light ones that are missing', () => {
+    const pr = (number: number, partial = false) => ({ number, title: `PR ${number}`, partial }) as PullRequest
+    const merged = mergePrs([pr(9), pr(8)], [pr(9, true), pr(8, true), pr(7, true), pr(6, true)])
+    expect(merged.map((p) => [p.number, !!p.partial])).toEqual([[9, false], [8, false], [7, true], [6, true]])
+    expect(mergePrs([pr(1)], [])).toEqual([pr(1)])
   })
 })
 

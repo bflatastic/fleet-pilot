@@ -14,7 +14,7 @@ import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, isRulePrefix } from '../../shared/com
 import type { Answer, AppState, Command, NewTask, QueuedMessage, RemoteStatus, RepoInfo } from '../../shared/api'
 import { prKey } from '../../shared/api'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
-import { describeWriteOp, parseRepoSlug, hasConflicts, summarizeChecks, writeOpArgs } from '../../shared/github'
+import { describeWriteOp, parseRepoSlug, hasConflicts, mergePrs, summarizeChecks, writeOpArgs } from '../../shared/github'
 import type {
   Activity,
   ActivityKind,
@@ -1512,7 +1512,10 @@ export class Engine {
     g.error = errors[0] ?? null
     if (issues.status === 'fulfilled') g.issues = issues.value
     if (prs.status === 'fulfilled') {
-      g.prs = prs.value
+      // The light entries from last time stay until the new light listing replaces them.
+      g.prs = mergePrs(prs.value, g.prs.filter((p) => p.partial))
+      if (prs.value.length >= github.PR_FULL_LIMIT) void this.loadLightPrs(repoId)
+      else g.prs = prs.value
       // Report CI / review / conflict changes on PRs seen before.
       for (const pr of prs.value) {
         const sum = summarizeChecks(pr.statusCheckRollup)
@@ -1532,6 +1535,22 @@ export class Engine {
     this.changed()
   }
 
+  /** A busy repository has more open pull requests than the detailed listing: the rest come in light form. */
+  private async loadLightPrs(repoId: Id) {
+    const slug = this.repo(repoId)?.github
+    if (!slug) return
+    try {
+      const light = await github.listLightPrs(slug)
+      const g = this.state.github[repoId]
+      if (!g) return
+      // Keeps the detailed entries, and the ones opened (and so completed) in the meantime.
+      g.prs = mergePrs(g.prs.filter((p) => !p.partial), light)
+      this.changed()
+    } catch (e) {
+      this.log('github', 'info', `Could not list every pull request of ${slug}: ${truncate((e as Error).message, 160)}`, { repo: repoId })
+    }
+  }
+
   private async loadPrDetail(repoId: Id, n: number) {
     const slug = this.repo(repoId)?.github
     if (!slug) return
@@ -1539,17 +1558,26 @@ export class Engine {
     this.state.prDetails[k] = { status: 'loading' }
     this.changed()
     try {
-      this.state.prDetails[k] = { status: 'ready', value: await github.prDetail(slug, n) }
+      const detail = await github.prDetail(slug, n)
+      this.state.prDetails[k] = { status: 'ready', value: detail }
+      // The list entry gets what the detail knows: this completes a `partial` one.
+      const pr = this.state.github[repoId]?.prs.find((p) => p.number === n)
+      if (pr) {
+        const { body, mergeable, additions, deletions, changedFiles, statusCheckRollup } = detail
+        Object.assign(pr, { body, mergeable, additions, deletions, changedFiles, statusCheckRollup, partial: false })
+      }
     } catch (e) {
       this.state.prDetails[k] = { status: 'failed', error: (e as Error).message }
     }
     this.changed()
   }
 
-  private importFromGithub(repoId: Id, n: number, isPr: boolean, workflow: string | null, startNow: boolean) {
+  private async importFromGithub(repoId: Id, n: number, isPr: boolean, workflow: string | null, startNow: boolean) {
     const g = this.state.github[repoId]
     const item = isPr ? g?.prs.find((p) => p.number === n) : g?.issues.find((i) => i.number === n)
     if (!item) return
+    // The task's description is the pull request's: a light entry has to load it first.
+    if ('partial' in item && item.partial) await this.loadPrDetail(repoId, n)
     this.createTask({
       title: `#${n} ${item.title}`, description: item.body, repoId, workflow, priority: 1, source: isPr ? 'pr' : 'issue',
       sourceNumber: n, sourceUrl: item.url, approved: startNow, dependsOn: [],

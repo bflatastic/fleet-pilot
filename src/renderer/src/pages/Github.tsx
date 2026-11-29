@@ -23,6 +23,9 @@ export function CheckIcon({ sum }: { sum: CheckSummary }) {
   return <CircleDot size={15} className="shrink-0 opacity-30" aria-label="No checks" />
 }
 
+/** Rows rendered at first, and added by "Show more". */
+const PAGE = 100
+
 function ReviewBadge({ decision }: { decision: string | null }) {
   if (decision === 'APPROVED') return <Badge tone="success">Approved</Badge>
   if (decision === 'CHANGES_REQUESTED') return <Badge tone="error">Changes requested</Badge>
@@ -42,6 +45,7 @@ export function GithubPage({ s }: { s: AppState }) {
   const [label, setLabel] = useState('')
   const [author, setAuthor] = useState('')
   const [hideDrafts, setHideDrafts] = useState(false)
+  const [shown, setShown] = useState(PAGE)
   const showIssues = sel ? !sel[2] : issuesTab
   const loading = Object.values(s.github).some((g) => g.loading)
   const fetched = Math.max(0, ...Object.values(s.github).map((g) => g.fetchedAt ?? 0))
@@ -130,9 +134,15 @@ export function GithubPage({ s }: { s: AppState }) {
                     {Object.values(s.github).some((g) => g.loading && !g.fetchedAt) ? <Spinner label="Loading…" /> : <p className="muted text-sm">{showIssues ? 'No open issues match.' : 'No open pull requests match.'}</p>}
                   </div>
                 )}
-                {visible.map(({ rid, item }) => (
+                {/* A busy repository has hundreds of open pull requests: the list grows on request, and the filters search all of them. */}
+                {visible.slice(0, shown).map(({ rid, item }) => (
                   <ItemRow key={`${rid}-${item.number}`} s={s} rid={rid} item={item} isPr={!showIssues} selected={sel?.[0] === rid && sel[1] === item.number} />
                 ))}
+                {visible.length > shown && (
+                  <button className="btn btn-ghost btn-sm mt-2 w-full" onClick={() => setShown(shown + PAGE)}>
+                    Show {Math.min(PAGE, visible.length - shown)} more ({visible.length - shown} not shown)
+                  </button>
+                )}
               </div>
             }
             detail={
@@ -219,9 +229,12 @@ function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
         {pr.isDraft && <Badge tone="ghost">Draft</Badge>}
         <ReviewBadge decision={pr.reviewDecision} />
         {hasConflicts(pr) && <Badge tone="error">Merge conflicts</Badge>}
-        <Badge tone="neutral">
-          +{pr.additions} −{pr.deletions} · {pr.changedFiles} files
-        </Badge>
+        {/* A light list entry learns its size when its detail loads. */}
+        {!pr.partial && (
+          <Badge tone="neutral">
+            +{pr.additions} −{pr.deletions} · {pr.changedFiles} files
+          </Badge>
+        )}
         {pr.labels.map((l) => <LabelChip key={l.name} name={l.name} color={l.color} />)}
       </div>
       <div className="flex flex-wrap gap-2">

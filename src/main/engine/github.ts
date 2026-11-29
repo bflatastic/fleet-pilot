@@ -53,14 +53,27 @@ export async function listChecks(repo: string, numbers: number[]): Promise<Map<n
 export const listIssues = async (repo: string, limit = 200): Promise<Issue[]> =>
   JSON.parse(await gh(['issue', 'list', '--repo', repo, '--state', 'open', '--limit', String(limit), '--json', ISSUE_FIELDS]))
 
-export async function listPrs(repo: string, limit = 100): Promise<PullRequest[]> {
+// Left out of the light listing: description, mergeability and diff size are what GitHub spends
+// most of the time on (974 open PRs: 39 s and 4 MB in full, 12 s and 0.4 MB light).
+const PR_LIGHT_FIELDS = 'number,title,url,author,labels,headRefName,baseRefName,isDraft,reviewDecision,updatedAt'
+
+/** Every open pull request in light form (`partial`), for the ones beyond the detailed listing. */
+export async function listLightPrs(repo: string, limit = 1000): Promise<PullRequest[]> {
+  const prs = JSON.parse(await gh(['pr', 'list', '--repo', repo, '--state', 'open', '--limit', String(limit), '--json', PR_LIGHT_FIELDS])) as PullRequest[]
+  return prs.map((p) => ({ ...p, body: '', mergeable: 'UNKNOWN', statusCheckRollup: null, additions: 0, deletions: 0, changedFiles: 0, partial: true }))
+}
+
+/** How many pull requests `listPrs` returns in full. */
+export const PR_FULL_LIMIT = 100
+
+export async function listPrs(repo: string, limit = PR_FULL_LIMIT): Promise<PullRequest[]> {
   const prs = JSON.parse(await gh(['pr', 'list', '--repo', repo, '--state', 'open', '--limit', String(limit), '--json', PR_FIELDS])) as PullRequest[]
   const checks = await listChecks(repo, prs.map((p) => p.number))
   return prs.map((p) => ({ ...p, statusCheckRollup: checks.get(p.number) ?? null }))
 }
 
 export const prDetail = async (repo: string, n: number): Promise<PrDetail> =>
-  JSON.parse(await gh(['pr', 'view', String(n), '--repo', repo, '--json', 'files,reviews,closingIssuesReferences,mergeStateStatus,statusCheckRollup']))
+  JSON.parse(await gh(['pr', 'view', String(n), '--repo', repo, '--json', 'body,mergeable,additions,deletions,changedFiles,files,reviews,closingIssuesReferences,mergeStateStatus,statusCheckRollup']))
 
 /** Every repository the account can reach (own, collaborator, organization), most recently pushed first. */
 export async function listRepos(): Promise<RemoteRepo[]> {

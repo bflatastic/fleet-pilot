@@ -67,9 +67,26 @@ export interface PullRequest {
   deletions: number
   changedFiles: number
   updatedAt: string
+  /**
+   * Listed in light form: no description, mergeability, checks or diff size yet. Only the most
+   * recent pull requests are listed in full; opening one of the others loads the rest.
+   */
+  partial?: boolean
 }
 
+/** The detailed pull requests first, then the light ones that are not among them. */
+export const mergePrs = (full: PullRequest[], light: PullRequest[]): PullRequest[] => {
+  const have = new Set(full.map((p) => p.number))
+  return [...full, ...light.filter((p) => !have.has(p.number))]
+}
+
+/** Loaded when a pull request is opened. The first five fields complete a `partial` list entry. */
 export interface PrDetail {
+  body: string
+  mergeable: string
+  additions: number
+  deletions: number
+  changedFiles: number
   files: { path: string; additions: number; deletions: number }[]
   reviews: { author: Login | null; state: string; submittedAt: string | null; body: string }[]
   closingIssuesReferences: { number: number; title?: string | null; url?: string | null }[]
