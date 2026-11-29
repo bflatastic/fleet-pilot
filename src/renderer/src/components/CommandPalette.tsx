@@ -1,6 +1,6 @@
 // Ctrl+K palette: fuzzy search over actions, pages, tasks, sessions, repositories, issues and PRs.
 
-import { FolderGit2, GitPullRequest, Keyboard, ListTodo, MessageSquare, Moon, PanelLeftClose, Pause, Play, Plus, RefreshCw, Search, SquareTerminal, type LucideIcon } from 'lucide-react'
+import { FolderGit2, GitPullRequest, Keyboard, ListTodo, MessageSquare, Moon, PanelLeftClose, Pause, Play, Plus, RefreshCw, Search, Sparkles, SquareTerminal, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { AppState } from '../../../shared/api'
@@ -23,6 +23,7 @@ function items(s: AppState): Item[] {
     { icon: Plus, title: 'New task', hint: 'Ctrl N', kind: 'Action', run: () => openDialog({ kind: 'newTask' }) },
     { icon: SquareTerminal, title: 'New session', hint: 'Ctrl Shift N', kind: 'Action', run: () => openDialog({ kind: 'newSession' }) },
     { icon: FolderGit2, title: 'Add repository…', hint: '', kind: 'Action', run: () => openDialog({ kind: 'addRepo', projectId: null }) },
+    { icon: Sparkles, title: 'New app…', hint: '', kind: 'Action', run: () => openDialog({ kind: 'addRepo', projectId: null, source: 'new' }) },
     { icon: RefreshCw, title: 'Refresh GitHub', hint: '', kind: 'Action', run: () => send({ type: 'refreshGithub', repoId: null }) },
     s.settings.schedulerPaused
       ? { icon: Play, title: 'Resume queue', hint: '', kind: 'Action', run: () => send({ type: 'setSchedulerPaused', paused: false }) }

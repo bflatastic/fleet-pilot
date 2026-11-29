@@ -127,6 +127,15 @@ export async function createWorktree(repo: string, wtPath: string, branch: strin
   await mutate(repo, exists ? ['worktree', 'add', wtPath, branch] : ['worktree', 'add', '-b', branch, wtPath, base], log)
 }
 
+/** A new repository at `dir` with one commit holding `readme`, so task worktrees have something to branch from. */
+export async function init(dir: string, readme: string, message: string, log: GitRun[]) {
+  fs.mkdirSync(dir, { recursive: true })
+  await mutate(dir, ['init', '-b', 'main'], log)
+  fs.writeFileSync(path.join(dir, 'README.md'), readme)
+  await mutate(dir, ['add', 'README.md'], log)
+  await mutate(dir, ['commit', '-m', message], log)
+}
+
 /** Without `force`, git refuses when there are uncommitted changes: that is the protection. */
 export async function removeWorktree(repo: string, wtPath: string, force: boolean, log: GitRun[]) {
   await mutate(repo, ['worktree', 'remove', ...(force ? ['--force'] : []), wtPath], log)

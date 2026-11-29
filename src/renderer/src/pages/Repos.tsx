@@ -1,13 +1,13 @@
 // Repository registry: projects, branches, worktrees, rules and sessions per repository.
 
-import { FolderGit2, FolderOpen, FolderPlus, GitBranch, Import, Plus, RefreshCw, SquareTerminal, Trash2 } from 'lucide-react'
+import { FolderGit2, FolderOpen, FolderPlus, GitBranch, Hammer, Import, Plus, RefreshCw, Sparkles, SquareTerminal, Trash2 } from 'lucide-react'
 
 import type { AppState } from '../../../shared/api'
 import type { Id, Repo } from '../../../shared/model'
 import { Badge, Banner, DetailHeader, Dot, EmptyState, KeyValues, PageHeader, Row, SESSION_TONE, Section, Spinner, SplitView } from '../components/ui'
 import { ago } from '../lib/format'
 import { closeDetail, confirmThen, go, openDialog, openRule, openSession, openTask, send, ui, useUi } from '../lib/store'
-import { isActive, isLive } from '../../../shared/model'
+import { isActive, isLive, WORKFLOW_PROJECT } from '../../../shared/model'
 
 const addRepo = (projectId: Id | null) => openDialog({ kind: 'addRepo', projectId })
 
@@ -24,6 +24,9 @@ export function ReposPage({ s }: { s: AppState }) {
           <>
             <button className="btn btn-sm" onClick={() => openDialog({ kind: 'newProject' })}>
               <FolderPlus size={15} /> New project
+            </button>
+            <button className="btn btn-sm" onClick={() => openDialog({ kind: 'addRepo', projectId: null, source: 'new' })}>
+              <Sparkles size={15} /> New app
             </button>
             <button className="btn btn-sm btn-primary" onClick={() => addRepo(null)}>
               <Plus size={15} /> Add repository
@@ -122,7 +125,8 @@ function RepoDetail({ s, r }: { s: AppState; r: Repo }) {
         <button className="desktop-only btn btn-ghost btn-xs btn-square" title="Open in Explorer" onClick={() => window.api.openPath(r.path)}><FolderOpen size={13} /></button>
       </DetailHeader>
       <div className="flex flex-wrap gap-2">
-        <button className="btn btn-sm btn-primary" onClick={() => openDialog({ kind: 'newTask', repoId: r.id })}><Plus size={14} /> New task here</button>
+        <button className="btn btn-sm btn-primary" title="A task with the Project work workflow: Claude reads where the project stands and carries on. Say what to do, or leave the instructions empty to follow the project's own plan." onClick={() => openDialog({ kind: 'newTask', repoId: r.id, workflow: WORKFLOW_PROJECT, title: `Continue work on ${r.name}` })}><Hammer size={14} /> Work on this project</button>
+        <button className="btn btn-sm" onClick={() => openDialog({ kind: 'newTask', repoId: r.id })}><Plus size={14} /> New task here</button>
         <button className="btn btn-sm" onClick={() => openDialog({ kind: 'newSession', repoId: r.id })}><SquareTerminal size={14} /> New session</button>
         <button className="btn btn-sm" onClick={() => send({ type: 'refreshRepo', id: r.id })}><RefreshCw size={14} /> Refresh</button>
         <button className="btn btn-sm" title="Import CLAUDE.md, AGENTS.md, copilot instructions and CONTRIBUTING.md as versioned repository rules" onClick={() => send({ type: 'importRepoRules', repoId: r.id })}>

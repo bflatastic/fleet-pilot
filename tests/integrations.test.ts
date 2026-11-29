@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 import { describe, expect, it } from 'vitest'
 
@@ -248,6 +249,31 @@ describe('store', () => {
     const rules = s.rules()
     expect(rules.some((r) => r.scope === 'global' && r.body.includes('main'))).toBe(true)
     expect(rules.filter((r) => r.scope === 'workflow')).toHaveLength(s.workflows().length)
+    // The two everyday workflows come first and, unlike the others, with directives.
+    expect(s.workflows().slice(0, 2).map((w) => w.name)).toEqual(['Project work', 'New app'])
+    const body = (key: string) => rules.find((r) => r.workflow === key)!.body
+    expect(body('project-work')).toContain("take the next unfinished item from the project's own plan")
+    expect(body('new-app')).toContain('This repository is new')
+    expect(body('bug-fix')).toBe('')
+  })
+  it('adds the project workflows to an existing database without touching the developer\'s own', () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cp-store-')), 'craft-pilot.db')
+    // A database from before these workflows, where the developer already made one called "Project work".
+    const old = new Store(file)
+    old.close()
+    const raw = new DatabaseSync(file)
+    raw.exec("DELETE FROM rules WHERE workflow IN ('project-work', 'new-app'); DELETE FROM workflows WHERE key = 'new-app'; UPDATE workflows SET name = 'My project flow' WHERE key = 'project-work'; PRAGMA user_version = 1")
+    raw.prepare("INSERT INTO rules(scope, workflow, name, enabled, position, version, body, updated_at) VALUES ('workflow', 'project-work', 'Mine', 1, 500, 1, 'my own way', 0)").run()
+    raw.close()
+    const s = new Store(file)
+    expect(s.workflows().find((w) => w.key === 'project-work')!.name).toBe('My project flow')
+    expect(s.rules().filter((r) => r.workflow === 'project-work').map((r) => r.body)).toEqual(['my own way'])
+    expect(s.rules().filter((r) => r.workflow === 'new-app').map((r) => r.body.slice(0, 31))).toEqual(['- This repository is new and ne'])
+    s.close()
+    // Opening it again adds nothing more.
+    const again = new Store(file)
+    expect(again.rules().filter((r) => r.workflow === 'new-app')).toHaveLength(1)
+    again.close()
   })
   it('versions rules only when they change', () => {
     const s = new Store()

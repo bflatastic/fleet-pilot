@@ -68,15 +68,18 @@ export interface Toast {
   text: string
 }
 
+/** Where a repository comes from in the Add repository dialog. */
+export type RepoSource = 'github' | 'local' | 'new'
+
 export type Dialog =
-  | { kind: 'newTask'; repoId?: Id | null }
+  | { kind: 'newTask'; repoId?: Id | null; workflow?: string; title?: string }
   | { kind: 'newSession'; repoId?: Id | null }
   | { kind: 'confirm'; title: string; body: string; confirm: string; danger: boolean; commands: Command[] }
   | { kind: 'merge'; repoId: Id; number: number; title: string }
   | { kind: 'approve'; repoId: Id; number: number }
   | { kind: 'comment'; repoId: Id; number: number; isPr: boolean }
   | { kind: 'close'; repoId: Id; number: number; isPr: boolean }
-  | { kind: 'addRepo'; projectId: Id | null }
+  | { kind: 'addRepo'; projectId: Id | null; source?: RepoSource }
   | { kind: 'newProject' }
   | { kind: 'newWorkflow' }
   | { kind: 'newRule'; scope: 'global' | 'repo' | 'workflow'; repoId: Id | null; workflow: string | null }

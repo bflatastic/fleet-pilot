@@ -38,7 +38,7 @@ import type {
   TranscriptEntry,
   UsageWindow,
 } from '../../shared/model'
-import { activeAccount, DEFAULT_ACCOUNT, isLimited, usageLabel, usageLevel, isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
+import { activeAccount, DEFAULT_ACCOUNT, WORKFLOW_NEW_APP, isLimited, usageLabel, usageLevel, isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
 import * as claude from './claude'
 import {
   applicableRules,
@@ -620,6 +620,8 @@ export class Engine {
     switch (c.type) {
       case 'addRepo':
         return void this.addRepo(c.path, c.projectId)
+      case 'createApp':
+        return void this.createApp(c.name, c.description, c.github, c.projectId)
       case 'cloneRepo':
         return void this.cloneRepo(c.repo, c.projectId)
       case 'removeRepo':
@@ -1591,6 +1593,47 @@ export class Engine {
 
   githubRepos(): Promise<RemoteRepo[]> {
     return github.listRepos()
+  }
+
+  /**
+   * A new app: an empty repository in the clone folder (private on GitHub when asked) and an
+   * approved task that builds its first version.
+   */
+  private async createApp(name: string, description: string, onGithub: boolean, projectId: Id | null) {
+    const title = name.trim()
+    // The folder and repository name; a name without a letter or digit has none.
+    const slug = slugify(title, 60)
+    if (!/[a-z0-9]/i.test(title) || !description.trim()) return this.log('error', 'error', 'A new app needs a name and a description of what to build')
+    if (this.state.cloning.includes(slug)) return
+    const dest = path.join(this.state.cloneRoot, slug)
+    if (fs.existsSync(dest) && fs.readdirSync(dest).length > 0) return this.log('error', 'error', `Could not create ${slug}: ${dest} already exists and is not empty`)
+
+    const done = () => {
+      this.state.cloning = this.state.cloning.filter((x) => x !== slug)
+      this.changed()
+    }
+    this.state.cloning = [...this.state.cloning, slug]
+    this.log('git', 'info', `Creating ${slug} in ${dest}`)
+    const runs: git.GitRun[] = []
+    try {
+      await git.init(dest, `# ${title}\n\n${description.trim()}\n`, `Start ${title}`, runs)
+    } catch (e) {
+      this.audit(null, 'app', runs)
+      done()
+      return this.log('error', 'error', `Could not create ${slug}: ${(e as Error).message}`)
+    }
+    this.audit(null, 'app', runs)
+    if (onGithub) {
+      // The app is still worth building when GitHub says no (signed out, name taken): it stays local.
+      const r = await github.createRepo(slug, dest).catch((e: Error) => e)
+      if (!(r instanceof Error)) this.pushAudit({ at: now(), repoId: null, actor: 'app', command: `gh ${r.args.join(' ')}`, cwd: dest, exitCode: r.code, output: truncate(git.runOutput(r), 4000) })
+      if (r instanceof Error || r.code !== 0) this.log('error', 'warning', `${slug} is on this computer only. GitHub did not create the repository: ${truncate(r instanceof Error ? r.message : git.runOutput(r), 200)}`)
+    }
+    done()
+    await this.addRepo(dest, projectId)
+    const repo = this.state.repos.find((r) => git.samePath(r.path, dest))
+    if (!repo) return
+    this.createTask({ title: `Build the first version of ${title}`, description, repoId: repo.id, workflow: WORKFLOW_NEW_APP, priority: 1, source: 'manual', sourceNumber: null, sourceUrl: null, approved: true, dependsOn: [] })
   }
 
   private async cloneRepo(input: string, projectId: Id | null) {

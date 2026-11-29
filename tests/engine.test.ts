@@ -82,6 +82,37 @@ describe('engine', () => {
     expect(fs.readFileSync(path.join(root, 'other', 'notes.txt'), 'utf8')).toBe('mine')
   })
 
+  it('starts a new app: an empty repository and a task that builds it', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-apps-'))
+    const e = engine()
+    // Approval is on, yet the build starts: asking for the app is the approval.
+    e.command({ type: 'updateSettings', settings: { claudePath: FAKE, notifications: false, githubRefreshMinutes: 0, cloneRoot: root, requireApproval: true } })
+    e.start()
+    e.command({ type: 'createApp', name: ' Recipe Box! ', description: 'Keeps my recipes.\n\nFirst version: add and search.', github: false, projectId: null })
+    expect(e.state.cloning).toEqual(['recipe-box'])
+    await waitFor(e, 'built', (s) => status(s, 'Build the first version of Recipe Box!') === 'completed')
+    expect(e.state.cloning).toEqual([])
+    const dest = path.join(root, 'recipe-box')
+    expect(e.state.repos).toMatchObject([{ name: 'recipe-box', github: null, defaultBranch: 'main' }])
+    // One commit on main holding the description; the work happens on a task branch beside it.
+    expect(execFileSync('git', ['log', '--format=%s', 'main'], { cwd: dest, encoding: 'utf8' }).trim()).toBe('Start Recipe Box!')
+    expect(fs.readFileSync(path.join(dest, 'README.md'), 'utf8')).toBe('# Recipe Box!\n\nKeeps my recipes.\n\nFirst version: add and search.\n')
+    const t = e.state.tasks[0]
+    expect(t).toMatchObject({ workflow: 'new-app', description: 'Keeps my recipes.\n\nFirst version: add and search.' })
+    expect(t.branch).toMatch(/^cp\//)
+    const sess = e.state.sessions.find((x) => x.id === t.sessionId)!
+    expect(sess.instructions).toContain('This repository is new and nearly empty')
+    expect(sess.rulesUsed.map((r) => r.name)).toEqual(['Git safety', 'New app directives'])
+
+    // Nothing is created over an existing folder, or without saying what to build.
+    e.command({ type: 'createApp', name: 'recipe box', description: 'again', github: false, projectId: null })
+    e.command({ type: 'createApp', name: 'Empty', description: '  ', github: false, projectId: null })
+    e.command({ type: 'createApp', name: '!!!', description: 'x', github: false, projectId: null })
+    await waitFor(e, 'refusals', (s) => s.activity.filter((a) => /already exists and is not empty|needs a name and a description/.test(a.message)).length === 3)
+    expect(e.state.repos).toHaveLength(1)
+    expect(fs.existsSync(path.join(root, 'empty'))).toBe(false)
+  })
+
   it('runs a task in a worktree and routes questions to the inbox', async () => {
     const { e, repoId } = await setup({ requireApproval: false })
     e.command({ type: 'createTask', task: newTask(repoId, 'Fix crash', 'ASK first') })

@@ -30,7 +30,7 @@ import type {
   Workflow,
 } from '../../shared/model'
 import type { QueuedMessage } from '../../shared/api'
-import { DEFAULT_SETTINGS } from '../../shared/model'
+import { DEFAULT_SETTINGS, WORKFLOW_NEW_APP, WORKFLOW_PROJECT } from '../../shared/model'
 import { now } from './core'
 
 type Row = Record<string, unknown>
@@ -103,6 +103,28 @@ const WORKFLOWS: [string, string, string][] = [
   ['testing', 'Testing', 'Add or repair automated tests.'],
   ['documentation', 'Documentation', 'Write or update documentation.'],
   ['maintenance', 'Code maintenance', 'Refactors, dependency updates and cleanup.'],
+]
+
+const PROJECT_WORK = `- Before changing anything, find out where the project stands: read its README, its agent instructions (CLAUDE.md, AGENTS.md), any roadmap, TODO or plan file, the open issues and pull requests, and the latest commits.
+- Do what the task asks. When it only says to continue, take the next unfinished item from the project's own plan. If there is no plan, say what you would do next and ask before building it.
+- Work in small steps you can check: build and run the tests after each one, and run the app when the change can be seen.
+- Keep the project's plan current: mark what is done, and note what comes next and what is left unverified, so the next session can pick up from the repository alone.
+- Finish with a pull request from \`{{branch}}\` that says what changed, how it was checked and what is still open. When the repository has no GitHub remote, leave the work committed on \`{{branch}}\` and say so.`
+
+const NEW_APP = `- This repository is new and nearly empty. Build the first working version of the app the task describes.
+- Start by writing the plan into the repository: what the app does, the stack and why, and the milestones (README.md and ROADMAP.md). Prefer a mainstream, well-supported stack unless the task names one. Ask when a choice would be hard to undo and the task leaves it open.
+- Get a thin slice running end to end first, then widen it. The first version must build, start and pass its tests from a clean checkout, with the commands in the README.
+- Add what a project needs from the first day: .gitignore, formatting and lint settings, a test command, CI when the repository is on GitHub, and a CLAUDE.md with the commands and conventions for later sessions.
+- Do not add accounts, payments, analytics or paid services unless the task asks for them. Never commit secrets: read them from the environment and list their names in an example file.
+- Finish with a pull request from \`{{branch}}\` that says what works, how to run it and what the roadmap lists next. When the repository has no GitHub remote, leave the work committed on \`{{branch}}\` and say so.`
+
+/**
+ * Workflows that do come with directives, because they are about how to work rather than about one
+ * team's standards: general work on a project, and starting one. Editable like any rule.
+ */
+const PROJECT_WORKFLOWS: [string, string, string, string][] = [
+  [WORKFLOW_PROJECT, 'Project work', 'Build or continue a project, following its own plan.', PROJECT_WORK],
+  [WORKFLOW_NEW_APP, 'New app', 'Build the first version of a new app in an empty repository.', NEW_APP],
 ]
 
 const GIT_SAFETY = `- Never commit directly to \`main\` (or \`master\`). You are working in an isolated git worktree on branch \`{{branch}}\`; commit there.
@@ -272,24 +294,33 @@ export class Store {
 
   private migrate() {
     const version = Number(this.get('PRAGMA user_version')?.user_version ?? 0)
-    if (version >= 1) return
-    this.tx(() => {
-      this.db.exec(SCHEMA_V1)
-      const t = now()
-      WORKFLOWS.forEach(([key, name, desc], i) => this.run('INSERT INTO workflows(key, name, description, position) VALUES (?, ?, ?, ?)', key, name, desc, i))
-      let position = 10
-      const addRule = (scope: RuleScope, workflow: string | null, name: string, body: string) => {
-        const id = this.run(
-          'INSERT INTO rules(scope, workflow, name, enabled, position, version, body, updated_at) VALUES (?, ?, ?, 1, ?, 1, ?, ?)',
-          scope, workflow, name, position, body, t,
-        )
-        this.run("INSERT INTO rule_versions(rule_id, version, body, note, created_at) VALUES (?, 1, ?, 'Default', ?)", id, body, t)
-        position += 10
-      }
-      addRule('global', null, 'Git safety', GIT_SAFETY)
-      for (const [key, name] of WORKFLOWS) addRule('workflow', key, `${name} directives`, '')
-      this.db.exec('PRAGMA user_version = 1')
-    })
+    const t = now()
+    const addRule = (scope: RuleScope, workflow: string | null, name: string, body: string) => {
+      const id = this.run(
+        'INSERT INTO rules(scope, workflow, name, enabled, position, version, body, updated_at) VALUES (?, ?, ?, 1, (SELECT COALESCE(MAX(position), 0) + 10 FROM rules), 1, ?, ?)',
+        scope, workflow, name, body, t,
+      )
+      this.run("INSERT INTO rule_versions(rule_id, version, body, note, created_at) VALUES (?, 1, ?, 'Default', ?)", id, body, t)
+    }
+    if (version < 1) {
+      this.tx(() => {
+        this.db.exec(SCHEMA_V1)
+        WORKFLOWS.forEach(([key, name, desc], i) => this.run('INSERT INTO workflows(key, name, description, position) VALUES (?, ?, ?, ?)', key, name, desc, i))
+        addRule('global', null, 'Git safety', GIT_SAFETY)
+        for (const [key, name] of WORKFLOWS) addRule('workflow', key, `${name} directives`, '')
+        this.db.exec('PRAGMA user_version = 1')
+      })
+    }
+    if (version < 2) {
+      this.tx(() => {
+        PROJECT_WORKFLOWS.forEach(([key, name, desc, body], i) => {
+          // Listed first: these are the everyday ones. A workflow the developer already made under the same key is kept as it is.
+          this.run('INSERT OR IGNORE INTO workflows(key, name, description, position) VALUES (?, ?, ?, ?)', key, name, desc, i - PROJECT_WORKFLOWS.length)
+          if (!this.get("SELECT 1 FROM rules WHERE scope = 'workflow' AND workflow = ?", key)) addRule('workflow', key, `${name} directives`, body)
+        })
+        this.db.exec('PRAGMA user_version = 2')
+      })
+    }
   }
 
   // ----- projects & repos -----------------------------------------------------------
