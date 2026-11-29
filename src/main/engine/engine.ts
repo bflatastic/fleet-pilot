@@ -873,6 +873,14 @@ export class Engine {
         return this.setQueue(c.session, (this.state.queued[c.session] ?? []).filter((m) => m.id !== c.id))
       case 'stopSession':
         return this.stopSession(c.id, 'user')
+      case 'pinSession':
+        return void this.updateSession(c.id, (x) => (x.pinned = c.on === true))
+      case 'archiveSession':
+        // An archived session is done with: it is not also kept at the top.
+        return void this.updateSession(c.id, (x) => {
+          x.archived = c.on === true
+          if (x.archived) x.pinned = false
+        })
       case 'answer':
         return this.answer(c.questionId, c.answer)
       case 'addRule':
@@ -1256,10 +1264,10 @@ export class Engine {
 
     const t = now()
     const session: Session = existing
-      ? { ...existing, status: 'starting', endedAt: null, error: null, pid: proc.pid, lastActivity: t, taskId: spec.taskId ?? existing.taskId }
+      ? { ...existing, status: 'starting', endedAt: null, error: null, pid: proc.pid, lastActivity: t, taskId: spec.taskId ?? existing.taskId, archived: false }
       : {
           id: sid, agent, thread: null, taskId: spec.taskId, repoId: spec.repoId, title: spec.title, cwd: spec.cwd, model: agent === 'claude' ? s.model || 'default' : 'default', status: 'starting',
-          startedAt: t, endedAt: null, lastActivity: t, costUsd: 0, inputTokens: 0, outputTokens: 0, turns: 0, instructions, rulesUsed, pid: proc.pid, error: null,
+          startedAt: t, endedAt: null, lastActivity: t, costUsd: 0, inputTokens: 0, outputTokens: 0, turns: 0, instructions, rulesUsed, pid: proc.pid, error: null, pinned: false, archived: false,
         }
     this.live.set(sid, {
       proc, generation, pending: new Map(), segment: null,

@@ -253,6 +253,8 @@ export type Command =
   | { type: 'sendQueuedNow'; session: string; id: number }
   | { type: 'removeQueued'; session: string; id: number }
   | { type: 'stopSession'; id: string }
+  /** Keep a session at the top of the list, or put it out of the list. */
+  | { type: 'pinSession' | 'archiveSession'; id: string; on: boolean }
   | { type: 'answer'; questionId: Id; answer: Answer }
   | { type: 'addRule'; scope: RuleScope; repoId: Id | null; workflow: string | null; name: string; body: string }
   | { type: 'saveRule'; id: Id; name: string; enabled: boolean; body: string; note: string }

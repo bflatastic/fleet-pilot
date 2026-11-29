@@ -468,10 +468,10 @@ describe('store', () => {
     const s = new Store()
     s.upsertSession({
       id: 'abc', taskId: null, repoId: null, title: 't', cwd: '.', model: '', status: 'working', startedAt: 1, endedAt: null, lastActivity: 1,
-      costUsd: 0.5, inputTokens: 1, outputTokens: 2, turns: 1, instructions: '', rulesUsed: [{ ruleId: 1, version: 3, name: 'x' }], pid: 42, error: null, agent: 'codex', thread: 'thr_1',
+      costUsd: 0.5, inputTokens: 1, outputTokens: 2, turns: 1, instructions: '', rulesUsed: [{ ruleId: 1, version: 3, name: 'x' }], pid: 42, error: null, agent: 'codex', thread: 'thr_1', pinned: true, archived: false,
     })
     expect(s.recoverAfterRestart()).toEqual([{ id: 'abc', taskId: null }])
-    expect(s.sessions(10)[0]).toMatchObject({ status: 'stopped', rulesUsed: [{ version: 3 }], agent: 'codex', thread: 'thr_1' })
+    expect(s.sessions(10)[0]).toMatchObject({ status: 'stopped', rulesUsed: [{ version: 3 }], agent: 'codex', thread: 'thr_1', pinned: true, archived: false })
     expect(s.settings().mergePolicy).toBe('allow')
     // Databases from the Rust app: snake_case settings and rule refs.
     s.saveSettings({ max_concurrent: 3, theme: 'light', bogus: 1 } as never)

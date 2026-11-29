@@ -1,6 +1,6 @@
 // Claude Code sessions: live output, conversation history, tool activity and follow-ups.
 
-import { ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Pencil, Plus, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Pencil, Pin, PinOff, Plus, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState, QueuedMessage } from '../../../shared/api'
@@ -34,7 +34,7 @@ export function SessionsPage({ s }: { s: AppState }) {
 function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) {
   const selected = useUi((u) => u.selection.session)
   const paneIds = useUi((u) => u.sessionPanes)
-  const [liveOnly, setLiveOnly] = useState(false)
+  const [show, setShow] = useState<'all' | 'running' | 'archived'>('all')
   const [search, setSearch] = useState('')
   const live = s.sessions.filter((x) => isLive(x.status)).length
   const spentToday = spend(s.sessions, startOfToday())
@@ -44,9 +44,11 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
   const panes = sessionPanes(selected, paneIds).flatMap((id) => s.sessions.find((x) => x.id === id) ?? [])
   const grid = wide && panes.length > 1
   const q = search.toLowerCase()
+  const archived = s.sessions.filter((x) => x.archived).length
+  // Archived sessions are only in their own list. Pinned ones come first, then the running ones.
   const list = s.sessions
-    .filter((x) => (!liveOnly || isLive(x.status)) && (!q || x.title.toLowerCase().includes(q)))
-    .sort((a, b) => Number(isLive(b.status)) - Number(isLive(a.status)) || b.lastActivity - a.lastActivity)
+    .filter((x) => (show === 'archived' ? x.archived : !x.archived && (show === 'all' || isLive(x.status))) && (!q || x.title.toLowerCase().includes(q)))
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || Number(isLive(b.status)) - Number(isLive(a.status)) || b.lastActivity - a.lastActivity)
 
   return (
     <>
@@ -63,8 +65,9 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
         }
       />
       <div className="mb-4 flex items-center gap-2">
-        <Chip active={!liveOnly} onClick={() => setLiveOnly(false)} count={s.sessions.length}>All</Chip>
-        <Chip active={liveOnly} onClick={() => setLiveOnly(true)} count={live}>Running</Chip>
+        <Chip active={show === 'all'} onClick={() => setShow('all')} count={s.sessions.length - archived}>All</Chip>
+        <Chip active={show === 'running'} onClick={() => setShow('running')} count={live}>Running</Chip>
+        {(archived > 0 || show === 'archived') && <Chip active={show === 'archived'} onClick={() => setShow('archived')} count={archived}>Archived</Chip>}
         <div className="ml-auto min-w-0">
           <SearchInput value={search} onChange={setSearch} placeholder="Filter sessions" />
         </div>
@@ -101,7 +104,10 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
                   >
                     <Dot tone={stalled ? 'warning' : SESSION_TONE[x.status]} pulse={x.status === 'working' && !stalled} />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium">{x.title}</div>
+                      <div className="flex items-center gap-1.5 text-sm font-medium">
+                        {x.pinned && <Pin size={12} className="shrink-0 text-primary" aria-label="Pinned" />}
+                        <span className="truncate">{x.title}</span>
+                      </div>
                       <div className="faint truncate text-xs">
                         {s.repos.find((r) => r.id === x.repoId)?.name ?? 'No repository'} · {shortModel(x.model)} · {duration((x.endedAt ?? Date.now()) - x.startedAt)} · {used(x)}
                       </div>
@@ -200,6 +206,16 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
       >
         <Copy size={14} />
       </button>
+      {!x.archived && (
+        <button className="btn btn-ghost btn-xs btn-square" title={x.pinned ? 'Unpin' : 'Pin to the top of the list'} aria-label={x.pinned ? 'Unpin' : 'Pin to the top of the list'} aria-pressed={x.pinned} onClick={() => send({ type: 'pinSession', id: x.id, on: !x.pinned })}>
+          {x.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+        </button>
+      )}
+      {!isLive(x.status) && (
+        <button className="btn btn-ghost btn-xs btn-square" title={x.archived ? 'Bring back to the list' : 'Archive: out of the list, kept and searchable'} aria-label={x.archived ? 'Bring back to the list' : 'Archive'} onClick={() => send({ type: 'archiveSession', id: x.id, on: !x.archived })}>
+          {x.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+        </button>
+      )}
       {x.taskId != null && <button className="btn btn-xs" onClick={() => openTask(x.taskId!)}><ListTodo size={13} /> Task #{x.taskId}</button>}
       {isLive(x.status) && (
         <button className="btn btn-xs btn-error btn-soft" title="Interrupt and stop; send a message later to resume" onClick={() => send({ type: 'stopSession', id: x.id })}>

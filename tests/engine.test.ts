@@ -464,6 +464,25 @@ describe('attached images', () => {
   })
 })
 
+describe('session list', () => {
+  it('pins and archives a session, and a new message brings an archived one back', async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Old work', 'plain work') })
+    await waitFor(e, 'completion', (s) => status(s, 'Old work') === 'completed')
+    const id = e.state.sessions[0].id
+    expect(e.state.sessions[0]).toMatchObject({ pinned: false, archived: false })
+    e.command({ type: 'pinSession', id, on: true })
+    expect(e.state.sessions[0].pinned).toBe(true)
+    // Archived is done with: it does not stay pinned.
+    e.command({ type: 'archiveSession', id, on: true })
+    expect(e.state.sessions[0]).toMatchObject({ pinned: false, archived: true })
+    e.command({ type: 'sendMessage', session: id, text: 'one more thing' })
+    await waitFor(e, 'its answer', () => e.transcript(id).some((x) => x.text === 'Working on: one more thing'))
+    expect(e.state.sessions[0].archived).toBe(false)
+    e.command({ type: 'archiveSession', id: 'gone', on: true })
+  })
+})
+
 describe('disk space', () => {
   it('deletes only ignored build folders, and only where no agent is working', async () => {
     const { e, repoId } = await setup({ requireApproval: false })
