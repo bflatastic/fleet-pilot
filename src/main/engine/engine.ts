@@ -41,11 +41,13 @@ import * as claude from './claude'
 import {
   applicableRules,
   canTransition,
+  commandRepos,
   compose,
   findDuplicate,
   isBuildCommand,
   isGitCommand,
   isMergeCommand,
+  mergeNotice,
   nextRunnable,
   now,
   queueOrder,
@@ -199,8 +201,8 @@ interface Live {
   inTurn: boolean
   started: number
   stderr: string[]
-  /** tool_use id -> [tool name, shell command]. */
-  tools: Map<string, [string, string | null]>
+  /** tool_use id -> [tool name, shell command, when it started]. */
+  tools: Map<string, [string, string | null, number]>
 }
 
 interface LaunchSpec {
@@ -236,6 +238,8 @@ export class Engine {
   private store: Store
   private live = new Map<string, Live>()
   private generation = 0
+  /** Merges already reported (`owner/name#7`), so two merge commands close together don't repeat one. */
+  private mergesTold = new Set<string>()
   /** Tasks whose worktree is being prepared (they hold a slot). */
   private preparing = new Set<Id>()
   /** Tasks to continue in their previous Claude session next launch. */
@@ -1023,7 +1027,7 @@ export class Engine {
           live.running.delete(r.toolUseId)
           const tool = live.tools.get(r.toolUseId)
           const cmd = tool?.[1]
-          if (cmd && isMergeCommand(cmd)) this.onAgentMerge(sid, cmd, r.isError)
+          if (cmd && isMergeCommand(cmd)) void this.onAgentMerge(sid, cmd, r.isError, tool![2])
           if (cmd && r.isError && BLOCKED_BY_AUTO_MODE.test(r.content)) this.onBlocked(sid, tool![0], cmd, r.content)
           if (cmd && isBuildCommand(cmd)) {
             this.log('build', r.isError ? 'error' : 'success', `\`${truncate(cmd, 80)}\` ${r.isError ? 'failed' : 'passed'}`, this.sessionRefs(sid))
@@ -1065,21 +1069,39 @@ export class Engine {
         const s = this.session(sid)
         this.pushAudit({ at: now(), repoId: s?.repoId ?? null, actor: `agent:${sid.slice(0, 8)}`, command: cmd, cwd: s?.cwd ?? '', exitCode: null, output: '' })
       }
-      live.tools.set(b.id, [b.name, cmd])
+      live.tools.set(b.id, [b.name, cmd, now()])
       live.running.set(b.id, summary)
       this.addEntry(sid, 'tool_use', b.name, prefix + summary, false)
       if (!subagent) this.setSegment(sid, truncate(summary, 48), 'running')
     }
   }
 
-  /** Records a `gh pr merge` an agent ran (allowed by the merge policy) and refreshes GitHub. */
-  private onAgentMerge(sid: string, cmd: string, failed: boolean) {
+  /**
+   * Records what a `gh pr merge` an agent ran (allowed by the merge policy) really merged, and
+   * refreshes GitHub. GitHub is asked, because the command may loop over pull requests, take them
+   * from variables, or only mention a merge.
+   */
+  private async onAgentMerge(sid: string, cmd: string, failed: boolean, started: number) {
     const refs = this.sessionRefs(sid)
     const command = truncate(cmd.split('\n')[0], 100)
+    const own = this.repo(refs.repo)?.github
+    const named = commandRepos(cmd)
+    const repos = named.length || !own ? named : [own]
+    // A minute of slack for a clock that differs from GitHub's; `mergesTold` keeps a merge from being told twice.
+    const found = repos.length ? await Promise.all(repos.map((r) => github.listMerged(r, started - 60_000))).catch(() => null) : null
+    found?.forEach((all, i) => {
+      const prs = all.filter((p) => !this.mergesTold.has(`${repos[i]}#${p.number}`))
+      if (!prs.length) return
+      for (const p of prs) this.mergesTold.add(`${repos[i]}#${p.number}`)
+      const { title, body } = mergeNotice(repos[i]!, prs)
+      this.log('github', 'success', `Agent ${title.replace('Merged', 'merged')}: ${body}`, refs)
+      this.notify(title, body)
+    })
     if (failed) this.log('github', 'error', `Agent merge failed: \`${command}\``, refs)
-    else {
+    else if (!found) {
+      // GitHub could not say what was merged: name the session instead.
       this.log('github', 'success', `Agent merged: \`${command}\``, refs)
-      this.notify('Pull request merged by an agent', command)
+      this.notify('Pull request merged by an agent', this.session(sid)?.title ?? command)
     }
     if (refs.repo != null) this.refreshGithub(refs.repo)
   }
