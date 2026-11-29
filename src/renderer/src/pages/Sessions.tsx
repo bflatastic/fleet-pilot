@@ -1,10 +1,10 @@
 // Claude Code sessions: live output, conversation history, tool activity and follow-ups.
 
-import { ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Plus, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
+import { ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Pencil, Plus, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState, QueuedMessage } from '../../../shared/api'
-import { splitImages } from '../../../shared/attachments'
+import { splitImages, withoutImages } from '../../../shared/attachments'
 import type { Session, TranscriptEntry } from '../../../shared/model'
 import { AGENT_LABEL, isLive } from '../../../shared/model'
 import { MAX_PANES, sessionPanes } from '../../../shared/panes'
@@ -266,7 +266,7 @@ function Conversation({ s, x, toolsOnly = false, dense = false }: { s: AppState;
         </div>
       )}
       <Transcript entries={entries} who={AGENT_LABEL[x.agent]} repo={s.repos.find((r) => r.id === x.repoId)?.github ?? null} toolsOnly={toolsOnly} dense={dense} working={x.status === 'working'} waitingOn={[...s.segments].reverse().find((g) => g.sessionId === x.id && g.end == null)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
-      <Composer x={x} queued={s.queued[x.id] ?? []} dense={dense} />
+      <Composer x={x} queued={s.queued[x.id] ?? []} dense={dense} entries={entries} />
     </>
   )
 }
@@ -476,8 +476,19 @@ function Entry({ e, repo, who }: { e: TranscriptEntry; repo?: string | null; who
 }
 
 /** While Claude is busy, messages queue (sent when the turn ends); "Send now" steers the running turn. */
-function Composer({ x, queued, dense }: { x: Session; queued: QueuedMessage[]; dense: boolean }) {
+/** `entries`: the conversation, for recalling an earlier prompt with the arrow keys. */
+function Composer({ x, queued, dense, entries }: { x: Session; queued: QueuedMessage[]; dense: boolean; entries: TranscriptEntry[] | null }) {
   const [text, setText] = useState('')
+  // Which earlier prompt is in the box (counted from the oldest), while the arrow keys walk through them.
+  const [recalled, setRecalled] = useState<number | null>(null)
+  /** Up in an empty box brings back the prompt before; Down goes forward again, and past the newest empties the box. */
+  const recall = (step: -1 | 1) => {
+    const sent = [...new Set((entries ?? []).filter((e) => e.kind === 'user').map((e) => withoutImages(e.text)).filter(Boolean))]
+    const at = (recalled ?? sent.length) + step
+    if (at < 0 || !sent.length) return
+    setRecalled(at < sent.length ? at : null)
+    setText(sent[at] ?? '')
+  }
   const images = useImages()
   const busy = isLive(x.status)
   const who = AGENT_LABEL[x.agent]
@@ -504,6 +515,17 @@ function Composer({ x, queued, dense }: { x: Session; queued: QueuedMessage[]; d
               <button className="btn btn-ghost btn-xs shrink-0" title={`Send to ${who} now; it picks the message up at its next step`} onClick={() => send({ type: 'sendQueuedNow', session: x.id, id: m.id })}>
                 <Send size={12} /> Send now
               </button>
+              <button
+                className="btn btn-ghost btn-xs btn-square shrink-0"
+                aria-label="Edit this message"
+                title="Take it back into the box to change it"
+                onClick={() => {
+                  setText((draft) => [draft.trim(), m.text].filter(Boolean).join('\n\n'))
+                  send({ type: 'removeQueued', session: x.id, id: m.id })
+                }}
+              >
+                <Pencil size={12} />
+              </button>
               <button className="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Remove from queue" title="Remove from queue" onClick={() => send({ type: 'removeQueued', session: x.id, id: m.id })}>
                 <X size={13} />
               </button>
@@ -522,11 +544,17 @@ function Composer({ x, queued, dense }: { x: Session; queued: QueuedMessage[]; d
           aria-label={`Message to ${x.title}`}
           placeholder={dense ? (busy ? 'Queue a message…' : 'Send a follow-up…') : busy ? `Queue a message; it is sent when ${who} finishes this turn…` : 'Send a follow-up; the conversation resumes in its folder…'}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value)
+            setRecalled(null)
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
               e.preventDefault()
               void submit()
+            } else if ((e.key === 'ArrowUp' && (text === '' || recalled != null)) || (e.key === 'ArrowDown' && recalled != null)) {
+              e.preventDefault()
+              recall(e.key === 'ArrowUp' ? -1 : 1)
             }
           }}
         />
