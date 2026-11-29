@@ -9,7 +9,7 @@ import { isActive, isTerminal, isWaiting, TASK_STATUS_LABEL } from '../../../sha
 import { PrioritySelect, RepoSelect, WorkflowSelect } from '../components/Dialogs'
 import { Banner, Card, Chip, DetailHeader, EmptyState, KeyValues, PageHeader, Prose, Row, SearchInput, Section, Spinner, SplitView, TASK_TONE, TaskBadge, toneBg } from '../components/ui'
 import { ago, clock, dateTime, duration } from '../lib/format'
-import { confirmThen, go, openDialog, openGithub, openSession, send, ui, useUi } from '../lib/store'
+import { closeDetail, confirmThen, go, openDialog, openGithub, openSession, send, ui, useUi } from '../lib/store'
 
 type Filter = 'all' | 'waiting' | 'active' | 'done' | 'failed'
 const FILTERS: [Filter, string, (s: TaskStatus) => boolean][] = [
@@ -202,12 +202,11 @@ function TaskDetail({ s, t }: { s: AppState; t: Task }) {
   const [editing, setEditing] = useState(false)
   const repo = s.repos.find((r) => r.id === t.repoId)
   const session = t.sessionId ? s.sessions.find((x) => x.id === t.sessionId) : undefined
-  const close = () => ui.set((u) => ({ selection: { ...u.selection, task: null } }))
   const id = t.id
 
   return (
     <div>
-      <DetailHeader title={t.title} onClose={close}>
+      <DetailHeader title={t.title} onClose={closeDetail}>
         <TaskBadge status={t.status} />
         <span className="faint text-xs">
           #{t.id} · created {ago(t.createdAt)}

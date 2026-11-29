@@ -19,8 +19,9 @@ function Modal({ title, children, footer, width = 'w-[560px]' }: { title: string
     return () => window.removeEventListener('keydown', esc)
   }, [])
   return (
-    <div className="modal modal-open" onMouseDown={(e) => e.target === e.currentTarget && closeDialog()}>
-      <div className={`modal-box ${width} max-w-[calc(100vw-2rem)] border hairline p-6 shadow-2xl`}>
+    // On a phone, dialogs are sheets that rise from the bottom edge.
+    <div className="modal modal-open max-md:modal-bottom" onMouseDown={(e) => e.target === e.currentTarget && closeDialog()}>
+      <div className={`modal-box sheet ${width} max-w-[calc(100vw-2rem)] border hairline p-6 shadow-2xl max-md:w-full max-md:max-w-full max-md:border-x-0 max-md:border-b-0 max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))]`}>
         <div className="mb-5 flex items-center justify-between">
           <h3 className="text-lg font-semibold">{title}</h3>
           <button className="btn btn-ghost btn-sm btn-square -mr-2" onClick={closeDialog} aria-label="Close">

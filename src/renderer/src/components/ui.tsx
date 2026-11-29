@@ -1,6 +1,6 @@
 // Shared building blocks on top of daisyUI. Pages compose these instead of styling ad hoc.
 
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, Search, X, type LucideIcon } from 'lucide-react'
+import { AlertCircle, AlertTriangle, CheckCircle2, ChevronLeft, Info, Search, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { Level, SegmentState, SessionStatus, TaskStatus } from '../../../shared/model'
@@ -96,8 +96,12 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
         <h1 className="shrink-0 text-[13px] font-semibold">{title}</h1>
         {subtitle && <p className="faint ml-1.5 min-w-0 truncate text-[13px] max-md:hidden">{subtitle}</p>}
       </div>
-      {/* Controls sit at 28px in the 44px bar, leaving 8px above and below. */}
-      {actions && <div className="flex shrink-0 items-center gap-2 [&_.btn]:h-7 [&_.btn]:min-h-7 [&_.input]:h-7 [&_.select]:h-7">{actions}</div>}
+      {/* Controls sit at 28px in the 44px bar, leaving 8px above and below. On a phone, secondary buttons keep only their icon. */}
+      {actions && (
+        <div className="flex shrink-0 items-center gap-2 [&_.btn]:h-7 [&_.btn]:min-h-7 [&_.input]:h-7 [&_.select]:h-7 max-md:[&_.btn:not(.btn-primary)]:gap-0 max-md:[&_.btn:not(.btn-primary)]:px-2 max-md:[&_.btn:not(.btn-primary)]:text-[0px]">
+          {actions}
+        </div>
+      )}
     </header>
   )
 }
@@ -273,13 +277,24 @@ export function LabelChip({ name, color }: { name: string; color: string }) {
   )
 }
 
-/** Detail panel header with title and close button. */
+/** Phone only: the way back from a full-screen detail to the page's list. */
+export function BackButton({ onClick }: { onClick: () => void }) {
+  const { label } = PAGE_META[useUi((u) => u.page)]
+  return (
+    <button className="-mt-1 mb-2 -ml-2 flex h-9 items-center pr-2 text-sm font-medium text-primary md:hidden" onClick={onClick}>
+      <ChevronLeft size={22} aria-hidden /> {label}
+    </button>
+  )
+}
+
+/** Detail panel header with title and close button (on a phone, a back button instead). */
 export function DetailHeader({ title, onClose, children }: { title: string; onClose: () => void; children?: ReactNode }) {
   return (
     <div className="mb-6">
+      <BackButton onClick={onClose} />
       <div className="flex items-start gap-3">
         <h2 className="min-w-0 flex-1 pt-0.5 text-[17px] leading-6 font-semibold break-words">{title}</h2>
-        <button className="btn btn-ghost btn-sm btn-square -mt-1 -mr-2" onClick={onClose} aria-label="Close">
+        <button className="btn btn-ghost btn-sm btn-square -mt-1 -mr-2 max-md:hidden" onClick={onClose} aria-label="Close">
           <X size={16} />
         </button>
       </div>
@@ -288,7 +303,10 @@ export function DetailHeader({ title, onClose, children }: { title: string; onCl
   )
 }
 
-/** List with an optional resizable detail panel on the right. Width persists per page. On a phone the detail replaces the list. */
+/**
+ * List with an optional resizable detail panel on the right. Width persists per page. On a phone
+ * the detail takes over the page (`data-detail`, see styles.css).
+ */
 export function SplitView({ id, list, detail }: { id: string; list: ReactNode; detail: ReactNode | null }) {
   const key = `split:${id}`
   const [width, setWidth] = useState(() => Number(localStorage.getItem(key)) || 520)
@@ -311,7 +329,7 @@ export function SplitView({ id, list, detail }: { id: string; list: ReactNode; d
     }
   }, [key, width])
   return (
-    <div className="flex min-h-0 flex-1 gap-0">
+    <div className="flex min-h-0 flex-1 gap-0" data-detail={detail ? '' : undefined}>
       <div className={`page-scroll scroll-thin -mx-2 min-w-0 flex-1 overflow-y-auto px-2 ${detail ? 'max-md:hidden' : ''}`}>{list}</div>
       {detail && (
         <>
@@ -327,7 +345,7 @@ export function SplitView({ id, list, detail }: { id: string; list: ReactNode; d
           >
             <span className="h-full w-0.5 rounded-full transition-colors group-hover:bg-primary/50" />
           </div>
-          <aside className="surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in max-md:!w-full max-md:p-4" style={{ width: `max(${width}px, 50%)` }}>
+          <aside className="surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in max-md:-mx-4 max-md:-mb-6 max-md:!w-auto max-md:flex-1 max-md:animate-none max-md:rounded-none max-md:border-0 max-md:p-4" style={{ width: `max(${width}px, 50%)` }}>
             {detail}
           </aside>
         </>

@@ -32,11 +32,12 @@ export function ActivityRow({ a, s }: { a: Activity; s: AppState }) {
     <Row onClick={open} className={`py-2 ${open ? '' : 'cursor-default'}`}>
       <Icon size={14} className={`shrink-0 ${cls}`} />
       <span className="faint w-11 shrink-0 font-mono text-xs">{clock(a.at)}</span>
-      <span className="min-w-0 flex-1 truncate text-sm" title={a.message}>
+      {/* A phone has room for the message or the labels, not both: the message wins and wraps. */}
+      <span className="min-w-0 flex-1 truncate text-sm max-md:line-clamp-2 max-md:whitespace-normal" title={a.message}>
         {a.message}
       </span>
-      {a.repoId != null && <span className="faint shrink-0 text-xs">{s.repos.find((r) => r.id === a.repoId)?.name}</span>}
-      <span className="faint w-16 shrink-0 text-right text-xs">{KIND_LABEL[a.kind]}</span>
+      {a.repoId != null && <span className="faint shrink-0 text-xs max-md:hidden">{s.repos.find((r) => r.id === a.repoId)?.name}</span>}
+      <span className="faint w-16 shrink-0 text-right text-xs max-md:hidden">{KIND_LABEL[a.kind]}</span>
     </Row>
   )
 }

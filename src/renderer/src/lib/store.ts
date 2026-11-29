@@ -2,9 +2,11 @@
 // selection, dialogs, toasts). Both use useSyncExternalStore, so only subscribers re-render.
 
 import { useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
 
 import type { AppState, Command } from '../../../shared/api'
 import type { Id, Level } from '../../../shared/model'
+import { REMOTE } from './web-api'
 
 /** Minimal external store with selector subscriptions. */
 function createStore<T>(initial: T) {
@@ -119,6 +121,67 @@ ui.subscribe(() => {
 
 export function useUi<T>(select: (s: UiState) => T): T {
   return useSyncExternalStore(ui.subscribe, () => select(ui.get()))
+}
+
+/** The pages with a list and a detail panel, and the selection that opens the panel. */
+const DETAIL: Partial<Record<Page, keyof Selection>> = { tasks: 'task', sessions: 'session', github: 'github', repos: 'repo' }
+const detailOpen = (u: Pick<UiState, 'page' | 'selection'>) => {
+  const key = DETAIL[u.page]
+  return key != null && u.selection[key] != null
+}
+/** Closes the current page's detail panel. */
+export const closeDetail = () =>
+  ui.set((u) => {
+    const key = DETAIL[u.page]
+    return key ? { selection: { ...u.selection, [key]: null } } : {}
+  })
+
+// On a phone, opening a detail is a push: it slides in over the list, and the system back gesture
+// (or back button) closes it. One history entry stands for the open detail. Browser only; the
+// desktop window keeps both panes side by side.
+const phone = REMOTE ? matchMedia('(max-width: 767px)') : null
+if (phone) {
+  const apply = ui.set
+  /** The change comes from a back gesture: history has already moved. */
+  let popping = false
+  /** The browser animated that back gesture itself (iOS edge swipe), so we don't animate again. */
+  let animated = false
+  /** `history.back()` calls of ours whose popstate is still to come. */
+  let ownBacks = 0
+  ui.set = (next) => {
+    const before = ui.get()
+    const patch = typeof next === 'function' ? next(before) : next
+    const after = { ...before, ...patch }
+    const step = Number(detailOpen(after)) - Number(detailOpen(before))
+    if (!phone.matches || (step === 0 && after.page === before.page)) return apply(patch)
+    if (step > 0) history.pushState({ detail: true }, '')
+    else if (step < 0 && !popping && history.state?.detail) {
+      ownBacks++
+      history.back()
+    }
+    if (!document.startViewTransition || animated) return apply(patch)
+    // styles.css animates the page by direction.
+    // A change of page alone is a tab switch, even when it lands on (or leaves) an open detail.
+    document.documentElement.dataset.nav = !patch.selection || step === 0 ? 'tab' : step > 0 ? 'forward' : 'back'
+    // The transition applies the change on the next frame. A renderer that isn't drawing (a
+    // background tab) may not get one for a while, so the change never waits longer than this.
+    let applied = false
+    const run = () => {
+      if (applied) return
+      applied = true
+      flushSync(() => apply(patch))
+    }
+    document.startViewTransition(run)
+    setTimeout(run, 150)
+  }
+  window.addEventListener('popstate', (e) => {
+    if (ownBacks) return void ownBacks--
+    if (!detailOpen(ui.get())) return
+    popping = true
+    animated = (e as PopStateEvent & { hasUAVisualTransition?: boolean }).hasUAVisualTransition === true
+    closeDetail()
+    popping = animated = false
+  })
 }
 
 export const go = (page: Page) => ui.set({ page })

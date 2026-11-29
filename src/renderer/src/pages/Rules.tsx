@@ -8,7 +8,7 @@ import type { AppState } from '../../../shared/api'
 import type { Id, Rule } from '../../../shared/model'
 import { applicableRules, compose, templateVars, VARIABLES } from '../../../shared/rules'
 import { RepoSelect, WorkflowSelect } from '../components/Dialogs'
-import { Badge, Code, EmptyState, Kbd, PageHeader, Row, Section, Spinner, Toggle } from '../components/ui'
+import { BackButton, Badge, Code, EmptyState, Kbd, PageHeader, Row, Section, Spinner, Toggle } from '../components/ui'
 import { ago, dateTime } from '../lib/format'
 import { confirmThen, openDialog, send, toast, ui, useUi } from '../lib/store'
 
@@ -59,14 +59,15 @@ export function RulesPage({ s }: { s: AppState }) {
           </>
         }
       />
-      <div className="flex min-h-0 flex-1 gap-4">
-        <nav className="page-scroll under-header scroll-thin w-72 shrink-0 overflow-y-auto">
+      {/* On a phone the list and the editor take turns; an open rule takes over the page (`data-detail`). */}
+      <div className="flex min-h-0 flex-1 gap-4" data-detail={rule && !preview ? '' : undefined}>
+        <nav className={`page-scroll under-header scroll-thin w-72 shrink-0 overflow-y-auto max-md:w-full ${rule || preview ? 'max-md:hidden' : ''}`}>
           {group('Global', s.rules.filter((r) => r.scope === 'global'), () => openDialog({ kind: 'newRule', scope: 'global', repoId: null, workflow: null }))}
           {s.repos.map((repo) => group(repo.name, s.rules.filter((r) => r.scope === 'repo' && r.repoId === repo.id), () => openDialog({ kind: 'newRule', scope: 'repo', repoId: repo.id, workflow: null })))}
           <div className="muted mt-2 mb-2 px-3 text-xs font-semibold">Workflows</div>
           {s.workflows.map((w) => group(w.name, s.rules.filter((r) => r.scope === 'workflow' && r.workflow === w.key), () => openDialog({ kind: 'newRule', scope: 'workflow', repoId: null, workflow: w.key })))}
         </nav>
-        <section className="surface scroll-thin min-w-0 flex-1 overflow-y-auto p-6">
+        <section className={`surface scroll-thin min-w-0 flex-1 overflow-y-auto p-6 max-md:p-4 ${rule || preview ? '' : 'max-md:hidden'} ${rule && !preview ? 'max-md:-mx-4 max-md:-mb-6 max-md:rounded-none max-md:border-0' : ''}`}>
           {preview ? (
             <Composition s={s} />
           ) : rule ? (
@@ -125,6 +126,7 @@ function Editor({ s, rule, onDirty }: { s: AppState; rule: Rule; onDirty: (d: bo
 
   return (
     <div className="flex min-h-full flex-col">
+      <BackButton onClick={() => (dirty ? toast('warning', 'Save or revert your changes first') : ui.set((u) => ({ selection: { ...u.selection, rule: null } })))} />
       <div className="flex items-start gap-3">
         <input className="min-w-0 flex-1 bg-transparent text-xl font-semibold outline-none" value={name} onChange={(e) => setName(e.target.value)} />
         {dirty && <button className="btn btn-ghost btn-sm" onClick={revert}>Revert</button>}

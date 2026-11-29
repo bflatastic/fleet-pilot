@@ -6,7 +6,7 @@ import type { AppState } from '../../../shared/api'
 import type { Id, Repo } from '../../../shared/model'
 import { Badge, Banner, DetailHeader, Dot, EmptyState, KeyValues, PageHeader, Row, SESSION_TONE, Section, Spinner, SplitView } from '../components/ui'
 import { ago } from '../lib/format'
-import { confirmThen, go, openDialog, openRule, openSession, openTask, send, ui, useUi } from '../lib/store'
+import { closeDetail, confirmThen, go, openDialog, openRule, openSession, openTask, send, ui, useUi } from '../lib/store'
 import { isActive, isLive } from '../../../shared/model'
 
 const addRepo = (projectId: Id | null) => openDialog({ kind: 'addRepo', projectId })
@@ -117,7 +117,7 @@ function RepoDetail({ s, r }: { s: AppState; r: Repo }) {
   const norm = (p: string) => p.replace(/\\/g, '/').toLowerCase()
   return (
     <div>
-      <DetailHeader title={r.name} onClose={() => ui.set((u) => ({ selection: { ...u.selection, repo: null } }))}>
+      <DetailHeader title={r.name} onClose={closeDetail}>
         <span className="faint truncate font-mono text-xs">{r.path}</span>
         <button className="desktop-only btn btn-ghost btn-xs btn-square" title="Open in Explorer" onClick={() => window.api.openPath(r.path)}><FolderOpen size={13} /></button>
       </DetailHeader>

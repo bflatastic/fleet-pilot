@@ -12,7 +12,7 @@ import type { Id } from '../../../shared/model'
 import { RepoSelect } from '../components/Dialogs'
 import { Avatar, Badge, Banner, Card, DetailHeader, EmptyState, LabelChip, PageHeader, Prose, Row, SearchInput, Section, Segmented, Spinner, SplitView, TaskBadge } from '../components/ui'
 import { ago, agoIso } from '../lib/format'
-import { go, openDialog, openGithub, openTask, send, toast, ui, useUi } from '../lib/store'
+import { closeDetail, go, openDialog, openGithub, openTask, send, toast, ui, useUi } from '../lib/store'
 
 export function CheckIcon({ sum }: { sum: CheckSummary }) {
   const title = `${sum.passed} passed · ${sum.failed} failed · ${sum.pending} pending`
@@ -196,7 +196,6 @@ function AgentWork({ s, rid, n, title }: { s: AppState; rid: Id; n: number; titl
   )
 }
 
-const close = () => ui.set((u) => ({ selection: { ...u.selection, github: null } }))
 
 function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
   const n = pr.number
@@ -210,7 +209,7 @@ function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
 
   return (
     <div>
-      <DetailHeader title={pr.title} onClose={close}>
+      <DetailHeader title={pr.title} onClose={closeDetail}>
         <span className="faint text-xs">
           #{n} · {s.repos.find((r) => r.id === rid)?.name} · {pr.author?.login} · <span className="font-mono">{pr.headRefName} → {pr.baseRefName}</span> · updated {agoIso(pr.updatedAt)}
         </span>
@@ -346,7 +345,7 @@ function IssueDetail({ s, rid, issue }: { s: AppState; rid: Id; issue: Issue }) 
   const related = s.github[rid]?.prs.filter((pr) => pr.title.includes(`#${n}`) || pr.body.includes(`#${n}`)) ?? []
   return (
     <div>
-      <DetailHeader title={issue.title} onClose={close}>
+      <DetailHeader title={issue.title} onClose={closeDetail}>
         <span className="faint text-xs">
           #{n} · {s.repos.find((r) => r.id === rid)?.name} · opened by {issue.author?.login} · updated {agoIso(issue.updatedAt)}
         </span>

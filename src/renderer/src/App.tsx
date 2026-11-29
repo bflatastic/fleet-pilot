@@ -265,7 +265,7 @@ export function App() {
         {/* Content sits in an inset panel on the window chrome; on a phone it fills the width. */}
         <div className="min-w-0 flex-1 md:pr-2 md:pb-2">
           <main className="panel flex h-full flex-col overflow-hidden border-base-content/8 max-md:border-t md:rounded-xl md:border">
-            <div key={page} className="flex min-h-0 flex-1 flex-col px-4 pb-6 animate-in md:px-6">
+            <div key={page} className="page-root flex min-h-0 flex-1 flex-col px-4 pb-6 animate-in md:px-6">
               <Current s={s} />
             </div>
           </main>

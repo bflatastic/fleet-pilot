@@ -9,7 +9,7 @@ import { isLive } from '../../../shared/model'
 import { QuestionCard } from './Inbox'
 import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Prose, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
 import { bytes, clockSecs, duration, money, shortModel, startOfToday, tokens } from '../lib/format'
-import { openDialog, openRule, openTask, send, toast, ui, useUi, type SessionsView } from '../lib/store'
+import { closeDetail, openDialog, openRule, openTask, send, toast, ui, useUi, type SessionsView } from '../lib/store'
 import { SessionTimeline } from './Timeline'
 
 export function SessionsPage({ s }: { s: AppState }) {
@@ -123,11 +123,10 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
   const entries = useTranscript(x.id)
   const res = s.resources.perSession[x.id]
   const pending = s.questions.filter((q) => q.sessionId === x.id && q.status === 'pending')
-  const close = () => ui.set((u) => ({ selection: { ...u.selection, session: null } }))
 
   return (
     <div className="flex h-full flex-col">
-      <DetailHeader title={x.title} onClose={close}>
+      <DetailHeader title={x.title} onClose={closeDetail}>
         <SessionBadge status={x.status} />
         <span className="faint text-xs">
           {shortModel(x.model)} · {duration((x.endedAt ?? Date.now()) - x.startedAt)} · {x.turns} turns
