@@ -10,7 +10,7 @@ import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import zlib from 'node:zlib'
 
-import type { AppState, Command } from '../shared/api'
+import type { AppState, Command, TerminalEvent, TerminalInfo, TerminalPlace } from '../shared/api'
 import { MAX_IMAGE_BYTES, imageMime, type NewImage } from '../shared/attachments'
 import type { RemoteRepo } from '../shared/github'
 import type { TranscriptEntry } from '../shared/model'
@@ -21,6 +21,9 @@ export interface RemoteHost {
   command(c: Command): void
   transcript(sessionId: string): TranscriptEntry[]
   githubRepos(): Promise<RemoteRepo[]>
+  /** Session terminals, when the `remoteTerminal` setting lets a phone use them. */
+  openTerminal(session: string, place: TerminalPlace, cols: number, rows: number): TerminalInfo
+  terminals: { write(id: string, data: unknown): void; resize(id: string, cols: unknown, rows: unknown): void; close(id: string): void }
   /** Stores an attached image and returns its name; `attachment` is where a stored one is kept. */
   attach(image: NewImage): string
   attachment(name: string): string | null
@@ -181,7 +184,20 @@ export function createRemote(host: RemoteHost, dir: string) {
     if (method === 'POST' && url.pathname === '/api/command') {
       const cmd = JSON.parse(await body(req)) as Command
       if (typeof cmd?.type !== 'string') return text(req, res, 400, 'Not a command')
+      // Whether a phone may use the terminal is decided at the computer, not by the phone.
+      if (cmd.type === 'updateSettings') delete cmd.settings?.remoteTerminal
       host.command(cmd)
+      return void res.writeHead(204).end()
+    }
+    if (method === 'POST' && url.pathname === '/api/terminal') {
+      if (!host.state.settings.remoteTerminal) return text(req, res, 403, 'The terminal is turned off for phone access')
+      const t = JSON.parse(await body(req)) as { op?: string; session?: string; place?: TerminalPlace; id?: string; data?: string; cols?: number; rows?: number }
+      if (t.op === 'open') return json(req, res, host.openTerminal(String(t.session), t.place === 'project' ? 'project' : 'task', Number(t.cols), Number(t.rows)))
+      const id = String(t.id)
+      if (t.op === 'write') host.terminals.write(id, t.data)
+      else if (t.op === 'resize') host.terminals.resize(id, t.cols, t.rows)
+      else if (t.op === 'close') host.terminals.close(id)
+      else return text(req, res, 400, 'Not a terminal request')
       return void res.writeHead(204).end()
     }
     if (method === 'POST' && url.pathname === '/api/attach') return json(req, res, { name: host.attach(JSON.parse(await body(req, MAX_IMAGE_BODY)) as NewImage) })
@@ -222,6 +238,7 @@ export function createRemote(host: RemoteHost, dir: string) {
   return {
     push,
     transcript: (e: TranscriptEntry) => emit(event('transcript', JSON.stringify(e))),
+    terminal: (e: TerminalEvent) => host.state.settings.remoteTerminal && emit(event('terminal', JSON.stringify(e))),
     /** Loopback only: other computers reach it through Tailscale Serve, never directly. Resolves with the port in use. */
     listen: (port: number) =>
       new Promise<number>((resolve, reject) => {

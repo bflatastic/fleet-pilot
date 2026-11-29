@@ -12,7 +12,7 @@ import { gitGuard, guardRules, guardVerdict } from '../src/main/engine/engine'
 import * as git from '../src/main/engine/git'
 import { treeStat, type ProcInfo } from '../src/main/engine/monitor'
 import { Store } from '../src/main/engine/store'
-import { allowPrefixes, commandParts, isRulePrefix } from '../src/shared/commands'
+import { allowPrefixes, commandParts, isRulePrefix, looksLikeCommand } from '../src/shared/commands'
 import { mergePrs, parseRepoSlug, type PullRequest } from '../src/shared/github'
 import { imageMime, isAttachment, splitImages, withImages, withoutImages } from '../src/shared/attachments'
 import { parseInline, parseMarkdown } from '../src/shared/markdown'
@@ -275,6 +275,10 @@ describe('blocked commands', () => {
     expect(allowPrefixes(cmd, ['gh pr close', 'git log'])).toEqual([])
     expect(allowPrefixes('npm run deploy && node scripts/x.js && bash -c "rm -rf ."')).toEqual([])
     expect(allowPrefixes('cargo publish --dry-run')).toEqual(['cargo publish'])
+  })
+  it('tells a command in a message from other code', () => {
+    for (const yes of ['npm run create-owner', 'neon neon-auth config email-password update --disable-sign-up --project-id square-sound-44157907', 'git status']) expect([yes, looksLikeCommand(yes)]).toEqual([yes, true])
+    for (const no of ['README.md', 'npm', 'const total = 1', 'import x from y', 'Engine.say', 'first line\nsecond line']) expect([no, looksLikeCommand(no)]).toEqual([no, false])
   })
   it('accepts only narrow rule prefixes', () => {
     for (const ok of ['gh pr close', 'git fetch', 'cargo publish']) expect([ok, isRulePrefix(ok)]).toEqual([ok, true])

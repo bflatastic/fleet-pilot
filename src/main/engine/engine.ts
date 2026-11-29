@@ -12,7 +12,7 @@ import path from 'node:path'
 
 import { IMAGE_EXT, MAX_IMAGE_BYTES, imageMime, isAttachment, splitImages, withoutImages, type NewImage } from '../../shared/attachments'
 import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '../../shared/commands'
-import type { Answer, AppState, Command, NewTask, QueuedMessage, RemoteStatus, RepoInfo } from '../../shared/api'
+import type { Answer, AppState, Command, NewTask, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
 import { prKey } from '../../shared/api'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
 import { describeWriteOp, parseRepoSlug, hasConflicts, mergePrs, summarizeChecks, writeOpArgs } from '../../shared/github'
@@ -66,6 +66,7 @@ import {
   wouldCycle,
 } from './core'
 import * as git from './git'
+import { Terminals } from './terminal'
 import * as github from './github'
 import { Monitor } from './monitor'
 import * as push from './push'
@@ -271,6 +272,8 @@ interface Refs {
 export interface EngineHooks {
   onChange(state: AppState): void
   onTranscript(entry: TranscriptEntry): void
+  /** Output of a session terminal, for the pages that show it. */
+  onTerminal?(event: TerminalEvent): void
   notify(title: string, body: string): void
   /** Encrypt and decrypt a secret for storage (the operating system's own protection). */
   seal(plain: string): string
@@ -392,6 +395,7 @@ export class Engine {
     // Clearing first drops the exit events that follow, so nothing touches the closed store.
     this.live.clear()
     live.forEach((l) => l.proc.kill())
+    this.terminals.closeAll()
     this.store.close()
   }
 
@@ -403,6 +407,18 @@ export class Engine {
 
   transcript(sessionId: string): TranscriptEntry[] {
     return this.transcripts.get(sessionId) ?? this.store.transcript(sessionId, TRANSCRIPT_CAP)
+  }
+
+  /** Shells the developer opened in session folders. */
+  readonly terminals = new Terminals((e) => this.hooks.onTerminal?.(e))
+
+  /** The terminal of a session in its own folder or in the repository's checkout: started, or joined if it runs. */
+  openTerminal(sessionId: string, place: TerminalPlace, cols: number, rows: number): TerminalInfo {
+    const s = this.session(sessionId)
+    if (!s) throw new Error('That session no longer exists')
+    const cwd = place === 'project' ? this.repo(s.repoId)?.path : s.cwd
+    if (!cwd || !fs.existsSync(cwd)) throw new Error(`The folder is gone: ${cwd ?? 'no repository'}`)
+    return this.terminals.open(`${sessionId}:${place === 'project' ? 'project' : 'task'}`, cwd, cols, rows)
   }
 
   /** Keeps an image the developer attached and returns its name, which the message that uses it carries. */

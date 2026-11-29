@@ -7,6 +7,11 @@ files:
   - out/**
   - package.json
 asar: true
+# The terminal runs on a native module, with helper programs that must be real files on disk.
+asarUnpack:
+  - node_modules/node-pty/**
+# It ships built for Electron already; no compiler is needed here.
+npmRebuild: false
 win:
   target:
     - target: nsis

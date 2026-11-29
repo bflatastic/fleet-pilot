@@ -1,7 +1,7 @@
 // Claude Code sessions: live output, conversation history, tool activity and follow-ups.
 
 import { ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Plus, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState, QueuedMessage } from '../../../shared/api'
 import { splitImages } from '../../../shared/attachments'
@@ -14,7 +14,7 @@ import { Markdown } from '../components/Markdown'
 import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Prose, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
 import { bytes, clockSecs, duration, money, shortModel, spend, startOfToday, tokens, used } from '../lib/format'
 import { closeDetail, closePane, openBeside, openDialog, openRule, openSession, openTask, send, showSession, toast, ui, useUi, type SessionsView } from '../lib/store'
-import { useMedia } from '../lib/web-api'
+import { REMOTE, useMedia } from '../lib/web-api'
 import { SessionTimeline } from './Timeline'
 
 /** What the copy button copies: the id the agent's own CLI knows the conversation by. */
@@ -174,10 +174,16 @@ function useTranscript(sessionId: string) {
   return entries
 }
 
-type Tab = 'conversation' | 'tools' | 'instructions'
+// The terminal screen is a large library: it loads when the tab is first opened.
+const SessionTerminal = lazy(() => import('../components/Terminal'))
+
+type Tab = 'conversation' | 'tools' | 'instructions' | 'terminal'
 
 function SessionDetail({ s, x }: { s: AppState; x: Session }) {
   const [tab, setTab] = useState<Tab>('conversation')
+  // A command picked in the conversation is waiting for this session's terminal.
+  const typed = useUi((u) => u.typed?.session === x.id)
+  if (typed && tab !== 'terminal') setTab('terminal')
   const res = s.resources.perSession[x.id]
 
   return (
@@ -199,7 +205,7 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
         </span>
       </DetailHeader>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Segmented<Tab> value={tab} onChange={setTab} options={[['conversation', 'Conversation'], ['tools', 'Tool activity'], ['instructions', 'Instructions']]} />
+        <Segmented<Tab> value={tab} onChange={setTab} options={[['conversation', 'Conversation'], ['tools', 'Tool activity'], ['instructions', 'Instructions'], ['terminal', 'Terminal']]} />
         <span className="flex-1" />
         <button className="desktop-only btn btn-ghost btn-xs btn-square" title={`Open working directory: ${x.cwd}`} aria-label="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
         <button
@@ -224,7 +230,17 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
           <Banner tone="error">{x.error.slice(0, 600)}</Banner>
         </div>
       )}
-      {tab === 'instructions' ? <Instructions s={s} x={x} /> : <Conversation s={s} x={x} toolsOnly={tab === 'tools'} />}
+      {tab === 'instructions' ? (
+        <Instructions s={s} x={x} />
+      ) : tab !== 'terminal' ? (
+        <Conversation s={s} x={x} toolsOnly={tab === 'tools'} />
+      ) : REMOTE && !s.settings.remoteTerminal ? (
+        <EmptyState icon={SquareTerminal} title="The terminal is off for phone access" body="It gives this phone a shell on your computer, so it is off until you turn it on: Settings, Phone access, on the computer itself." />
+      ) : (
+        <Suspense fallback={<Spinner label="Opening the terminal…" />}>
+          <SessionTerminal s={s} x={x} />
+        </Suspense>
+      )}
     </div>
   )
 }
@@ -420,7 +436,7 @@ function Entry({ e, repo, who }: { e: TranscriptEntry; repo?: string | null; who
             <span className="font-semibold">{who}</span>
             <span className="faint">{clockSecs(e.at)}</span>
           </div>
-          <Markdown repo={repo}>{e.text}</Markdown>
+          <Markdown repo={repo} terminal={e.sessionId}>{e.text}</Markdown>
         </div>
       )
     case 'tool_use':

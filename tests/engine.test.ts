@@ -464,6 +464,21 @@ describe('attached images', () => {
   })
 })
 
+describe('session terminal', () => {
+  it("opens in the session's own folder or the repository's checkout", async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Needs a login', 'plain work') })
+    await waitFor(e, 'completion', (s) => status(s, 'Needs a login') === 'completed')
+    const s = e.state.sessions[0]
+    // The task's worktree is where its code is; the checkout is the developer's own copy.
+    expect(e.openTerminal(s.id, 'task', 80, 24)).toMatchObject({ id: `${s.id}:task`, cwd: s.cwd, end: 0 })
+    const project = e.openTerminal(s.id, 'project', 80, 24)
+    expect(project.cwd).toBe(e.state.repos[0].path)
+    expect(project.cwd).not.toBe(s.cwd)
+    expect(() => e.openTerminal('gone', 'task', 80, 24)).toThrow(/no longer exists/)
+  })
+})
+
 interface Line {
   argv?: string[]
   jsonrpc?: string

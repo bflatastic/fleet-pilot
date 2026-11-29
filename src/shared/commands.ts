@@ -21,6 +21,12 @@ const RUNS_CODE = /^(bash|sh|zsh|pwsh|powershell|cmd|node|deno|bun|python\d*|py|
 export const isRulePrefix = (p: unknown): p is string =>
   typeof p === 'string' && /^[\w.-]+( [a-z][a-z-]*){1,2}$/.test(p) && !RUNS_CODE.test(p.split(' ')[0]!)
 
+/** Words that start a line of code, not a command. */
+const CODE_WORD = /^(const|let|var|import|export|return|function|class|if|for|while|type|interface|def|fn|pub|use|async|await|new|public|private|static)$/
+
+/** Inline code that reads as a command line to run: a program and at least one more word, on one line. */
+export const looksLikeCommand = (code: string) => /^[a-z][\w.-]*( \S+)+$/.test(code) && code.length <= 400 && !CODE_WORD.test(code.split(' ')[0]!)
+
 /** The parts of a command line, split on `;`, `&&`, `||`, `|` and newlines outside quotes. */
 export function commandParts(command: string): string[] {
   const parts: string[] = []

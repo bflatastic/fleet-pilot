@@ -2,7 +2,7 @@
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 
-import type { Api, AppState } from '../shared/api'
+import type { Api, AppState, TerminalEvent } from '../shared/api'
 import type { TranscriptEntry } from '../shared/model'
 
 function subscribe<T>(channel: string, cb: (v: T) => void) {
@@ -21,6 +21,13 @@ const api: Api = {
   onTranscript: (cb) => subscribe<TranscriptEntry>('transcript', cb),
   attach: (image) => ipcRenderer.invoke('attach', image),
   attachmentUrl: (name) => `attachment:${name}`,
+  terminal: {
+    open: (session, place, cols, rows) => ipcRenderer.invoke('terminal:open', session, place, cols, rows),
+    write: (id, data) => ipcRenderer.send('terminal:write', id, data),
+    resize: (id, cols, rows) => ipcRenderer.send('terminal:resize', id, cols, rows),
+    close: (id) => ipcRenderer.send('terminal:close', id),
+    onEvent: (cb) => subscribe<TerminalEvent>('terminal', cb),
+  },
   githubRepos: () => ipcRenderer.invoke('githubRepos'),
   pickFolder: (title) => ipcRenderer.invoke('pickFolder', title),
   pickFile: (filters) => ipcRenderer.invoke('pickFile', filters),

@@ -24,6 +24,7 @@ src/
       codex.ts     Codex app-server protocol, translated into the same events (CODEX_INTEGRATION.md)
       acp.ts       Agent Client Protocol (Gemini through `agy acp`), likewise (GEMINI_INTEGRATION.md)
       rpc.ts       JSON-RPC over stdio, shared by those two drivers
+      terminal.ts  Shells the developer opens in session folders (node-pty)
       git.ts       git CLI: inspection, worktrees, protected branches, audit log
       github.ts    gh CLI: issues, PRs, checks, approved write operations
       monitor.ts   CPU / memory sampling, including per-session process trees
@@ -31,7 +32,8 @@ src/
   renderer/        React UI
     src/lib/       store.ts (state + UI state), format.ts, pages.ts
     src/components ui.tsx (design system), TitleBar (frameless window chrome), CommandPalette,
-                   Dialogs, Toasts, Attachments (picking images and showing them)
+                   Dialogs, Toasts, Attachments (picking images and showing them),
+                   Terminal (a session's shell on screen; loaded on demand)
     src/pages/     One file per page
 tests/             Vitest: core logic, integrations, end-to-end engine with a fake CLI
 ```
@@ -42,6 +44,16 @@ instructions, queued messages and the conversation history are plain text, so th
 images without a schema of their own. `Engine.say` turns the names back into images on the way to
 the agent, each driver in its CLI's own form, and leaves `[Image #n]` where each one was. The window
 loads a stored image as `attachment:<file>`, the phone as `/attachments/<file>`.
+
+**Session terminals.** The Terminal tab of a session is a real shell on the computer
+(`engine/terminal.ts`, a pseudo-terminal from node-pty) in the session's folder or the repository's
+own checkout. It is for what only the developer can do: a command that asks for a password, a login.
+What is typed and printed there goes to the shell and the page only, never to an agent or the
+history. A shell outlives the page: its output is numbered, so a page that opens it later shows what
+it missed once. A command in an agent's message gets a button that types it into the terminal
+without running it. Over phone access the terminal works only with the `remoteTerminal` setting on,
+which the phone itself cannot change (`remote.ts` drops it from a settings change). node-pty is the
+app's one runtime dependency: it ships prebuilt and is unpacked from the archive when packaged.
 
 Dependencies point one way: `renderer → shared ← main`. The renderer never touches SQLite or
 child processes; it reads `AppState` and sends `Command`s through `window.api`.

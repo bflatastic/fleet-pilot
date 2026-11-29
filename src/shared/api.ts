@@ -142,6 +142,27 @@ export interface RemoteStatus {
   error: string | null
 }
 
+/** Where a session's terminal opens: the folder the session works in, or the repository's own checkout. */
+export type TerminalPlace = 'task' | 'project'
+
+export interface TerminalInfo {
+  id: string
+  cwd: string
+  /** What it has printed so far (the last part of a long run), for a page that opens it later. */
+  output: string
+  /** How much it had printed in all when `output` was taken: events from here on are news. */
+  end: number
+}
+
+/** What a terminal printed, or `exit` once its shell has ended. */
+export interface TerminalEvent {
+  id: string
+  data?: string
+  /** How much the terminal had printed before `data`. */
+  at?: number
+  exit?: true
+}
+
 export interface QueuedMessage {
   id: number
   text: string
@@ -224,6 +245,16 @@ export interface Api {
   attach(image: NewImage): Promise<string>
   /** Where the page loads a stored image from. */
   attachmentUrl(name: string): string
+  /** A shell in a session's folder (see src/main/engine/terminal.ts). It keeps running when the page closes. */
+  terminal: {
+    /** Starts the session's terminal in that place, or joins the one already running. */
+    open(session: string, place: TerminalPlace, cols: number, rows: number): Promise<TerminalInfo>
+    write(id: string, data: string): void
+    resize(id: string, cols: number, rows: number): void
+    /** Ends the shell and whatever runs in it. */
+    close(id: string): void
+    onEvent(cb: (e: TerminalEvent) => void): () => void
+  }
   /** Repositories the signed-in `gh` account can reach. Rejects when gh is missing or signed out. */
   githubRepos(): Promise<RemoteRepo[]>
   pickFolder(title?: string): Promise<string | null>

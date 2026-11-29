@@ -4,7 +4,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, Notif
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import type { AppState, Command } from '../shared/api'
+import type { AppState, Command, TerminalPlace } from '../shared/api'
 import type { NewImage } from '../shared/attachments'
 import { Engine, REMOTE_OFF } from './engine/engine'
 import { createRemote, tailnet } from './remote'
@@ -101,6 +101,10 @@ app.whenReady().then(() => {
         win?.webContents.send('transcript', entry)
         remote?.transcript(entry)
       },
+      onTerminal: (event) => {
+        win?.webContents.send('terminal', event)
+        remote?.terminal(event)
+      },
       notify: (title, body) => {
         if (Notification.isSupported()) new Notification({ title, body }).show()
       },
@@ -120,6 +124,10 @@ app.whenReady().then(() => {
   ipcMain.handle('state', () => engine?.state)
   ipcMain.handle('transcript', (_e, id: string) => engine?.transcript(id) ?? [])
   ipcMain.handle('githubRepos', () => engine!.githubRepos())
+  ipcMain.handle('terminal:open', (_e, session: string, place: TerminalPlace, cols: number, rows: number) => engine!.openTerminal(session, place, cols, rows))
+  ipcMain.on('terminal:write', (_e, id: string, data: string) => engine?.terminals.write(id, data))
+  ipcMain.on('terminal:resize', (_e, id: string, cols: number, rows: number) => engine?.terminals.resize(id, cols, rows))
+  ipcMain.on('terminal:close', (_e, id: string) => engine?.terminals.close(id))
   ipcMain.handle('attach', (_e, image: NewImage) => engine!.attach(image))
   // The window loads an attached image as `attachment:<name>` (the phone gets it over HTTP).
   protocol.handle('attachment', (req) => {

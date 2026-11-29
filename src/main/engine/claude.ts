@@ -359,12 +359,15 @@ export abstract class AgentChild {
     this.closeStdin()
     if (this.pid == null || this.exited) return
     if (process.platform === 'win32') {
-      spawn('taskkill', ['/PID', String(this.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+      killTree(this.pid)
     } else {
       this.child.kill('SIGKILL')
     }
   }
 }
+
+/** Windows: ends a process and everything it started. */
+export const killTree = (pid: number) => spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
 
 /** One Claude Code child process. */
 export class ClaudeProcess extends AgentChild implements Agent {

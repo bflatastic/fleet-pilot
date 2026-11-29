@@ -4,7 +4,7 @@
 
 import { useSyncExternalStore } from 'react'
 
-import type { Api, AppState } from '../../../shared/api'
+import type { Api, AppState, TerminalInfo } from '../../../shared/api'
 
 /** True in a browser, false in the desktop window. */
 export const REMOTE = !('api' in window)
@@ -52,6 +52,26 @@ function webApi(): Api {
   }
   const nothing = () => {}
   let state = {} as AppState
+  const terminal = async (request: object) => {
+    const r = await fetch('/api/terminal', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request) })
+    if (!r.ok) throw new Error(await r.text())
+    return r
+  }
+  // Keystrokes go one request at a time, or two could arrive the wrong way round; what is typed
+  // while one is on its way goes together in the next.
+  const typed: [id: string, data: string][] = []
+  let typing = false
+  const type = async () => {
+    if (typing) return
+    typing = true
+    while (typed.length) {
+      const id = typed[0]![0]
+      let data = ''
+      while (typed[0]?.[0] === id) data += typed.shift()![1]
+      await terminal({ op: 'write', id, data }).catch(() => setOnline(false))
+    }
+    typing = false
+  }
   return {
     send: (cmd) => void fetch('/api/command', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cmd) }).catch(() => setOnline(false)),
     // Each event carries only the top-level parts of the state that changed.
@@ -64,6 +84,16 @@ function webApi(): Api {
       return ((await r.json()) as { name: string }).name
     },
     attachmentUrl: (name) => `/attachments/${name}`,
+    terminal: {
+      open: async (session, place, cols, rows) => (await (await terminal({ op: 'open', session, place, cols, rows })).json()) as TerminalInfo,
+      write: (id, data) => {
+        typed.push([id, data])
+        void type()
+      },
+      resize: (id, cols, rows) => void terminal({ op: 'resize', id, cols, rows }).catch(nothing),
+      close: (id) => void terminal({ op: 'close', id }).catch(nothing),
+      onEvent: (cb) => listen('terminal', cb),
+    },
     githubRepos: () => get('/api/githubRepos'),
     // Folders and files live on the computer; the UI hides what needs them when REMOTE.
     pickFolder: async () => null,
