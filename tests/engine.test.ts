@@ -275,6 +275,22 @@ describe('engine', () => {
     expect(status(third.state, 'Second job')).toBe('paused')
   })
 
+  it('continues a session the developer kept using after its task had stopped', async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Done job', 'plain') })
+    await waitFor(e, 'task done', (s) => status(s, 'Done job') === 'completed' && s.sessions[0]?.status === 'ended')
+    const sid = e.state.tasks[0].sessionId!
+    // A follow-up typed into the session: it works again, while its task stays finished.
+    e.command({ type: 'sendMessage', session: sid, text: 'HANG on this follow-up' })
+    await waitFor(e, 'working again', (s) => s.sessions[0].status === 'working')
+    e.stop()
+    engines.splice(engines.indexOf(e), 1)
+    const again = engine(e.state.dataDir)
+    again.start()
+    await waitFor(again, 'session continued', () => again.transcript(sid).some((x) => x.text.startsWith('Working on: Craft Pilot was restarted while you were working')))
+    expect(status(again.state, 'Done job')).toBe('completed')
+  })
+
   it('pauses work at a Claude limit and carries on under another account', async () => {
     const { e, repoId } = await setup({ requireApproval: false, notifications: true })
     e.command({ type: 'createTask', task: newTask(repoId, 'Big job', 'LIMIT is reached') })
