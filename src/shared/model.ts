@@ -373,6 +373,8 @@ export interface Settings {
   notifications: boolean
   schedulerPaused: boolean
   worktreeRoot: string
+  /** Free space by itself when the worktree drive has fewer GB left than this. 0 = never. */
+  freeSpaceBelowGb: number
   /** Where repositories picked from GitHub are cloned. Empty = Documents\GitHub. */
   cloneRoot: string
   /** Command prefixes (`gh pr close`) the developer chose to always allow, on top of the built-in rules. */
@@ -408,6 +410,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifications: true,
   schedulerPaused: false,
   worktreeRoot: '',
+  freeSpaceBelowGb: 0,
   extraAllow: [],
   remoteAccess: false,
   remoteTerminal: false,

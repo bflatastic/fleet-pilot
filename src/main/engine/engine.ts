@@ -12,7 +12,7 @@ import path from 'node:path'
 
 import { IMAGE_EXT, MAX_IMAGE_BYTES, imageMime, isAttachment, splitImages, withoutImages, type NewImage } from '../../shared/attachments'
 import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '../../shared/commands'
-import type { Answer, AppState, Command, NewTask, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
+import type { Answer, AppState, Changes, ChangeScope, Command, NewTask, SearchHit, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
 import { prKey } from '../../shared/api'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
 import { describeWriteOp, parseRepoSlug, hasConflicts, mergePrs, summarizeChecks, writeOpArgs } from '../../shared/github'
@@ -356,6 +356,7 @@ export class Engine {
       github: {},
       prDetails: {},
       resources: { available: false, cpu: 0, memUsed: 0, memTotal: 0, cores: 1, history: [], perSession: {} },
+      disk: null,
       remote: REMOTE_OFF,
       stalled: [],
       queued: this.store.queued(),
@@ -389,7 +390,12 @@ export class Engine {
   }
 
   /** Stops timers and kills running agents (their conversations stay resumable). */
+  private stopped = false
+
   stop() {
+    // Work that was under way still finishes, but has nobody left to tell.
+    this.stopped = true
+    if (this.emitTimer) clearTimeout(this.emitTimer)
     this.timers.forEach(clearInterval)
     const live = [...this.live.values()]
     // Clearing first drops the exit events that follow, so nothing touches the closed store.
@@ -407,6 +413,24 @@ export class Engine {
 
   transcript(sessionId: string): TranscriptEntry[] {
     return this.transcripts.get(sessionId) ?? this.store.transcript(sessionId, TRANSCRIPT_CAP)
+  }
+
+  /** Messages in any conversation that contain `query`, newest first, each with the words around the match. */
+  search(query: string): SearchHit[] {
+    const q = String(query ?? '').trim()
+    if (q.length < 3) return []
+    return this.store.searchMessages(q, 30).map((m) => {
+      const text = withoutImages(m.text).replace(/\s+/g, ' ')
+      const at = Math.max(0, text.toLowerCase().indexOf(q.toLowerCase()) - 40)
+      return { session: m.sessionId, entry: m.id, at: m.at, mine: m.kind === 'user', snippet: `${at > 0 ? '…' : ''}${text.slice(at, at + 160)}` }
+    })
+  }
+
+  /** What a session changed in its folder: against the repository's default branch, or only what is uncommitted. */
+  changes(sessionId: string, scope: ChangeScope): Promise<Changes> {
+    const s = this.session(sessionId)
+    if (!s || !fs.existsSync(s.cwd)) return Promise.reject(new Error(s ? `The folder is gone: ${s.cwd}` : 'That session no longer exists'))
+    return git.changes(s.cwd, this.repo(s.repoId)?.defaultBranch ?? null, scope === 'uncommitted' ? 'uncommitted' : 'all')
   }
 
   /** Shells the developer opened in session folders. */
@@ -449,7 +473,7 @@ export class Engine {
 
   /** Publishes state to the UI, coalescing bursts of changes. */
   private changed() {
-    if (this.emitTimer) return
+    if (this.emitTimer || this.stopped) return
     this.emitTimer = setTimeout(() => {
       this.emitTimer = null
       this.hooks.onChange(this.state)
@@ -670,6 +694,63 @@ export class Engine {
     this.checkLiveSessions()
     if (this.ticks % 2 === 0) void this.sampleResources()
     if (this.ticks % 30 === 0) this.autoRefreshGithub()
+    if (this.ticks % 60 === 1) void this.sampleDisk()
+  }
+
+  private worktreeRoot = () => this.state.settings.worktreeRoot.trim() || path.join(this.state.dataDir, 'worktrees')
+  private freeing = false
+  private freedAt = 0
+
+  /** How full the drive with the worktrees is; frees space by itself when the developer set a threshold. */
+  private async sampleDisk() {
+    const root = this.worktreeRoot()
+    try {
+      const disk = await fs.promises.statfs(fs.existsSync(root) ? root : this.state.dataDir)
+      // To the nearest 100 MB: the pages are told when it changes, not on every write to the disk.
+      const round = (bytes: number) => Math.round(bytes / 1e8) * 1e8
+      const next = { free: round(disk.bavail * disk.bsize), total: round(disk.blocks * disk.bsize), freeing: this.freeing }
+      if (JSON.stringify(next) !== JSON.stringify(this.state.disk)) {
+        this.state.disk = next
+        this.changed()
+      }
+      const below = this.state.settings.freeSpaceBelowGb * 1024 ** 3
+      // Not again within half an hour: what could be deleted has been.
+      if (below > 0 && next.free < below && now() - this.freedAt > 30 * 60_000) void this.freeSpace()
+    } catch {
+      this.state.disk = null
+    }
+  }
+
+  /**
+   * Deletes build output from the worktrees of tasks no agent is working in. Files git tracks, new
+   * files and other ignored ones (`.env`) stay; what is deleted comes back with the next build.
+   */
+  async freeSpace() {
+    if (this.freeing) return
+    this.freeing = true
+    this.freedAt = now()
+    const before = this.state.disk?.free ?? 0
+    await this.sampleDisk()
+    let folders = 0
+    try {
+      for (const worktree of new Set(this.state.tasks.flatMap((t) => t.worktree ?? []))) {
+        // Asked again for each one: a task may have started in the meantime.
+        const busy = [...this.live.keys()].some((sid) => git.samePath(this.session(sid)?.cwd ?? '', worktree))
+        // A task that ran in the developer's own checkout has that as its folder: never cleaned.
+        const own = this.state.repos.some((r) => git.samePath(r.path, worktree))
+        if (busy || own || !fs.existsSync(worktree)) continue
+        for (const dir of await git.buildOutput(worktree).catch(() => [])) {
+          if (!dir.startsWith(path.resolve(worktree) + path.sep)) continue
+          await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 2 })
+          folders++
+        }
+      }
+    } finally {
+      this.freeing = false
+      await this.sampleDisk()
+    }
+    const gained = Math.max(0, (this.state.disk?.free ?? 0) - before) / 1024 ** 3
+    this.log('system', folders ? 'success' : 'info', folders ? `Freed ${gained.toFixed(1)} GB: deleted build output from idle worktrees (${folders === 1 ? '1 folder' : `${folders} folders`})` : 'No build output to delete: the idle worktrees have none')
   }
 
   private async sampleResources() {
@@ -734,6 +815,8 @@ export class Engine {
         this.state.projects = this.state.projects.filter((p) => p.id !== c.id)
         for (const r of this.state.repos) if (r.projectId === c.id) r.projectId = null
         return this.changed()
+      case 'freeSpace':
+        return void this.freeSpace()
       case 'removeWorktree':
         return void this.removeWorktree(c.repoId, c.path, c.force)
       case 'createTask':
@@ -1035,8 +1118,7 @@ export class Engine {
   private async prepareWorktree(task: Task, repo: Repo) {
     const id = task.id
     this.preparing.add(id)
-    const s = this.state.settings
-    const root = s.worktreeRoot.trim() || path.join(this.state.dataDir, 'worktrees')
+    const root = this.worktreeRoot()
     const slug = slugify(task.title, 32)
     const pr = task.source === 'pr' ? task.sourceNumber : null
     const branch = task.branch ?? (pr != null ? `cp/pr-${pr}-${id}` : `cp/${id}-${slug}`)

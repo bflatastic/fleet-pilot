@@ -464,6 +464,56 @@ describe('attached images', () => {
   })
 })
 
+describe('disk space', () => {
+  it('deletes only ignored build folders, and only where no agent is working', async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    // What git ignores in this repository and all its worktrees.
+    fs.appendFileSync(path.join(e.state.repos[0].path, '.git', 'info', 'exclude'), 'target/\nnode_modules/\n.env.local\n')
+    e.command({ type: 'createTask', task: newTask(repoId, 'Built', 'plain work') })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Building', 'HANG until told') })
+    await waitFor(e, 'one done, one working', (s) => status(s, 'Built') === 'completed' && s.sessions.some((x) => x.status === 'working'))
+    const [idle, busy] = ['Built', 'Building'].map((title) => e.state.tasks.find((t) => t.title === title)!.worktree!)
+    const put = (root: string, file: string) => {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+      fs.writeFileSync(path.join(root, file), 'x')
+    }
+    // Build output at the top and deeper down, a secret git ignores, a new file, and a folder
+    // that only shares a name with build output: nothing ignores it.
+    for (const root of [idle, busy]) for (const file of ['target/debug/app.exe', 'web/node_modules/pkg/index.js', '.env.local', 'notes.txt', 'dist/kept.js']) put(root, file)
+
+    await e.freeSpace()
+    const left = (root: string) => ['target', 'web/node_modules', '.env.local', 'notes.txt', 'dist/kept.js', 'web'].filter((f) => fs.existsSync(path.join(root, f)))
+    expect(left(idle)).toEqual(['.env.local', 'notes.txt', 'dist/kept.js', 'web'])
+    expect(left(busy)).toHaveLength(6)
+    expect(e.state.activity[0].message).toMatch(/^Freed \d+\.\d GB: deleted build output from idle worktrees \(2 folders\)$/)
+    expect(e.state.disk).toMatchObject({ freeing: false })
+    expect(e.state.disk!.free).toBeGreaterThan(0)
+    // Nothing left to delete is said, not counted as freed.
+    await e.freeSpace()
+    expect(e.state.activity[0].message).toMatch(/^No build output to delete/)
+  })
+})
+
+describe('search', () => {
+  it('finds what was said in any conversation, with the words around it', async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Rates', 'Look into the 50%_rate limit for uploads') })
+    await waitFor(e, 'completion', (s) => status(s, 'Rates') === 'completed')
+    const sid = e.state.sessions[0].id
+    // The developer's own message and the agent's echo of the task title; letter case does not matter.
+    const mine = e.search('RATE LIMIT')
+    expect(mine).toHaveLength(1)
+    expect(mine[0]).toMatchObject({ session: sid, mine: true, entry: e.transcript(sid)[0].id })
+    expect(mine[0].snippet).toContain('Look into the 50%_rate limit for uploads')
+    expect(e.search('working on').map((h) => h.mine)).toEqual([false])
+    // `%` and `_` are searched for as themselves, and two letters are too few to search for.
+    expect(e.search('50%_rate')).toHaveLength(1)
+    expect(e.search('50%xrate')).toHaveLength(0)
+    expect(e.search('5_%')).toHaveLength(0)
+    expect(e.search('ra')).toEqual([])
+  })
+})
+
 describe('session terminal', () => {
   it("opens in the session's own folder or the repository's checkout", async () => {
     const { e, repoId } = await setup({ requireApproval: false })

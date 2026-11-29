@@ -90,6 +90,17 @@ export interface EnvStatus {
   git: EnvCheck
 }
 
+/** The drive that holds the task worktrees. */
+export interface Disk {
+  free: number
+  total: number
+  /** Build output is being deleted from idle worktrees right now. */
+  freeing: boolean
+}
+
+/** Less free space than this is worth a warning: a large build fills it within the hour. */
+export const LOW_DISK_BYTES = 10 * 1024 ** 3
+
 /** Everything the UI renders. Transcripts are fetched separately (they can be large). */
 export interface AppState {
   dataDir: string
@@ -122,6 +133,8 @@ export interface AppState {
   github: Record<Id, GithubState>
   prDetails: Record<string, Loadable<PrDetail>>
   resources: Resources
+  /** Null until first measured, or where the system cannot say. */
+  disk: Disk | null
   remote: RemoteStatus
   stalled: string[]
   /** Messages waiting for a busy session, per session id, oldest first. Kept across restarts. */
@@ -140,6 +153,30 @@ export interface RemoteStatus {
   /** Where to switch HTTPS on for the Tailscale network, when that is what stopped the setup. */
   enableUrl: string | null
   error: string | null
+}
+
+/** A message found by searching the conversations. */
+export interface SearchHit {
+  session: string
+  /** The transcript entry, to show it in its conversation. */
+  entry: Id
+  at: Millis
+  /** Written by the developer, not an agent. */
+  mine: boolean
+  /** The part of the message around the match, on one line. */
+  snippet: string
+}
+
+/** Which changes of a session's folder to show: everything its branch added to the default branch, or only what is not committed yet. */
+export type ChangeScope = 'all' | 'uncommitted'
+
+export interface Changes {
+  /** What the diff is against: the default branch, or "the last commit". */
+  against: string
+  /** git's unified diff (see shared/diff.ts). */
+  diff: string
+  /** The diff was too long and is cut short. */
+  truncated: boolean
 }
 
 /** Where a session's terminal opens: the folder the session works in, or the repository's own checkout. */
@@ -234,6 +271,8 @@ export type Command =
   /** Only the given fields change. */
   | { type: 'updateSettings'; settings: Partial<Settings> }
   | { type: 'setSchedulerPaused'; paused: boolean }
+  /** Delete build output (`target`, `node_modules`, …) from the worktrees of tasks no agent is working in. */
+  | { type: 'freeSpace' }
 
 /** Exposed to the renderer by the preload script as `window.api`. */
 export interface Api {
@@ -245,6 +284,10 @@ export interface Api {
   attach(image: NewImage): Promise<string>
   /** Where the page loads a stored image from. */
   attachmentUrl(name: string): string
+  /** Messages in any conversation that contain `query` (three letters or more), newest first. */
+  search(query: string): Promise<SearchHit[]>
+  /** What a session changed in its folder. Rejects when the folder is gone or is not a git repository. */
+  changes(session: string, scope: ChangeScope): Promise<Changes>
   /** A shell in a session's folder (see src/main/engine/terminal.ts). It keeps running when the page closes. */
   terminal: {
     /** Starts the session's terminal in that place, or joins the one already running. */

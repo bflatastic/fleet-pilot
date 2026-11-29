@@ -1,12 +1,12 @@
 // Repository registry: projects, branches, worktrees, rules and sessions per repository.
 
-import { FolderGit2, FolderOpen, FolderPlus, GitBranch, Hammer, Import, Plus, RefreshCw, Sparkles, SquareTerminal, Trash2 } from 'lucide-react'
+import { FolderGit2, FolderOpen, FolderPlus, GitBranch, Hammer, HardDrive, Import, Plus, RefreshCw, Sparkles, SquareTerminal, Trash2 } from 'lucide-react'
 
 import type { AppState } from '../../../shared/api'
 import type { Id, Repo } from '../../../shared/model'
 import { Badge, Banner, DetailHeader, Dot, EmptyState, KeyValues, PageHeader, Row, SESSION_TONE, Section, Spinner, SplitView } from '../components/ui'
-import { ago } from '../lib/format'
-import { closeDetail, confirmThen, go, openDialog, openRule, openSession, openTask, send, ui, useUi } from '../lib/store'
+import { ago, bytes } from '../lib/format'
+import { closeDetail, confirmFreeSpace, confirmThen, go, openDialog, openRule, openSession, openTask, send, ui, useUi } from '../lib/store'
 import { isActive, isLive, WORKFLOW_PROJECT } from '../../../shared/model'
 
 const addRepo = (projectId: Id | null) => openDialog({ kind: 'addRepo', projectId })
@@ -19,9 +19,12 @@ export function ReposPage({ s }: { s: AppState }) {
     <>
       <PageHeader
         title="Repositories"
-        subtitle={`${s.repos.length} registered · ${s.projects.length} projects`}
+        subtitle={`${s.repos.length} registered · ${s.projects.length} projects${s.disk ? ` · ${bytes(s.disk.free)} free on the worktree disk` : ''}`}
         actions={
           <>
+            <button className="btn btn-sm btn-ghost" disabled={s.disk?.freeing} title="Delete build output from the worktrees of tasks that are not running" onClick={confirmFreeSpace}>
+              <HardDrive size={15} /> {s.disk?.freeing ? 'Freeing space…' : 'Free space'}
+            </button>
             <button className="btn btn-sm" onClick={() => openDialog({ kind: 'newProject' })}>
               <FolderPlus size={15} /> New project
             </button>

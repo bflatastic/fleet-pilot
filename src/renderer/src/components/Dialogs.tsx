@@ -98,13 +98,29 @@ export function PrioritySelect({ value, onChange, className = 'w-full' }: { valu
 }
 
 /** Which agent does the work. Shown once there is a choice: another agent's CLI is installed. */
-function AgentField({ s, value, onChange }: { s: AppState; value: AgentKind; onChange: (v: AgentKind) => void }) {
+/** `also`: for a task, more agents that each get their own copy of it, to compare what they make. */
+function AgentField({ s, value, onChange, also, onAlso }: { s: AppState; value: AgentKind; onChange: (v: AgentKind) => void; also?: AgentKind[]; onAlso?: (v: AgentKind[]) => void }) {
   const options = agentChoices(s.env, value)
   if (options.length < 2) return null
   return (
-    <Field label="Agent">
-      <div className="flex">
+    <Field label="Agent" hint={also?.length ? 'Each agent gets its own copy of the task and its own worktree, so you can compare what they make.' : undefined}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Segmented value={value} options={options} onChange={onChange} />
+        {also && onAlso && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="faint text-xs">Also give it to</span>
+            {options
+              .filter(([a]) => a !== value)
+              .map(([a, label]) => {
+                const on = also.includes(a)
+                return (
+                  <button key={a} type="button" aria-pressed={on} className={`btn btn-xs ${on ? 'btn-primary' : 'btn-ghost border-base-content/10'}`} onClick={() => onAlso(on ? also.filter((x) => x !== a) : [...also, a])}>
+                    {label}
+                  </button>
+                )
+              })}
+          </div>
+        )}
       </div>
     </Field>
   )
@@ -112,6 +128,7 @@ function AgentField({ s, value, onChange }: { s: AppState; value: AgentKind; onC
 
 function NewTask({ s, repoId, ...preset }: { s: AppState; repoId?: Id | null; workflow?: string; title?: string }) {
   const [agent, setAgent] = useState(s.settings.agent)
+  const [also, setAlso] = useState<AgentKind[]>([])
   const [title, setTitle] = useState(preset.title ?? '')
   const [description, setDescription] = useState('')
   const [repo, setRepo] = useState<Id | null>(repoId ?? (s.repos.length === 1 ? s.repos[0].id : null))
@@ -125,12 +142,16 @@ function NewTask({ s, repoId, ...preset }: { s: AppState; repoId?: Id | null; wo
     if (!valid) return
     const instructions = await images.attachTo(description)
     if (instructions == null) return
-    send({ type: 'createTask', task: { title, description: instructions, repoId: repo, workflow, priority, source: 'manual', sourceNumber: null, sourceUrl: null, approved, dependsOn, agent } })
+    // With several agents, each task says whose it is.
+    const agents = [agent, ...also.filter((a) => a !== agent)]
+    for (const a of agents) {
+      send({ type: 'createTask', task: { title: agents.length > 1 ? `${title.trim()} (${AGENT_LABEL[a]})` : title, description: instructions, repoId: repo, workflow, priority, source: 'manual', sourceNumber: null, sourceUrl: null, approved, dependsOn, agent: a } })
+    }
     closeDialog()
   }
   const candidates = s.tasks.filter((t) => !isTerminal(t.status)).slice(-12)
   return (
-    <Modal title="New task" footer={<Footer confirm="Create task" disabled={!valid} onConfirm={submit} />}>
+    <Modal title="New task" footer={<Footer confirm={also.some((a) => a !== agent) ? 'Create tasks' : 'Create task'} disabled={!valid} onConfirm={submit} />}>
       <Field label="Title">
         <input autoFocus className="input input-sm w-full" placeholder={`What should ${AGENT_LABEL[agent]} do?`} value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
       </Field>
@@ -145,7 +166,7 @@ function NewTask({ s, repoId, ...preset }: { s: AppState; repoId?: Id | null; wo
           <PrioritySelect value={priority} onChange={setPriority} />
         </Field>
       </div>
-      <AgentField s={s} value={agent} onChange={setAgent} />
+      <AgentField s={s} value={agent} onChange={setAgent} also={also} onAlso={setAlso} />
       <Field label="Instructions">
         <textarea className="textarea textarea-sm h-36 w-full" placeholder="Context, acceptance criteria, links… (Markdown)" value={description} onChange={(e) => setDescription(e.target.value)} {...images.box} />
         <ImageTray images={images} />

@@ -192,7 +192,7 @@ export function Chip({ active, onClick, children, count }: { active: boolean; on
 
 export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
-    <div role="tablist" className="tabs tabs-box tabs-xs bg-base-300/60">
+    <div role="tablist" className="tabs tabs-box tabs-xs flex-nowrap bg-base-300/60 whitespace-nowrap">
       {options.map(([v, label]) => (
         <button key={v} role="tab" className={`tab ${v === value ? 'tab-active' : ''}`} onClick={() => onChange(v)}>
           {label}

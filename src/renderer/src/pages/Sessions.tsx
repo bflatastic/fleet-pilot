@@ -1,15 +1,16 @@
 // Claude Code sessions: live output, conversation history, tool activity and follow-ups.
 
-import { ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Plus, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
+import { ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Pencil, Plus, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState, QueuedMessage } from '../../../shared/api'
-import { splitImages } from '../../../shared/attachments'
+import { splitImages, withoutImages } from '../../../shared/attachments'
 import type { Session, TranscriptEntry } from '../../../shared/model'
 import { AGENT_LABEL, isLive } from '../../../shared/model'
 import { MAX_PANES, sessionPanes } from '../../../shared/panes'
 import { QuestionCard } from './Inbox'
 import { AttachButton, AttachedImage, PickedImages, useImages } from '../components/Attachments'
+import { SessionChanges } from '../components/Changes'
 import { Markdown } from '../components/Markdown'
 import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Prose, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
 import { bytes, clockSecs, duration, money, shortModel, spend, startOfToday, tokens, used } from '../lib/format'
@@ -177,7 +178,7 @@ function useTranscript(sessionId: string) {
 // The terminal screen is a large library: it loads when the tab is first opened.
 const SessionTerminal = lazy(() => import('../components/Terminal'))
 
-type Tab = 'conversation' | 'tools' | 'instructions' | 'terminal'
+type Tab = 'conversation' | 'changes' | 'tools' | 'instructions' | 'terminal'
 
 function SessionDetail({ s, x }: { s: AppState; x: Session }) {
   const [tab, setTab] = useState<Tab>('conversation')
@@ -205,7 +206,10 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
         </span>
       </DetailHeader>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Segmented<Tab> value={tab} onChange={setTab} options={[['conversation', 'Conversation'], ['tools', 'Tool activity'], ['instructions', 'Instructions'], ['terminal', 'Terminal']]} />
+        {/* Five tabs are wider than a phone: the row scrolls sideways there. */}
+        <div className="scroll-thin max-w-full overflow-x-auto">
+          <Segmented<Tab> value={tab} onChange={setTab} options={[['conversation', 'Conversation'], ['changes', 'Changes'], ['tools', 'Tool activity'], ['instructions', 'Instructions'], ['terminal', 'Terminal']]} />
+        </div>
         <span className="flex-1" />
         <button className="desktop-only btn btn-ghost btn-xs btn-square" title={`Open working directory: ${x.cwd}`} aria-label="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
         <button
@@ -232,6 +236,8 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
       )}
       {tab === 'instructions' ? (
         <Instructions s={s} x={x} />
+      ) : tab === 'changes' ? (
+        <SessionChanges x={x} onSent={() => setTab('conversation')} />
       ) : tab !== 'terminal' ? (
         <Conversation s={s} x={x} toolsOnly={tab === 'tools'} />
       ) : REMOTE && !s.settings.remoteTerminal ? (
@@ -260,7 +266,7 @@ function Conversation({ s, x, toolsOnly = false, dense = false }: { s: AppState;
         </div>
       )}
       <Transcript entries={entries} who={AGENT_LABEL[x.agent]} repo={s.repos.find((r) => r.id === x.repoId)?.github ?? null} toolsOnly={toolsOnly} dense={dense} working={x.status === 'working'} waitingOn={[...s.segments].reverse().find((g) => g.sessionId === x.id && g.end == null)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
-      <Composer x={x} queued={s.queued[x.id] ?? []} dense={dense} />
+      <Composer x={x} queued={s.queued[x.id] ?? []} dense={dense} entries={entries} />
     </>
   )
 }
@@ -305,9 +311,15 @@ function Transcript({ entries, who, repo, toolsOnly, dense, working, waitingOn }
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const list = entries?.filter((e) => !toolsOnly || e.kind === 'tool_use' || e.kind === 'tool_result') ?? []
+  // A message found by search: shown in place of following the newest one.
+  const focus = useUi((u) => u.focusEntry)
   useLayoutEffect(() => {
-    if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight
-  }, [list.length])
+    const found = focus != null ? box.current?.querySelector(`[data-entry="${focus}"]`) : null
+    if (found) {
+      stick.current = false
+      found.scrollIntoView({ block: 'center' })
+    } else if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight
+  }, [list.length, focus])
   return (
     <div
       ref={box}
@@ -329,7 +341,7 @@ function Transcript({ entries, who, repo, toolsOnly, dense, working, waitingOn }
       {toolsOnly
         ? list.map((e) => <Entry key={e.id} e={e} />)
         : groupTools(list).map((g, i, all) =>
-            Array.isArray(g) ? <ToolGroup key={g[0]!.id} entries={g} active={working && i === all.length - 1} /> : <Entry key={g.id} e={g} repo={repo} who={who} />,
+            Array.isArray(g) ? <ToolGroup key={g[0]!.id} entries={g} active={working && i === all.length - 1} /> : <Entry key={g.id} e={g} repo={repo} who={who} found={g.id === focus} />,
           )}
       {working && entries && (
         <div className="faint flex items-center gap-2 py-1 text-xs">
@@ -408,12 +420,14 @@ function ToolGroup({ entries, active }: { entries: TranscriptEntry[]; active: bo
 }
 
 /** `who` names the agent on its messages; tool entries don't show it. */
-function Entry({ e, repo, who }: { e: TranscriptEntry; repo?: string | null; who?: string }) {
+/** `found`: the message a search led to, marked so it stands out. */
+function Entry({ e, repo, who, found = false }: { e: TranscriptEntry; repo?: string | null; who?: string; found?: boolean }) {
+  const mark = found ? 'outline-2 outline-offset-2 outline-primary/70' : ''
   switch (e.kind) {
     case 'user': {
       const { text, images } = splitImages(e.text, () => '')
       return (
-        <div className="rounded-box border border-primary/25 bg-primary/8 p-3">
+        <div data-entry={e.id} className={`rounded-box border border-primary/25 bg-primary/8 p-3 ${mark}`}>
           <div className="mb-1 flex items-center gap-2 text-xs">
             <span className="font-semibold text-primary">You</span>
             <span className="faint">{clockSecs(e.at)}</span>
@@ -431,7 +445,7 @@ function Entry({ e, repo, who }: { e: TranscriptEntry; repo?: string | null; who
     }
     case 'assistant':
       return (
-        <div className="py-1">
+        <div data-entry={e.id} className={`rounded-field py-1 ${mark}`}>
           <div className="mb-1 flex items-center gap-2 text-xs">
             <span className="font-semibold">{who}</span>
             <span className="faint">{clockSecs(e.at)}</span>
@@ -470,8 +484,19 @@ function Entry({ e, repo, who }: { e: TranscriptEntry; repo?: string | null; who
 }
 
 /** While Claude is busy, messages queue (sent when the turn ends); "Send now" steers the running turn. */
-function Composer({ x, queued, dense }: { x: Session; queued: QueuedMessage[]; dense: boolean }) {
+/** `entries`: the conversation, for recalling an earlier prompt with the arrow keys. */
+function Composer({ x, queued, dense, entries }: { x: Session; queued: QueuedMessage[]; dense: boolean; entries: TranscriptEntry[] | null }) {
   const [text, setText] = useState('')
+  // Which earlier prompt is in the box (counted from the oldest), while the arrow keys walk through them.
+  const [recalled, setRecalled] = useState<number | null>(null)
+  /** Up in an empty box brings back the prompt before; Down goes forward again, and past the newest empties the box. */
+  const recall = (step: -1 | 1) => {
+    const sent = [...new Set((entries ?? []).filter((e) => e.kind === 'user').map((e) => withoutImages(e.text)).filter(Boolean))]
+    const at = (recalled ?? sent.length) + step
+    if (at < 0 || !sent.length) return
+    setRecalled(at < sent.length ? at : null)
+    setText(sent[at] ?? '')
+  }
   const images = useImages()
   const busy = isLive(x.status)
   const who = AGENT_LABEL[x.agent]
@@ -498,6 +523,17 @@ function Composer({ x, queued, dense }: { x: Session; queued: QueuedMessage[]; d
               <button className="btn btn-ghost btn-xs shrink-0" title={`Send to ${who} now; it picks the message up at its next step`} onClick={() => send({ type: 'sendQueuedNow', session: x.id, id: m.id })}>
                 <Send size={12} /> Send now
               </button>
+              <button
+                className="btn btn-ghost btn-xs btn-square shrink-0"
+                aria-label="Edit this message"
+                title="Take it back into the box to change it"
+                onClick={() => {
+                  setText((draft) => [draft.trim(), m.text].filter(Boolean).join('\n\n'))
+                  send({ type: 'removeQueued', session: x.id, id: m.id })
+                }}
+              >
+                <Pencil size={12} />
+              </button>
               <button className="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Remove from queue" title="Remove from queue" onClick={() => send({ type: 'removeQueued', session: x.id, id: m.id })}>
                 <X size={13} />
               </button>
@@ -516,11 +552,17 @@ function Composer({ x, queued, dense }: { x: Session; queued: QueuedMessage[]; d
           aria-label={`Message to ${x.title}`}
           placeholder={dense ? (busy ? 'Queue a message…' : 'Send a follow-up…') : busy ? `Queue a message; it is sent when ${who} finishes this turn…` : 'Send a follow-up; the conversation resumes in its folder…'}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value)
+            setRecalled(null)
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
               e.preventDefault()
               void submit()
+            } else if ((e.key === 'ArrowUp' && (text === '' || recalled != null)) || (e.key === 'ArrowDown' && recalled != null)) {
+              e.preventDefault()
+              recall(e.key === 'ArrowUp' ? -1 : 1)
             }
           }}
         />

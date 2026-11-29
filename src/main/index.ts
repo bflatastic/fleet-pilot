@@ -4,7 +4,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, Notif
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import type { AppState, Command, TerminalPlace } from '../shared/api'
+import type { AppState, ChangeScope, Command, TerminalPlace } from '../shared/api'
 import type { NewImage } from '../shared/attachments'
 import { Engine, REMOTE_OFF } from './engine/engine'
 import { createRemote, tailnet } from './remote'
@@ -20,6 +20,14 @@ let engine: Engine | null = null
 let remote: ReturnType<typeof createRemote> | null = null
 let remoteOn = false
 const REMOTE_PORT = Number(process.env.CRAFT_PILOT_PORT) || 4747
+
+/**
+ * Sends to the window while there is one. The engine still reports for a moment after the window
+ * closed (a measurement or a git command that was under way), and sending to a closed window throws.
+ */
+function toWindow(channel: string, payload: unknown) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
+}
 
 /** Starts or stops phone access to follow the setting. */
 async function syncRemote(on: boolean) {
@@ -92,17 +100,17 @@ app.whenReady().then(() => {
   try {
     engine = new Engine(dataDir(), {
       onChange: (state) => {
-        win?.webContents.send('state', state)
+        toWindow('state', state)
         remote?.push()
         void syncRemote(state.settings.remoteAccess)
         if (nativeTheme.themeSource !== state.settings.theme) applyTheme(state.settings.theme)
       },
       onTranscript: (entry) => {
-        win?.webContents.send('transcript', entry)
+        toWindow('transcript', entry)
         remote?.transcript(entry)
       },
       onTerminal: (event) => {
-        win?.webContents.send('terminal', event)
+        toWindow('terminal', event)
         remote?.terminal(event)
       },
       notify: (title, body) => {
@@ -124,6 +132,8 @@ app.whenReady().then(() => {
   ipcMain.handle('state', () => engine?.state)
   ipcMain.handle('transcript', (_e, id: string) => engine?.transcript(id) ?? [])
   ipcMain.handle('githubRepos', () => engine!.githubRepos())
+  ipcMain.handle('search', (_e, query: string) => engine!.search(query))
+  ipcMain.handle('changes', (_e, session: string, scope: ChangeScope) => engine!.changes(session, scope))
   ipcMain.handle('terminal:open', (_e, session: string, place: TerminalPlace, cols: number, rows: number) => engine!.openTerminal(session, place, cols, rows))
   ipcMain.on('terminal:write', (_e, id: string, data: string) => engine?.terminals.write(id, data))
   ipcMain.on('terminal:resize', (_e, id: string, cols: number, rows: number) => engine?.terminals.resize(id, cols, rows))

@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
-import type { RepoInfo, Worktree } from '../../shared/api'
+import type { Changes, ChangeScope, RepoInfo, Worktree } from '../../shared/api'
 
 export interface GitRun {
   args: string[]
@@ -145,4 +145,50 @@ export async function removeWorktree(repo: string, wtPath: string, force: boolea
 export const samePath = (a: string, b: string) => {
   const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
   return norm(a) === norm(b)
+}
+
+/** More of a diff than this is not worth sending to a page; the rest is left out and said so. */
+const DIFF_LIMIT = 1_500_000
+
+/**
+ * What a checkout changed, as one unified diff: everything since its branch left `base` (`all`), or
+ * only what is not committed yet. Files git does not track yet are in it as new files. Reads only.
+ */
+export async function changes(cwd: string, base: string | null, scope: ChangeScope): Promise<Changes> {
+  if ((await run(cwd, ['rev-parse', '--is-inside-work-tree'])).code !== 0) throw new Error('This folder is not a git repository')
+  let since = 'HEAD'
+  let against = 'the last commit'
+  if (scope === 'all' && base) {
+    // Where the branch left the default branch: what the remote has, or the local one without a remote.
+    for (const ref of [`origin/${base}`, base]) {
+      const fork = await run(cwd, ['merge-base', 'HEAD', ref])
+      if (fork.code !== 0) continue
+      since = fork.stdout.trim()
+      against = base
+      break
+    }
+  }
+  const quiet = ['-c', 'core.quotepath=off', 'diff', '--no-color', '--no-ext-diff']
+  const tracked = await run(cwd, [...quiet, '-M', since, '--'])
+  if (tracked.code !== 0) throw new Error(`${commandLine(tracked)} failed: ${runOutput(tracked)}`)
+  let diff = tracked.stdout
+  const untracked = (await read(cwd, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean)
+  for (const file of untracked) {
+    if (diff.length > DIFF_LIMIT) break
+    // Exits with 1 when the two differ, which a new file always does.
+    diff += (await run(cwd, [...quiet, '--no-index', '--', '/dev/null', file])).stdout
+  }
+  return { against, diff: diff.slice(0, DIFF_LIMIT), truncated: diff.length > DIFF_LIMIT }
+}
+
+/** Folders that build tools and package managers fill, and fill again when asked. */
+const BUILD_DIRS = new Set(['target', 'node_modules', 'dist', 'build', 'out', '.next', '.turbo'])
+
+/**
+ * The build output in a checkout, as absolute paths: folders with one of those names that git
+ * ignores. A folder of that name that is committed, and every other ignored file (`.env`), is not in it.
+ */
+export async function buildOutput(cwd: string): Promise<string[]> {
+  const ignored = (await read(cwd, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'])).split('\0')
+  return ignored.filter((p) => p.endsWith('/') && BUILD_DIRS.has(path.basename(p))).map((p) => path.resolve(cwd, p))
 }
