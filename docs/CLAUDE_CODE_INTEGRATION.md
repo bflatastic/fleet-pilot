@@ -77,10 +77,16 @@ Every session gets a `--settings` file:
   `cp/x:main`, `…:refs/heads/main`). Agents work on task branches only.
 - **ask** for force pushes and remote branch deletions anywhere in the command (`--force`, `-f`, `+ref`,
   `--delete`, `:cp/…`).
-- **ask** for destructive git operations: force push, `reset --hard`, `clean`, `branch -D`,
-  `restore`, `rebase`, `merge`, `stash drop/clear`, `worktree remove`. These land in the Inbox.
+- **ask** for local git operations that can discard work: `reset --hard`, `clean`, `branch -D`,
+  `restore`, `rebase`, `merge`, `stash drop/clear`, `worktree remove`. These land in the Inbox,
+  **except in auto mode**: an ask rule always prompts, even in auto mode, so a trial `git merge` in a
+  scratch worktree stopped the agent until someone answered. In auto mode Claude Code's classifier
+  reviews these instead (it checks for uncommitted work before commands that would discard it).
 - **merge policy** (Settings → Pull request merges) for `gh pr merge`:
-  - *Allow* (the default): agents land their own PRs;
+  - *Allow* (the default): agents land their own PRs. This is an explicit allow rule, because
+    without one auto mode's classifier blocks merges into a shared repository. Verified against the
+    CLI: the rule covers `gh pr merge … | tail` and `cd x && gh pr merge …`, but not a command
+    that contains `$(…)`, which the classifier still reviews;
   - *Ask*: each merge waits for approval in the Inbox;
   - *Never*: blocked, and you merge from Issues & PRs.
 

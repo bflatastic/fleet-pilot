@@ -66,11 +66,16 @@ const HISTORY = 180
 
 // ----- session git guard -------------------------------------------------------------------
 
-/** Destructive git operations that go to the Inbox instead of running unattended. */
-const GUARD_ASK = [
-  'git push --force', 'git push -f', 'git push --force-with-lease', 'git reset --hard', 'git clean', 'git branch -D',
-  'git branch --delete', 'git checkout -- ', 'git restore', 'git stash drop', 'git stash clear', 'git rebase', 'git merge',
-  'git worktree remove', 'git checkout main',
+/** Force pushes always go to the Inbox instead of running unattended (see PUSH_ASK too). */
+const GUARD_ASK_PUSH = ['git push --force', 'git push -f', 'git push --force-with-lease']
+/**
+ * Local git operations that can discard work. They go to the Inbox, except in auto mode: there
+ * Claude Code's own check reviews them (it looks at uncommitted work first), while an ask rule
+ * always stops the agent, even for a trial merge in a scratch worktree.
+ */
+const GUARD_ASK_LOCAL = [
+  'git reset --hard', 'git clean', 'git branch -D', 'git branch --delete', 'git checkout -- ', 'git restore', 'git stash drop',
+  'git stash clear', 'git rebase', 'git merge', 'git worktree remove', 'git checkout main',
 ]
 /** Never allowed: agents work on task branches only. */
 const GUARD_DENY = ['git push origin main', 'git push origin master']
@@ -97,11 +102,16 @@ const exact = (cmds: string[]) => cmds.flatMap((c) => [`Bash(${c})`, `PowerShell
 /** The clone folder: the setting, or GitHub Desktop's conventional default. */
 const cloneRoot = (s: Settings) => s.cloneRoot.trim() || path.join(os.homedir(), 'Documents', 'GitHub')
 
-/** Permission rules for `--settings`; the merge policy decides what happens to `gh pr merge`. */
-export function gitGuard(merge: MergePolicy): string {
+/**
+ * Permission rules for `--settings`. The merge policy decides what happens to `gh pr merge`;
+ * `auto` (the session's permission mode is auto) leaves local git operations to Claude Code's check.
+ */
+export function gitGuard(merge: MergePolicy, auto = false): string {
   const deny = [...both(GUARD_DENY), ...exact(PUSH_DENY)]
-  const ask = [...both(GUARD_ASK), ...exact(PUSH_ASK)]
+  const ask = [...both(auto ? GUARD_ASK_PUSH : [...GUARD_ASK_PUSH, ...GUARD_ASK_LOCAL]), ...exact(PUSH_ASK)]
   const allow = exact(PUSH_ALLOW)
+  // An explicit rule, or auto mode's classifier blocks merges into a shared repository.
+  if (merge === 'allow') allow.push(...both(['gh pr merge']))
   if (merge === 'ask') ask.push(...both(['gh pr merge']))
   if (merge === 'deny') deny.push(...both(['gh pr merge']))
   return JSON.stringify({ permissions: { allow, deny, ask } })
@@ -758,7 +768,7 @@ export class Engine {
     const dir = path.join(this.state.dataDir, 'sessions', spec.sessionId)
     fs.mkdirSync(dir, { recursive: true })
     const settingsFile = path.join(dir, 'settings.json')
-    fs.writeFileSync(settingsFile, gitGuard(s.mergePolicy))
+    fs.writeFileSync(settingsFile, gitGuard(s.mergePolicy, s.permissionMode === 'auto'))
     let promptFile: string | undefined
     if (instructions.trim()) {
       promptFile = path.join(dir, 'instructions.md')

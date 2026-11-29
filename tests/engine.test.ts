@@ -204,8 +204,12 @@ describe('engine', () => {
     const { e, repoId } = await setup({ requireApproval: false })
     e.command({ type: 'createTask', task: newTask(repoId, 'Land it', 'MERGE when green') })
     await waitFor(e, 'merge activity', (s) => s.activity.some((a) => a.message.startsWith('Agent merged')))
-    const settings = fs.readFileSync(path.join(e.state.dataDir, 'sessions', e.state.sessions[0].id, 'settings.json'), 'utf8')
-    expect(settings).not.toContain('gh pr merge')
-    expect(settings).toContain('git push origin main')
+    const { allow, deny, ask } = JSON.parse(fs.readFileSync(path.join(e.state.dataDir, 'sessions', e.state.sessions[0].id, 'settings.json'), 'utf8')).permissions
+    // Allowed outright, so auto mode's classifier does not block it.
+    expect(allow).toContain('Bash(gh pr merge:*)')
+    expect([...deny, ...ask].join()).not.toContain('gh pr merge')
+    expect(deny).toContain('Bash(git push origin main:*)')
+    // Sessions run in auto mode by default: local git commands don't wait in the Inbox.
+    expect(ask).not.toContain('Bash(git merge:*)')
   })
 })
