@@ -4,6 +4,10 @@
 
 ### Unreleased
 
+- The open session takes 70% of the Sessions page, with its header on two short rows, so the
+  conversation has most of the room. Switching sessions no longer makes the message box jump.
+- Toasts dock in the sidebar above the queue card instead of covering the message box (on a phone,
+  under the title bar).
 - Phone access: Settings can serve the same UI to your own devices through Tailscale, with a phone
   layout: tab bar, full-screen details that slide in, the system back gesture to close them, and
   dialogs as bottom sheets. The server listens on this computer only; see

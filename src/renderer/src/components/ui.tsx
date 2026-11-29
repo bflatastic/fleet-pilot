@@ -287,10 +287,10 @@ export function BackButton({ onClick }: { onClick: () => void }) {
   )
 }
 
-/** Detail panel header with title and close button (on a phone, a back button instead). */
-export function DetailHeader({ title, onClose, children }: { title: string; onClose: () => void; children?: ReactNode }) {
+/** Detail panel header with title and close button (on a phone, a back button instead). `compact` leaves less room below. */
+export function DetailHeader({ title, onClose, children, compact = false }: { title: string; onClose: () => void; children?: ReactNode; compact?: boolean }) {
   return (
-    <div className="mb-6">
+    <div className={compact ? 'mb-3' : 'mb-6'}>
       <BackButton onClick={onClose} />
       <div className="flex items-start gap-3">
         <h2 className="min-w-0 flex-1 pt-0.5 text-[17px] leading-6 font-semibold break-words">{title}</h2>
@@ -305,16 +305,17 @@ export function DetailHeader({ title, onClose, children }: { title: string; onCl
 
 /**
  * List with an optional resizable detail panel on the right. Width persists per page. On a phone
- * the detail takes over the page (`data-detail`, see styles.css).
+ * the detail takes over the page (`data-detail`, see styles.css). `share` is the least the detail
+ * takes of the width, in percent.
  */
-export function SplitView({ id, list, detail }: { id: string; list: ReactNode; detail: ReactNode | null }) {
+export function SplitView({ id, list, detail, share = 50 }: { id: string; list: ReactNode; detail: ReactNode | null; share?: number }) {
   const key = `split:${id}`
   const [width, setWidth] = useState(() => Number(localStorage.getItem(key)) || 520)
   const drag = useRef<{ x: number; w: number } | null>(null)
   useEffect(() => {
     const move = (e: PointerEvent) => {
       if (!drag.current) return
-      setWidth(Math.min(Math.max(380, drag.current.w + drag.current.x - e.clientX), window.innerWidth * 0.68))
+      setWidth(Math.min(Math.max(380, drag.current.w + drag.current.x - e.clientX), window.innerWidth * 0.75))
     }
     const up = () => {
       if (drag.current) localStorage.setItem(key, String(Math.round(width)))
@@ -336,7 +337,7 @@ export function SplitView({ id, list, detail }: { id: string; list: ReactNode; d
           <div
             className="group flex w-4 shrink-0 cursor-col-resize justify-center max-md:hidden"
             onPointerDown={(e) => {
-              // Start from the width on screen: the half-page floor can make it wider than the saved width.
+              // Start from the width on screen: the `share` floor can make it wider than the saved width.
               drag.current = { x: e.clientX, w: (e.currentTarget.nextElementSibling as HTMLElement).offsetWidth }
               document.body.style.cursor = 'col-resize'
             }}
@@ -345,7 +346,7 @@ export function SplitView({ id, list, detail }: { id: string; list: ReactNode; d
           >
             <span className="h-full w-0.5 rounded-full transition-colors group-hover:bg-primary/50" />
           </div>
-          <aside className="surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in max-md:-mx-4 max-md:-mb-6 max-md:!w-auto max-md:flex-1 max-md:animate-none max-md:rounded-none max-md:border-0 max-md:p-4" style={{ width: `max(${width}px, 50%)` }}>
+          <aside className="surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in max-md:-mx-4 max-md:-mb-6 max-md:!w-auto max-md:flex-1 max-md:animate-none max-md:rounded-none max-md:border-0 max-md:p-4" style={{ width: `max(${width}px, ${share}%)` }}>
             {detail}
           </aside>
         </>
