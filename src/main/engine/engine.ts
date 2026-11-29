@@ -38,7 +38,7 @@ import type {
   TranscriptEntry,
   UsageWindow,
 } from '../../shared/model'
-import { DEFAULT_ACCOUNT, isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
+import { activeAccount, DEFAULT_ACCOUNT, isLimited, usageLabel, usageLevel, isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
 import * as claude from './claude'
 import {
   applicableRules,
@@ -54,6 +54,7 @@ import {
   now,
   queueOrder,
   reorder,
+  resetText,
   slugify,
   taskMessage,
   templateVars,
@@ -203,6 +204,10 @@ interface Live {
   inTurn: boolean
   started: number
   stderr: string[]
+  /** The Claude account this process runs under. */
+  account: string
+  /** Claude refused a request in this run because the account's limit is used up. */
+  limited: boolean
   /** tool_use id -> [tool name, shell command, when it started]. */
   tools: Map<string, [string, string | null, number]>
 }
@@ -229,6 +234,9 @@ export interface EngineHooks {
   onChange(state: AppState): void
   onTranscript(entry: TranscriptEntry): void
   notify(title: string, body: string): void
+  /** Encrypt and decrypt a secret for storage (the operating system's own protection). */
+  seal(plain: string): string
+  unseal(sealed: string): string
 }
 
 export const REMOTE_OFF: RemoteStatus = { port: 0, url: null, served: false, enableUrl: null, error: null }
@@ -248,6 +256,8 @@ export class Engine {
   private resumeNext = new Set<Id>()
   /** What was running when the app last closed. */
   private interrupted: { tasks: Id[]; sessions: string[] }
+  /** Work a Claude limit paused, to continue once the account has room. Sessions are named with when they stopped. */
+  private limited: { tasks: Id[]; sessions: { id: string; endedAt: number }[] }
   private queueSeq = 0
   private prevErrors = new Map<Id, string>()
   private transcripts = new Map<string, TranscriptEntry[]>()
@@ -276,13 +286,15 @@ export class Engine {
       this.store.addTaskEvent(t.id, 'paused', 'Interrupted: Craft Pilot was closed')
     }
     const settings = this.store.settings()
+    this.limited = this.store.kv('limited', { tasks: [], sessions: [] })
     this.state = {
       dataDir,
       cloneRoot: cloneRoot(settings),
       cloning: [],
       settings,
       env: { claude: null, gh: null, git: null },
-      accounts: this.store.kv('accounts', [DEFAULT_ACCOUNT]),
+      // Accounts stored by an older build lack newer fields; a check cut off by closing the app is over.
+      accounts: this.store.kv<ClaudeAccount[]>('accounts', [DEFAULT_ACCOUNT]).map((a) => ({ ...DEFAULT_ACCOUNT, ...a, checking: false })),
       projects: this.store.projects(),
       repos: this.store.repos(),
       repoInfo: {},
@@ -440,9 +452,12 @@ export class Engine {
     ])
     this.state.env = { claude: cl, gh, git: gv }
     this.changed()
-    const who = cl.ok ? await claude.signedIn(this.claudeProgram()) : null
-    if (who) this.updateAccount(DEFAULT_ACCOUNT.id, (a) => Object.assign(a, who))
+    if (cl.ok) await this.identify(DEFAULT_ACCOUNT.id)
   }
+
+  // ----- Claude accounts and their limits ---------------------------------------------
+
+  private account = () => activeAccount(this.state)
 
   private updateAccount(id: string, f: (a: ClaudeAccount) => void) {
     const a = this.state.accounts.find((x) => x.id === id)
@@ -452,16 +467,118 @@ export class Engine {
     this.changed()
   }
 
+  private tokens = () => this.store.kv<Record<string, string>>('accountTokens', {})
+
+  /** What a session needs in its environment to run under an account; nothing for this computer's own sign-in. */
+  private accountEnv(id: string): Record<string, string> {
+    const sealed = this.tokens()[id]
+    return sealed ? { CLAUDE_CODE_OAUTH_TOKEN: this.hooks.unseal(sealed) } : {}
+  }
+
+  private addAccount(name: string, token: string) {
+    // `claude setup-token` prints one long word; anything else is a paste gone wrong.
+    if (!/^\S{20,}$/.test(token.trim())) throw new Error('that is not a token from `claude setup-token`')
+    const id = `account-${now().toString(36)}`
+    this.store.setKv('accountTokens', { ...this.tokens(), [id]: this.hooks.seal(token.trim()) })
+    this.state.accounts.push({ ...DEFAULT_ACCOUNT, windows: {}, warned: {}, id, name: name.trim() || `Account ${this.state.accounts.length + 1}` })
+    this.updateAccount(id, () => {})
+    this.log('manual', 'info', `Claude account added: ${this.state.accounts.at(-1)!.name}`)
+    void this.checkAccount(id)
+  }
+
+  private removeAccount(id: string) {
+    if (id === DEFAULT_ACCOUNT.id) throw new Error("this computer's own sign-in cannot be removed")
+    const { [id]: _gone, ...tokens } = this.tokens()
+    this.store.setKv('accountTokens', tokens)
+    this.state.accounts = this.state.accounts.filter((a) => a.id !== id)
+    this.updateAccount(DEFAULT_ACCOUNT.id, () => {})
+    if (this.state.settings.account === id) this.updateSettings({ account: DEFAULT_ACCOUNT.id })
+  }
+
+  /** New sessions, and work a limit paused, continue under this account. */
+  private switchAccount(id: string, by: 'manual' | 'system') {
+    const a = this.state.accounts.find((x) => x.id === id)
+    if (!a) throw new Error('that account no longer exists')
+    if (this.account().id === id) return
+    this.updateSettings({ account: id })
+    this.log(by, 'info', `Now using the Claude account ${a.name}. Sessions already running finish on the account they started with.`)
+  }
+
+  private async identify(id: string, env: Record<string, string> = {}) {
+    const who = await claude.signedIn(this.claudeProgram(), env)
+    // A token sign-in may not name its plan; keep what is known.
+    if (who) this.updateAccount(id, (a) => Object.assign(a, { plan: who.plan ?? a.plan, email: who.email ?? a.email }))
+  }
+
+  /** Asks Claude Code who an account is and where it stands (a one-word turn on the smallest model). */
+  private async checkAccount(id: string) {
+    const a = this.state.accounts.find((x) => x.id === id)
+    if (!a || a.checking) return
+    this.updateAccount(id, (x) => (x.checking = true))
+    try {
+      const env = this.accountEnv(id)
+      await this.identify(id, env)
+      this.onUsage(id, await claude.probeUsage(this.claudeProgram(), this.state.dataDir, env))
+    } catch (e) {
+      this.log('error', 'error', `Could not check the Claude account ${a.name}: ${truncate((e as Error).message, 200)}`)
+    } finally {
+      this.updateAccount(id, (x) => (x.checking = false))
+    }
+  }
+
   /** Claude Code reports usage with every turn; each window keeps its latest figure. */
-  private onUsage(account: string, windows: Record<string, UsageWindow>) {
-    this.updateAccount(account, (a) => {
-      Object.assign(a.windows, windows)
-      a.usageAt = now()
+  private onUsage(id: string, u: claude.Usage) {
+    const t = now()
+    let hit = false
+    const close: [string, UsageWindow][] = []
+    this.updateAccount(id, (a) => {
+      Object.assign(a.windows, u.windows)
+      a.usageAt = t
+      hit = u.rejected && !isLimited(a, t)
+      // At least five minutes, so a reset time that is already past cannot make work retry in a loop.
+      a.limitedUntil = u.rejected ? Math.max(u.resetsAt ?? t + 3600_000, t + 300_000) : null
+      for (const [name, w] of Object.entries(u.windows)) {
+        const level = usageLevel(w.used)
+        // Each level is announced once; a window that reset (its share fell) is armed again.
+        if (level > (a.warned[name] ?? 0) && !u.rejected) close.push([name, w])
+        a.warned[name] = level
+      }
     })
+    const a = this.state.accounts.find((x) => x.id === id)
+    if (!a) return
+    const active = this.account().id === id
+    const other = active ? this.state.accounts.find((x) => x.id !== id && !isLimited(x, t)) : undefined
+    for (const [name, w] of close) {
+      const text = `${usageLabel(name)} usage is at ${Math.round(w.used * 100)}% on ${a.name} (${resetText(w.resetsAt)})`
+      this.log('system', 'warning', `Claude: ${text}${other ? `. ${other.name} has room: you can switch in Settings.` : ''}`)
+      this.notify('Claude limit is close', text)
+    }
+    if (!hit) return
+    const auto = other && this.state.settings.autoSwitchAccount
+    const text = `${a.name} has reached its Claude limit (${resetText(u.resetsAt)}). ${auto ? `Carrying on with ${other.name}.` : !active ? 'Its sessions wait until then.' : `Work waits until then${other ? `, or until you switch to ${other.name} in Settings` : ''}.`}`
+    this.log('system', 'error', text)
+    this.notify('Claude limit reached', text)
+    if (auto) this.switchAccount(other.id, 'system')
+  }
+
+  /** Work a limit paused goes on once the active account can take requests again: after the reset, or after a switch. */
+  private resumeLimited() {
+    const { tasks, sessions } = this.limited
+    if ((!tasks.length && !sessions.length) || isLimited(this.account(), now())) return
+    this.setLimited({ tasks: [], sessions: [] })
+    for (const id of tasks) this.resumeTask(id)
+    // Not a session the developer has continued in the meantime.
+    for (const x of sessions) if (this.session(x.id)?.endedAt === x.endedAt) this.sendMessage(x.id, 'The Claude usage limit no longer applies. Continue from where you left off.')
+  }
+
+  private setLimited(x: Engine['limited']) {
+    this.limited = x
+    this.store.setKv('limited', x)
   }
 
   private tick() {
     this.ticks++
+    this.resumeLimited()
     this.schedule()
     this.checkLiveSessions()
     if (this.ticks % 2 === 0) void this.sampleResources()
@@ -604,6 +721,14 @@ export class Engine {
         return void this.githubWrite(c.repoId, c.op)
       case 'updateSettings':
         return this.updateSettings(c.settings)
+      case 'addAccount':
+        return this.addAccount(c.name, c.token)
+      case 'removeAccount':
+        return this.removeAccount(c.id)
+      case 'switchAccount':
+        return this.switchAccount(c.id, 'manual')
+      case 'checkAccount':
+        return void this.checkAccount(c.id)
       case 'setSchedulerPaused':
         this.updateSettings({ schedulerPaused: c.paused })
         return this.log('manual', 'info', c.paused ? 'Queue paused: no new tasks will start' : 'Queue resumed')
@@ -777,7 +902,8 @@ export class Engine {
   /** Starts queued tasks while there are free slots. */
   private schedule() {
     const s = this.state.settings
-    if (s.schedulerPaused) return
+    // Nothing new starts on an account Claude is refusing: it would fail at once.
+    if (s.schedulerPaused || isLimited(this.account(), now())) return
     for (;;) {
       const busy = new Set(this.live.keys())
       const next = nextRunnable(this.state.tasks, this.state.deps, this.live.size + this.preparing.size, Math.max(1, s.maxConcurrent), busy)
@@ -916,6 +1042,7 @@ export class Engine {
 
     const generation = ++this.generation
     const sid = spec.sessionId
+    const account = this.account().id
     const proc = new claude.ClaudeProcess(
       {
         program: this.claudeProgram(),
@@ -927,7 +1054,7 @@ export class Engine {
         appendSystemPromptFile: promptFile,
         settingsFile,
         maxBudgetUsd: s.maxBudgetUsd,
-        env: s.buildJobs > 0 ? { CARGO_BUILD_JOBS: String(s.buildJobs) } : {},
+        env: { ...(s.buildJobs > 0 ? { CARGO_BUILD_JOBS: String(s.buildJobs) } : {}), ...this.accountEnv(account) },
         lowPriority: s.lowPriorityAgents,
       },
       (ev) => this.onProcessEvent(sid, generation, ev),
@@ -946,7 +1073,7 @@ export class Engine {
     this.live.set(sid, {
       proc, generation, pending: new Map(), segment: null,
       base: { cost: session.costUsd, input: session.inputTokens, output: session.outputTokens, turns: session.turns },
-      stop: null, turnOk: null, lastResult: null, unanswered: 1, acked: 0, echoes: false, running: new Map(), background: [], inTurn: true, started: t, stderr: [], tools: new Map(),
+      stop: null, turnOk: null, lastResult: null, unanswered: 1, acked: 0, echoes: false, running: new Map(), background: [], inTurn: true, started: t, stderr: [], tools: new Map(), account, limited: false,
     })
     this.saveSession(session)
     if (!this.transcripts.has(sid)) this.transcripts.set(sid, this.store.transcript(sid, TRANSCRIPT_CAP))
@@ -1072,7 +1199,8 @@ export class Engine {
         if (msg.subtype === 'permission_denied') this.addEntry(sid, 'error', null, msg.detail ?? 'A tool call was denied by a permission rule', true)
         return
       case 'usage':
-        return this.onUsage(DEFAULT_ACCOUNT.id, msg.windows)
+        if (msg.rejected) live.limited = true
+        return this.onUsage(live.account, msg)
       case 'other':
         return
     }
@@ -1247,6 +1375,11 @@ export class Engine {
     if (!ours && r.numTurns === 0) return
     live.turnOk = !r.isError
     live.lastResult = r.result
+    // CLIs that send no refusal event still say so in the result.
+    if (r.isError && !live.limited && claude.LIMIT_TEXT.test(r.result ?? '')) {
+      live.limited = true
+      this.onUsage(live.account, { kind: 'usage', windows: {}, rejected: true, resetsAt: null })
+    }
     if (live.background.length) this.setSegment(sid, truncate(`Waiting on ${live.background[0]}`, 48), 'running')
     const s = this.updateSession(sid, (x) => {
       x.costUsd = live.base.cost + r.totalCostUsd
@@ -1274,7 +1407,9 @@ export class Engine {
     let segState: SegmentState
     let taskStatus: TaskStatus
     let error: string | null = null
-    if (live.stop === 'pause' || live.stop === 'user') [status, segState, taskStatus] = ['stopped', 'paused', 'paused']
+    // A limit is not a failure: the work waits and goes on by itself (see resumeLimited).
+    const limited = live.limited && live.stop == null
+    if (live.stop === 'pause' || live.stop === 'user' || limited) [status, segState, taskStatus] = ['stopped', 'paused', 'paused']
     else if (live.stop === 'cancel') [status, segState, taskStatus] = ['stopped', 'paused', 'cancelled']
     else if (live.stop === 'timeLimit') {
       ;[status, segState, taskStatus] = ['failed', 'failed', 'failed']
@@ -1302,7 +1437,7 @@ export class Engine {
     // Only a session that currently owns its task decides the task's outcome.
     const owner = s.taskId != null && isActive(this.task(s.taskId)?.status ?? 'draft')
     if (owner && s.taskId != null) {
-      this.setTaskStatus(s.taskId, taskStatus, truncate(error ?? SESSION_STATUS_LABEL[status], 300))
+      this.setTaskStatus(s.taskId, taskStatus, truncate(error ?? (limited ? 'Claude limit reached: continues when the account has room' : SESSION_STATUS_LABEL[status]), 300))
       if (error) this.updateTask(s.taskId, (x) => (x.error = error))
     }
     if (status === 'ended') {
@@ -1314,7 +1449,8 @@ export class Engine {
     } else this.log('session', 'info', `Session stopped: ${s.title}`, refs)
     // Messages queued while the last turn wound down continue the conversation, unless it was stopped.
     const next = this.state.queued[sid]?.[0]
-    if (next && live.stop == null) {
+    if (limited) this.setLimited(owner && s.taskId != null ? { ...this.limited, tasks: [...this.limited.tasks, s.taskId] } : { ...this.limited, sessions: [...this.limited.sessions, { id: sid, endedAt: t }] })
+    else if (next && live.stop == null) {
       this.setQueue(sid, this.state.queued[sid]!.slice(1))
       this.sendMessage(sid, next.text)
     }

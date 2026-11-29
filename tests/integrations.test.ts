@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { buildArgs, parseLine, summarizeTool, withAnswers, allow, deny } from '../src/main/engine/claude'
+import { buildArgs, LIMIT_TEXT, parseLine, summarizeTool, withAnswers, allow, deny } from '../src/main/engine/claude'
 import { gitGuard } from '../src/main/engine/engine'
 import * as git from '../src/main/engine/git'
 import { treeStat, type ProcInfo } from '../src/main/engine/monitor'
@@ -12,7 +12,7 @@ import { Store } from '../src/main/engine/store'
 import { allowPrefixes, commandParts, isRulePrefix } from '../src/shared/commands'
 import { mergePrs, parseRepoSlug, type PullRequest } from '../src/shared/github'
 import { parseInline, parseMarkdown } from '../src/shared/markdown'
-import { interrupts, planLabel, usageWindows } from '../src/shared/model'
+import { interrupts, isLimited, planLabel, usageLevel, usageWindows } from '../src/shared/model'
 import { spend } from '../src/renderer/src/lib/format'
 import { isTransient } from '../src/main/engine/github'
 import { tempRepo } from './helpers'
@@ -32,17 +32,24 @@ describe('claude protocol', () => {
     const live = '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796094000,"rateLimitType":"seven_day","overageStatus":"rejected","isUsingOverage":false,"unifiedWindows":{"seven_day":{"utilization":0.69,"resetsAt":1796094000,"status":"allowed"},"five_hour":{"utilization":0.12,"resetsAt":1795500000,"status":"allowed"}}}}'
     expect(parseLine(live)).toEqual({
       kind: 'usage',
+      rejected: false,
+      resetsAt: 1796094000000,
       windows: { seven_day: { used: 0.69, resetsAt: 1796094000000, status: 'allowed' }, five_hour: { used: 0.12, resetsAt: 1795500000000, status: 'allowed' } },
     })
     // Older shape: one window, described at the top. A refusal without a figure is a full window.
-    expect(parseLine('{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","utilization":0.91,"resetsAt":10}}')).toEqual({ kind: 'usage', windows: { five_hour: { used: 0.91, resetsAt: 10000, status: 'allowed_warning' } } })
-    expect(parseLine('{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day"}}')).toEqual({ kind: 'usage', windows: { seven_day: { used: 1, resetsAt: null, status: 'rejected' } } })
-    expect(parseLine('{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}')).toEqual({ kind: 'usage', windows: {} })
+    expect(parseLine('{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","utilization":0.91,"resetsAt":10}}')).toEqual({ kind: 'usage', rejected: false, resetsAt: 10000, windows: { five_hour: { used: 0.91, resetsAt: 10000, status: 'allowed_warning' } } })
+    expect(parseLine('{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day"}}')).toEqual({ kind: 'usage', rejected: true, resetsAt: null, windows: { seven_day: { used: 1, resetsAt: null, status: 'rejected' } } })
+    expect(parseLine('{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}')).toEqual({ kind: 'usage', rejected: false, resetsAt: null, windows: {} })
     // Shown in a fixed order, without windows that have reset; plan names read like Claude's.
     const windows = { seven_day_opus: { used: 0.2, resetsAt: 900, status: 'allowed' }, extra: { used: 0.1, resetsAt: null, status: 'allowed' }, seven_day: { used: 0.69, resetsAt: 900, status: 'allowed' }, five_hour: { used: 0.5, resetsAt: 100, status: 'allowed' } }
     expect(usageWindows({ windows }, 50).map(([, label]) => label)).toEqual(['5-hour session', 'Weekly', 'Weekly, Opus', 'extra'])
     expect(usageWindows({ windows }, 100).map(([name]) => name)).toEqual(['seven_day', 'seven_day_opus', 'extra'])
     expect([planLabel('max', 'max_20x'), planLabel('pro', ''), planLabel('', '')]).toEqual(['Max 20x', 'Pro', null])
+    expect([0.5, 0.8, 0.94, 0.95, 1].map(usageLevel)).toEqual([0, 0.8, 0.8, 0.95, 0.95])
+    expect([isLimited({ limitedUntil: null }, 5), isLimited({ limitedUntil: 9 }, 5), isLimited({ limitedUntil: 5 }, 5)]).toEqual([false, true, false])
+    // What Claude Code says when a limit is used up, as its error reference gives it.
+    for (const text of ["You've hit your weekly limit · resets Mon 12:00am", "You've hit your session limit · resets 3:45pm", "You've hit your Opus limit", 'Claude usage limit reached']) expect([text, LIMIT_TEXT.test(text)]).toEqual([text, true])
+    expect(LIMIT_TEXT.test('I raised the rate limit in config.ts')).toBe(false)
   })
   it('parses permission requests and answers them', () => {
     const p = parseLine('{"type":"control_request","request_id":"f7","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which?"}]}}}')

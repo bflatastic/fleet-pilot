@@ -275,7 +275,9 @@ export interface UsageWindow {
 }
 
 /** Claude Code's names for the windows, in display order. Others are shown by their own name. */
-export const USAGE_WINDOW_LABEL: Record<string, string> = { five_hour: '5-hour session', seven_day: 'Weekly', seven_day_opus: 'Weekly, Opus', seven_day_sonnet: 'Weekly, Sonnet' }
+const USAGE_WINDOW_LABEL: Record<string, string> = { five_hour: '5-hour session', seven_day: 'Weekly', seven_day_opus: 'Weekly, Opus', seven_day_sonnet: 'Weekly, Sonnet' }
+
+export const usageLabel = (name: string) => USAGE_WINDOW_LABEL[name] ?? name.replace(/_/g, ' ')
 
 /** A Claude sign-in agents can run under, with the plan and usage Claude Code reported for it. */
 export interface ClaudeAccount {
@@ -288,9 +290,25 @@ export interface ClaudeAccount {
   windows: Record<string, UsageWindow>
   /** When usage was last reported. */
   usageAt: Millis | null
+  /** Claude refused work on this account; it is expected back at this time. */
+  limitedUntil: Millis | null
+  /** Per window, the warning level (see USAGE_WARN_AT) already announced since it last reset. */
+  warned: Record<string, number>
+  /** Craft Pilot is asking Claude Code about this account right now. */
+  checking: boolean
 }
 
-export const DEFAULT_ACCOUNT: ClaudeAccount = { id: 'default', name: 'This computer', plan: null, email: null, windows: {}, usageAt: null }
+export const DEFAULT_ACCOUNT: ClaudeAccount = { id: 'default', name: 'This computer', plan: null, email: null, windows: {}, usageAt: null, limitedUntil: null, warned: {}, checking: false }
+
+/** Shares of a usage window at which the developer is warned. */
+export const USAGE_WARN_AT = [0.8, 0.95]
+/** The warning level a share has reached; 0 below the first. */
+export const usageLevel = (used: number) => USAGE_WARN_AT.filter((t) => used >= t).pop() ?? 0
+
+export const isLimited = (a: Pick<ClaudeAccount, 'limitedUntil'>, nowMs: Millis) => a.limitedUntil != null && a.limitedUntil > nowMs
+
+/** The account new sessions run under. */
+export const activeAccount = (s: { accounts: ClaudeAccount[]; settings: Pick<Settings, 'account'> }) => s.accounts.find((a) => a.id === s.settings.account) ?? s.accounts[0]!
 
 /** `max_20x` -> `Max 20x`. `tier` is the finer name, when Claude Code gives one. */
 export const planLabel = (type: string, tier: string) => (tier || type).replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) || null
@@ -302,12 +320,16 @@ export function usageWindows(a: Pick<ClaudeAccount, 'windows'>, nowMs: Millis): 
   return Object.entries(a.windows)
     .filter(([, w]) => w.resetsAt == null || w.resetsAt > nowMs)
     .sort(([a], [b]) => rank(a) - rank(b))
-    .map(([k, w]) => [k, USAGE_WINDOW_LABEL[k] ?? k.replace(/_/g, ' '), w])
+    .map(([k, w]) => [k, usageLabel(k), w])
 }
 
 export interface Settings {
   /** Empty = `claude` on PATH. A `.js`/`.mjs` path runs with Node (used by tests). */
   claudePath: string
+  /** The Claude account new sessions run under (see ClaudeAccount). */
+  account: string
+  /** When the active account reaches its limit, carry on under another one that has room. */
+  autoSwitchAccount: boolean
   maxConcurrent: number
   /** CARGO_BUILD_JOBS for agents; 0 = cargo default. */
   buildJobs: number
@@ -338,6 +360,8 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   claudePath: '',
+  account: DEFAULT_ACCOUNT.id,
+  autoSwitchAccount: false,
   maxConcurrent: 2,
   buildJobs: 0,
   model: '',

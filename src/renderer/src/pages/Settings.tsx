@@ -1,14 +1,15 @@
 // Application settings. Every control saves on its own: toggles and selects immediately, text
 // fields on blur or Enter, sliders on release.
 
-import { CircleCheck, CircleX, Copy, FolderOpen, X } from 'lucide-react'
+import { CircleCheck, CircleX, Copy, FolderOpen, RefreshCw, X } from 'lucide-react'
 import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 
 import type { AppState, EnvCheck, RemoteStatus } from '../../../shared/api'
 import type { MergePolicy, Settings } from '../../../shared/model'
-import { MERGE_POLICY_LABEL } from '../../../shared/model'
-import { Banner, Card, PageHeader, SettingRow, Segmented, Toggle } from '../components/ui'
-import { dateTime } from '../lib/format'
+import { activeAccount, DEFAULT_ACCOUNT, isLimited, MERGE_POLICY_LABEL } from '../../../shared/model'
+import { usageSummary } from '../components/Usage'
+import { Badge, Banner, Card, PageHeader, SettingRow, Segmented, Toggle } from '../components/ui'
+import { ago, dateTime, upcoming } from '../lib/format'
 import { send, toast } from '../lib/store'
 import { pushState, REMOTE, setPush, type PushState } from '../lib/web-api'
 
@@ -157,6 +158,81 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
+/** Adding is done on the computer: the token comes out of a terminal there. */
+function AddAccount() {
+  const [name, setName] = useState('')
+  const [token, setToken] = useState('')
+  return (
+    <div className="py-3">
+      <div className="text-sm font-medium">Add another account</div>
+      <div className="faint mt-0.5 text-xs leading-relaxed">
+        In a terminal on this computer, run the command below and sign in with the other Claude account. Paste the token it prints here. Craft Pilot keeps it encrypted with your Windows sign-in.
+      </div>
+      <CopyLine text="claude setup-token" />
+      <form
+        className="mt-2 flex flex-wrap gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          send({ type: 'addAccount', name, token })
+          setName('')
+          setToken('')
+        }}
+      >
+        <input className="input input-sm w-40" aria-label="Account name" placeholder="Name, such as Work" value={name} onChange={(e) => setName(e.target.value)} />
+        <input className="input input-sm min-w-40 flex-1" type="password" autoComplete="off" aria-label="Token from claude setup-token" placeholder="Token" value={token} onChange={(e) => setToken(e.target.value)} />
+        <button className="btn btn-sm btn-primary" disabled={!token.trim()}>
+          Add account
+        </button>
+      </form>
+    </div>
+  )
+}
+
+function ClaudeAccounts({ s }: { s: AppState }) {
+  const now = Date.now()
+  const active = activeAccount(s)
+  return (
+    <Group title="Claude accounts">
+      {s.accounts.map((a) => (
+        <SettingRow
+          key={a.id}
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              {a.name}
+              {a.plan && <Badge tone="neutral">{a.plan}</Badge>}
+              {a.id === active.id && <Badge tone="primary">In use</Badge>}
+              {isLimited(a, now) && <Badge tone="error">Limit reached, resets {upcoming(a.limitedUntil!)}</Badge>}
+            </span>
+          }
+          description={[a.email ?? (a.id === DEFAULT_ACCOUNT.id ? "This computer's own Claude Code sign-in" : 'Signed in with a token'), usageSummary(a), a.usageAt && `updated ${ago(a.usageAt)}`].filter(Boolean).join(' · ')}
+        >
+          <div className="flex items-center gap-1">
+            {a.id !== active.id && (
+              <button className="btn btn-sm" onClick={() => send({ type: 'switchAccount', id: a.id })}>
+                Use
+              </button>
+            )}
+            <button className="btn btn-ghost btn-sm btn-square" title="Ask Claude Code for this account's usage now (a one-word turn)" aria-label={`Check usage of ${a.name}`} disabled={a.checking} onClick={() => send({ type: 'checkAccount', id: a.id })}>
+              {a.checking ? <span className="loading loading-spinner loading-xs" /> : <RefreshCw size={14} />}
+            </button>
+            {a.id !== DEFAULT_ACCOUNT.id && (
+              <button className="btn btn-ghost btn-sm btn-square" title="Remove this account from Craft Pilot" aria-label={`Remove ${a.name}`} onClick={() => send({ type: 'removeAccount', id: a.id })}>
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        </SettingRow>
+      ))}
+      {s.accounts.length > 1 && (
+        <SettingRow title="Switch on its own at a limit" description="When the account in use reaches its limit, work carries on under another account that has room. Off: work waits for the reset, or for you to switch.">
+          <Toggle label="Switch on its own at a limit" checked={s.settings.autoSwitchAccount} onChange={(autoSwitchAccount) => save({ autoSwitchAccount })} />
+        </SettingRow>
+      )}
+      {!REMOTE && <AddAccount />}
+    </Group>
+  )
+}
+
 export function SettingsPage({ s }: { s: AppState }) {
   // Sliders fire on every step; they show a local value and save on release.
   const [sliding, setSliding] = useState<Partial<Pick<Settings, Range>>>({})
@@ -212,6 +288,8 @@ export function SettingsPage({ s }: { s: AppState }) {
               </select>
             </SettingRow>
           </Group>
+
+          <ClaudeAccounts s={s} />
 
           <Group title="Tasks & pull requests">
             <SettingRow title="Pull request merges" description="Whether agents may run `gh pr merge`. When they merge on their own they may also close a pull request (say, one that another PR carried). Every agent merge is logged and notified; pushes to the default branch stay blocked either way.">

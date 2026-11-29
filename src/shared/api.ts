@@ -197,6 +197,10 @@ export type Command =
   | { type: 'loadPrDetail'; repoId: Id; number: number }
   | { type: 'importFromGithub'; repoId: Id; number: number; isPr: boolean; workflow: string | null; startNow: boolean }
   | { type: 'githubWrite'; repoId: Id; op: WriteOp }
+  /** `token` is what `claude setup-token` printed for that account. It is stored encrypted and never sent back. */
+  | { type: 'addAccount'; name: string; token: string }
+  /** `checkAccount` asks Claude Code for the account's plan and usage (a one-word turn on the smallest model). */
+  | { type: 'removeAccount' | 'switchAccount' | 'checkAccount'; id: string }
   /** Only the given fields change. */
   | { type: 'updateSettings'; settings: Partial<Settings> }
   | { type: 'setSchedulerPaused'; paused: boolean }

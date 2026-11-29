@@ -1,6 +1,6 @@
 // Electron main process: window, IPC bridge to the engine, native dialogs and notifications.
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, Notification, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, Notification, safeStorage, shell } from 'electron'
 import path from 'node:path'
 
 import type { AppState, Command } from '../shared/api'
@@ -102,6 +102,9 @@ app.whenReady().then(() => {
       notify: (title, body) => {
         if (Notification.isSupported()) new Notification({ title, body }).show()
       },
+      // Account tokens are encrypted with Windows' per-user protection before they are stored.
+      seal: (plain) => safeStorage.encryptString(plain).toString('base64'),
+      unseal: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
     })
   } catch (e) {
     dialog.showErrorBox('Craft Pilot could not start', String((e as Error).stack ?? e))
