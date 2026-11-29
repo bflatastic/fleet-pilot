@@ -39,8 +39,9 @@ import type {
   TranscriptEntry,
   UsageWindow,
 } from '../../shared/model'
-import { activeAccount, AGENT_CLI, AGENT_LABEL, DEFAULT_ACCOUNT, WORKFLOW_NEW_APP, isLimited, usageLabel, usageLevel, isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
+import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_LABEL, AGENT_OPTIONS, DEFAULT_ACCOUNT, WORKFLOW_NEW_APP, isLimited, usageLabel, usageLevel, isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
 import * as claude from './claude'
+import { AcpProcess } from './acp'
 import { CodexProcess } from './codex'
 import {
   applicableRules,
@@ -201,7 +202,7 @@ const covers = (part: string, r: Rules) =>
   r.pattern.some((p) => new RegExp(`^${p.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 's').test(part))
 
 /**
- * What the rules say about a command an agent asks leave to run (Codex; Claude Code applies its
+ * What the rules say about a command an agent asks leave to run (Codex, Gemini; Claude Code applies its
  * copy of the rules itself). Allowed only when every part is; whatever no rule covers asks.
  */
 export function guardVerdict(command: string, rules: Record<Verdict, Rules>): Verdict {
@@ -331,7 +332,7 @@ export class Engine {
       cloneRoot: cloneRoot(settings),
       cloning: [],
       settings,
-      env: { claude: null, codex: null, gh: null, git: null },
+      env: { claude: null, codex: null, gemini: null, gh: null, git: null },
       // Accounts stored by an older build lack newer fields; a check cut off by closing the app is over.
       accounts: this.store.kv<ClaudeAccount[]>('accounts', [DEFAULT_ACCOUNT]).map((a) => ({ ...DEFAULT_ACCOUNT, ...a, checking: false })),
       projects: this.store.projects(),
@@ -481,19 +482,21 @@ export class Engine {
   private repo = (id: Id | null | undefined) => (id == null ? undefined : this.state.repos.find((r) => r.id === id))
   private task = (id: Id | null | undefined) => (id == null ? undefined : this.state.tasks.find((t) => t.id === id))
   private session = (id: string) => this.state.sessions.find((s) => s.id === id)
-  private claudeProgram = () => this.state.settings.claudePath.trim() || 'claude'
-  private codexProgram = () => this.state.settings.codexPath.trim() || 'codex'
+  private program = (agent: AgentKind, s = this.state.settings) => s[`${agent}Path`].trim() || AGENT_BIN[agent]
+  private claudeProgram = () => this.program('claude')
   /** A task continued in an existing session runs with that session's agent. */
   private agentOf = (t: Task): AgentKind => (t.assignedSession ? this.session(t.assignedSession)?.agent : undefined) ?? t.agent
 
   private async checkEnvironment() {
-    const [cl, cx, gh, gv] = await Promise.all([
-      Promise.resolve().then(() => claude.cliVersion(this.claudeProgram())),
-      Promise.resolve().then(() => claude.cliVersion(this.codexProgram(), AGENT_CLI.codex, 'codex')),
+    const cli = (agent: AgentKind) => Promise.resolve().then(() => claude.cliVersion(this.program(agent), AGENT_CLI[agent], AGENT_BIN[agent]))
+    const [cl, cx, gm, gh, gv] = await Promise.all([
+      cli('claude'),
+      cli('codex'),
+      cli('gemini'),
       github.authStatus(),
       git.version().then((detail) => ({ ok: true, detail }), (e: Error) => ({ ok: false, detail: e.message })),
     ])
-    this.state.env = { claude: cl, codex: cx, gh, git: gv }
+    this.state.env = { claude: cl, codex: cx, gemini: gm, gh, git: gv }
     this.changed()
     if (cl.ok) await this.identify(DEFAULT_ACCOUNT.id)
   }
@@ -783,7 +786,7 @@ export class Engine {
   /** Merges a patch, so concurrent edits of different fields never overwrite each other. */
   private updateSettings(patch: Partial<Settings>) {
     const next: Settings = { ...this.state.settings, ...patch }
-    const cliChanged = next.claudePath !== this.state.settings.claudePath || next.codexPath !== this.state.settings.codexPath
+    const cliChanged = AGENT_OPTIONS.some(([agent]) => this.program(agent, next) !== this.program(agent))
     this.store.saveSettings(next)
     this.state.settings = next
     this.state.cloneRoot = cloneRoot(next)
@@ -1083,14 +1086,13 @@ export class Engine {
     const child = { cwd: spec.cwd, lowPriority: s.lowPriorityAgents }
     const jobs: Record<string, string> = s.buildJobs > 0 ? { CARGO_BUILD_JOBS: String(s.buildJobs) } : {}
     const onEvent = (ev: claude.ProcessEvent) => this.onProcessEvent(sid, generation, ev)
-    let program: string
+    const program = this.program(agent)
     let proc: claude.Agent
-    if (agent === 'codex') {
-      program = this.codexProgram()
-      // Codex keeps its own record of the conversation, under an id of its own.
-      proc = new CodexProcess({ ...child, program, thread: spec.resume ? (existing?.thread ?? null) : null, instructions, env: jobs }, onEvent)
+    if (agent !== 'claude') {
+      // These agents keep their own record of the conversation, under an id of their own.
+      const cfg = { ...child, program, thread: spec.resume ? (existing?.thread ?? null) : null, instructions, env: jobs }
+      proc = agent === 'codex' ? new CodexProcess(cfg, onEvent) : new AcpProcess(cfg, onEvent)
     } else {
-      program = this.claudeProgram()
       const dir = path.join(this.state.dataDir, 'sessions', sid)
       fs.mkdirSync(dir, { recursive: true })
       const settingsFile = path.join(dir, 'settings.json')
@@ -1217,7 +1219,7 @@ export class Engine {
       case 'init':
         this.updateSession(sid, (s) => {
           if (msg.model) s.model = msg.model
-          // An agent that names the conversation itself (Codex): resuming needs that name.
+          // An agent that names the conversation itself (Codex, Gemini): resuming needs that name.
           if (msg.sessionId && msg.sessionId !== sid) s.thread = msg.sessionId
         })
         return this.setSegment(sid, 'Thinking', 'running')
@@ -1329,9 +1331,9 @@ export class Engine {
   private onPermission(sid: string, live: Live, req: claude.PermissionRequest) {
     const s = this.session(sid)
     const cmd = claude.shellCommand(req.toolName, req.input)
-    // Codex asks before a command leaves its sandbox (git's own folder and the network are outside
-    // it). The rules Claude Code is handed answer what they cover; the rest is the developer's call.
-    if (s?.agent === 'codex' && cmd) {
+    // Codex and Gemini ask before a command leaves their sandbox (git's own folder and the network
+    // are outside it). The rules Claude Code is handed answer what they cover; the rest is the developer's call.
+    if (s && s.agent !== 'claude' && cmd) {
       const { mergePolicy, extraAllow } = this.state.settings
       const verdict = guardVerdict(cmd, guardRules({ merge: mergePolicy, extra: extraAllow, branch: this.task(s.taskId)?.branch }))
       if (verdict === 'allow') return live.proc.allow(req.requestId, req.input)

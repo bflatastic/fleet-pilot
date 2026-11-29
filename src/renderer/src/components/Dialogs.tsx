@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { AppState, Loadable } from '../../../shared/api'
 import { MERGE_METHOD_LABEL, parseRepoSlug, type MergeMethod, type RemoteRepo } from '../../../shared/github'
 import type { AgentKind, Id } from '../../../shared/model'
-import { AGENT_LABEL, AGENT_OPTIONS, isTerminal } from '../../../shared/model'
+import { AGENT_LABEL, agentChoices, isTerminal } from '../../../shared/model'
 import { agoIso, priorityLabel } from '../lib/format'
 import { closeDialog, go, send, useUi, type Dialog, type RepoSource } from '../lib/store'
 import { REMOTE } from '../lib/web-api'
@@ -96,13 +96,14 @@ export function PrioritySelect({ value, onChange, className = 'w-full' }: { valu
   )
 }
 
-/** Which agent does the work. Shown once there is a choice: the Codex CLI is installed. */
+/** Which agent does the work. Shown once there is a choice: another agent's CLI is installed. */
 function AgentField({ s, value, onChange }: { s: AppState; value: AgentKind; onChange: (v: AgentKind) => void }) {
-  if (!s.env.codex?.ok) return null
+  const options = agentChoices(s.env, value)
+  if (options.length < 2) return null
   return (
     <Field label="Agent">
       <div className="flex">
-        <Segmented value={value} options={AGENT_OPTIONS} onChange={onChange} />
+        <Segmented value={value} options={options} onChange={onChange} />
       </div>
     </Field>
   )

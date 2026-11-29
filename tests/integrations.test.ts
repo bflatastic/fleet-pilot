@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 
 import { buildArgs, LIMIT_TEXT, parseLine, resolveProgram, summarizeTool, withAnswers, allow, deny } from '../src/main/engine/claude'
+import * as acp from '../src/main/engine/acp'
 import { shell, toolResult, toolUse } from '../src/main/engine/codex'
 import { gitGuard, guardRules, guardVerdict } from '../src/main/engine/engine'
 import * as git from '../src/main/engine/git'
@@ -151,6 +152,22 @@ describe('claude protocol', () => {
     // Merging is only described as expected when the merge policy allows it; other modes get no block.
     expect(guard('ask', true).autoMode!.allow.join(' ')).not.toContain('Merging a pull request')
     expect(guard('allow', false).autoMode).toBeUndefined()
+  })
+})
+
+describe('agent client protocol', () => {
+  it('reads ACP tool calls and their results', () => {
+    const run = { toolCallId: 't1', kind: 'execute', title: 'Run the tests', rawInput: { command: 'cargo test' } }
+    expect(acp.toolUse(run)).toEqual({ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cargo test' } })
+    // An agent that sends no raw input names the command in the title.
+    expect(acp.toolUse({ toolCallId: 't2', kind: 'execute', title: 'git status' })).toEqual({ type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'git status' } })
+    const edit = { toolCallId: 't3', kind: 'edit', title: 'Edit files', status: 'completed', locations: [{ path: 'a.ts' }], content: [{ type: 'diff', path: 'a.ts', oldText: 'x', newText: 'y' }, { type: 'diff', path: 'b.ts', newText: 'z' }] }
+    expect(acp.toolUse(edit)).toEqual({ type: 'tool_use', id: 't3', name: 'Edit', input: { file_path: 'a.ts, b.ts' } })
+    expect(acp.toolResult(edit)).toEqual({ toolUseId: 't3', content: 'update a.ts\nupdate b.ts', isError: false })
+    expect(acp.toolUse({ toolCallId: 't4', kind: 'read', title: 'Read notes.md' })).toEqual({ type: 'tool_use', id: 't4', name: 'Read', input: { file_path: 'Read notes.md' } })
+    expect(acp.toolUse({ toolCallId: 't5', title: 'lookup', rawInput: { q: 'x' } })).toEqual({ type: 'tool_use', id: 't5', name: 'lookup', input: { q: 'x' } })
+    expect(acp.toolResult({ toolCallId: 't1', status: 'failed', content: [{ type: 'content', content: { type: 'text', text: 'boom' } }] })).toEqual({ toolUseId: 't1', content: 'boom', isError: true })
+    expect(acp.toolResult({ toolCallId: 't1', status: 'completed', rawOutput: 'done' })).toEqual({ toolUseId: 't1', content: 'done', isError: false })
   })
 })
 

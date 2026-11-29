@@ -15,6 +15,13 @@ import { closeDetail, closePane, openBeside, openDialog, openRule, openSession, 
 import { useMedia } from '../lib/web-api'
 import { SessionTimeline } from './Timeline'
 
+/** What the copy button copies: the id the agent's own CLI knows the conversation by. */
+const COPY_ID: Record<Session['agent'], string> = {
+  claude: 'Copy the Claude Code session id (for claude --resume)',
+  codex: 'Copy the Codex thread id (for codex resume)',
+  gemini: 'Copy the Gemini conversation id',
+}
+
 export function SessionsPage({ s }: { s: AppState }) {
   const view = useUi((u) => u.sessionsView)
   const toggle = <Segmented<SessionsView> value={view} onChange={(sessionsView) => ui.set({ sessionsView })} options={[['list', 'List'], ['timeline', 'Timeline']]} />
@@ -195,7 +202,7 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
         <button className="desktop-only btn btn-ghost btn-xs btn-square" title={`Open working directory: ${x.cwd}`} aria-label="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
         <button
           className="btn btn-ghost btn-xs btn-square"
-          title={x.agent === 'codex' ? 'Copy the Codex thread id (for codex resume)' : 'Copy the Claude Code session id (for claude --resume)'}
+          title={COPY_ID[x.agent]}
           onClick={() => {
             window.api.copy(x.thread ?? x.id)
             toast('info', 'Session id copied')
