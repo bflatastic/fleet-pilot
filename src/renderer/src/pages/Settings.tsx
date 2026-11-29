@@ -92,11 +92,11 @@ function PhoneSetup({ remote }: { remote: RemoteStatus }) {
         Install Tailscale on this computer and on your phone, and sign in to the same account on both.{' '}
         <button className="link link-primary" onClick={() => window.api.openExternal('https://tailscale.com/download')}>Get Tailscale</button>
         <div className="faint mt-0.5 text-xs">
-          {remote.url ? 'Tailscale is running on this computer.' : 'Tailscale was not found on this computer. After you install it, turn phone access off and on.'}
+          {remote.url ? 'Tailscale is running on this computer.' : 'Tailscale is not installed or not signed in on this computer. Once it is, turn phone access off and on.'}
         </div>
       </li>
       <li>
-        Run this once in a terminal on this computer. If it asks you to enable HTTPS, open the link it shows.
+        Run this once in a new terminal on this computer (one opened before Tailscale was installed won't find it). If it asks you to enable HTTPS, open the link it shows.
         <CopyLine text={`tailscale serve --bg ${remote.port}`} />
       </li>
       <li>

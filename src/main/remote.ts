@@ -48,10 +48,22 @@ export function allowed(method: string, h: http.IncomingHttpHeaders): boolean {
   return method === 'GET' || h.origin === `https://${host}` || h.origin === `http://${host}`
 }
 
+// Tailscale puts itself on PATH, but a program started from an older shell doesn't see that, so
+// its usual Windows folder is tried as well.
+const TAILSCALE = ['tailscale', ...(process.platform === 'win32' ? [path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Tailscale', 'tailscale.exe')] : [])]
+
 /** `https://<this computer>.<tailnet>.ts.net` when Tailscale is installed and signed in. */
-export const tailnetUrl = () =>
+export async function tailnetUrl(): Promise<string | null> {
+  for (const bin of TAILSCALE) {
+    const url = await tailnetUrlFrom(bin)
+    if (url) return url
+  }
+  return null
+}
+
+const tailnetUrlFrom = (bin: string) =>
   new Promise<string | null>((resolve) => {
-    execFile('tailscale', ['status', '--json'], { timeout: 5000, windowsHide: true }, (err, stdout) => {
+    execFile(bin, ['status', '--json'], { timeout: 5000, windowsHide: true }, (err, stdout) => {
       try {
         const name = err ? '' : String(JSON.parse(stdout).Self?.DNSName ?? '').replace(/\.$/, '')
         resolve(name.endsWith('.ts.net') ? `https://${name}` : null)
