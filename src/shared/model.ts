@@ -273,6 +273,8 @@ export interface Settings {
   stallMinutes: number
   requireApproval: boolean
   lowPriorityAgents: boolean
+  /** Continue tasks and sessions that closing Craft Pilot cut off, when it starts again. */
+  resumeOnStart: boolean
   notifications: boolean
   schedulerPaused: boolean
   worktreeRoot: string
@@ -300,6 +302,7 @@ export const DEFAULT_SETTINGS: Settings = {
   stallMinutes: 10,
   requireApproval: true,
   lowPriorityAgents: true,
+  resumeOnStart: true,
   notifications: true,
   schedulerPaused: false,
   worktreeRoot: '',

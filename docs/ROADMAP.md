@@ -4,6 +4,8 @@
 
 ### Unreleased
 
+- Closing Craft Pilot no longer costs the work in flight: when it starts again, interrupted tasks
+  and sessions continue by themselves (a setting), and messages queued for a session are kept.
 - Claude's messages, task results, plans and GitHub descriptions render their Markdown (headings,
   lists, tables, code, links) instead of showing raw asterisks and backticks.
 - A command Claude Code's auto mode blocks becomes an Inbox card: allow and retry, always allow

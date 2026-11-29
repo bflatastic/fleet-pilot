@@ -116,7 +116,7 @@ export interface AppState {
   resources: Resources
   remote: RemoteStatus
   stalled: string[]
-  /** Messages waiting for a busy session, per session id, oldest first. Not persisted. */
+  /** Messages waiting for a busy session, per session id, oldest first. Kept across restarts. */
   queued: Record<string, QueuedMessage[]>
   githubWrites: string[]
 }

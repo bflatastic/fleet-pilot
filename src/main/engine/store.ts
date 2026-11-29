@@ -29,6 +29,7 @@ import type {
   TranscriptEntry,
   Workflow,
 } from '../../shared/model'
+import type { QueuedMessage } from '../../shared/api'
 import { DEFAULT_SETTINGS } from '../../shared/model'
 import { now } from './core'
 
@@ -406,19 +407,19 @@ export class Store {
   closeSegment(id: Id, end: number, state: SegmentState) {
     this.run('UPDATE segments SET "end" = ?, state = ? WHERE id = ?', end, state, id)
   }
-  /** Marks sessions that were live when the app last exited as stopped. Returns how many. */
-  recoverAfterRestart(): number {
+  /** Marks sessions that were live when the app last exited as stopped, and returns them. */
+  recoverAfterRestart(): { id: string; taskId: Id | null }[] {
     const t = now()
     this.run(`UPDATE segments SET "end" = ?, state = 'paused' WHERE "end" IS NULL`, t)
     // Prompts died with their process; a blocked action is still the developer's to decide.
     this.run(`UPDATE questions SET status = 'expired', resolved_at = ? WHERE status = 'pending' AND kind != 'blocked'`, t)
-    const r = this.db
-      .prepare(
-        `UPDATE sessions SET status = 'stopped', ended_at = ?, error = 'Craft Pilot exited while the session was running'
-         WHERE status IN ('starting', 'working', 'waiting')`,
-      )
-      .run(t)
-    return Number(r.changes)
+    const live = this.all(`SELECT id, task_id FROM sessions WHERE status IN ('starting', 'working', 'waiting')`).map((r) => ({ id: String(r.id), taskId: r.task_id == null ? null : Number(r.task_id) }))
+    this.run(
+      `UPDATE sessions SET status = 'stopped', ended_at = ?, error = 'Craft Pilot exited while the session was running'
+       WHERE status IN ('starting', 'working', 'waiting')`,
+      t,
+    )
+    return live
   }
 
   // ----- questions --------------------------------------------------------------------
@@ -543,6 +544,14 @@ export class Store {
     const out: Record<string, unknown> = { ...DEFAULT_SETTINGS }
     for (const k of Object.keys(DEFAULT_SETTINGS)) if (k in parsed && typeof parsed[k] === typeof out[k]) out[k] = parsed[k]
     return out as unknown as Settings
+  }
+  /** Messages queued for busy sessions, so closing the app doesn't lose them. */
+  queued(): Record<string, QueuedMessage[]> {
+    const raw = this.get("SELECT value FROM kv WHERE key = 'queued'")?.value
+    return raw ? safeJson<Record<string, QueuedMessage[]>>(String(raw), {}) : {}
+  }
+  saveQueued(x: Record<string, QueuedMessage[]>) {
+    this.run("INSERT INTO kv(key, value) VALUES ('queued', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(x))
   }
   saveSettings(x: Settings) {
     this.run("INSERT INTO kv(key, value) VALUES ('settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(x))

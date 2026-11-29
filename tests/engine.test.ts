@@ -25,8 +25,8 @@ async function waitFor(e: Engine, what: string, cond: (s: AppState) => boolean) 
   throw new Error(`timed out waiting for ${what}; activity: ${e.state.activity.slice(0, 8).map((a) => a.message).join(' | ')}`)
 }
 
-function engine() {
-  const e = new Engine(fs.mkdtempSync(path.join(os.tmpdir(), 'cp-data-')), { onChange() {}, onTranscript() {}, notify() {} })
+function engine(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-data-'))) {
+  const e = new Engine(dir, { onChange() {}, onTranscript() {}, notify() {} })
   engines.push(e)
   return e
 }
@@ -198,6 +198,38 @@ describe('engine', () => {
     await waitFor(e, 'B paused', (s) => status(s, 'B') === 'paused')
     expect(e.state.sessions.some((s) => ['starting', 'working', 'waiting'].includes(s.status))).toBe(false)
     expect(e.state.questions.find((x) => x.id === q.id)?.answer).toBe('Denied: not now')
+  })
+
+  it('continues interrupted work and keeps queued messages when the app restarts', async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Long job', 'HANG until told') })
+    await waitFor(e, 'working', (s) => s.sessions.some((x) => x.status === 'working'))
+    const sid = e.state.tasks[0].sessionId!
+    e.command({ type: 'sendMessage', session: sid, text: 'after the restart' })
+    expect(e.state.queued[sid]?.map((m) => m.text)).toEqual(['after the restart'])
+
+    // The app closes mid-task and starts again on the same data.
+    e.stop()
+    engines.splice(engines.indexOf(e), 1)
+    const again = engine(e.state.dataDir)
+    expect(status(again.state, 'Long job')).toBe('paused')
+    expect(again.state.queued[sid]?.map((m) => m.text)).toEqual(['after the restart'])
+    again.start()
+    // The task picks its conversation up by itself; the queued message follows that turn.
+    await waitFor(again, 'task continued', () => again.transcript(sid).some((x) => x.text.startsWith('Working on: Continue working on this task')))
+    await waitFor(again, 'queued message delivered', () => again.transcript(sid).some((x) => x.text.startsWith('Working on: after the restart')))
+    expect(again.state.queued[sid]).toBeUndefined()
+
+    // With the setting off, interrupted work waits for the developer instead.
+    again.command({ type: 'updateSettings', settings: { resumeOnStart: false } })
+    again.command({ type: 'createTask', task: newTask(repoId, 'Second job', 'HANG again') })
+    await waitFor(again, 'second working', (s) => status(s, 'Second job') === 'running' && s.sessions.some((x) => x.status === 'working'))
+    again.stop()
+    engines.splice(engines.indexOf(again), 1)
+    const third = engine(again.state.dataDir)
+    third.start()
+    await new Promise((r) => setTimeout(r, 400))
+    expect(status(third.state, 'Second job')).toBe('paused')
   })
 
   it('turns a command auto mode blocked into an Inbox decision, and allows it from then on', async () => {
