@@ -1,5 +1,5 @@
-import { Pause, Play } from 'lucide-react'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { Ellipsis, Pause, Play } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState } from '../../shared/api'
 import { isLive } from '../../shared/model'
@@ -7,9 +7,10 @@ import { CommandPalette } from './components/CommandPalette'
 import { Dialogs } from './components/Dialogs'
 import { Toasts } from './components/Toasts'
 import { TitleBar } from './components/TitleBar'
-import { Dot, Spinner } from './components/ui'
+import { Dot, Spinner, toneText } from './components/ui'
 import { PAGE_META } from './lib/pages'
 import { go, openDialog, PAGES, send, toast, ui, useAppState, useUi, type Page } from './lib/store'
+import { useOnline } from './lib/web-api'
 import { ActivityPage } from './pages/Activity'
 import { GithubPage } from './pages/Github'
 import { decisionCount, InboxPage } from './pages/Inbox'
@@ -117,13 +118,17 @@ function NavItem({ page, collapsed, badge, tone = 'primary' }: { page: Page; col
   )
 }
 
+type Badges = Partial<Record<Page, [number, keyof typeof BADGE_TONE]>>
+const liveCount = (s: AppState) => s.sessions.filter((x) => isLive(x.status)).length
+const navBadges = (s: AppState, live: number): Badges => ({ inbox: [decisionCount(s), 'warning'], sessions: [live, 'primary'] })
+
 function Sidebar({ s }: { s: AppState }) {
   const collapsed = useUi((u) => u.sidebarCollapsed)
-  const live = s.sessions.filter((x) => isLive(x.status)).length
+  const live = liveCount(s)
   const paused = s.settings.schedulerPaused
-  const badges: Partial<Record<Page, [number, keyof typeof BADGE_TONE]>> = { inbox: [decisionCount(s), 'warning'], sessions: [live, 'primary'] }
+  const badges = navBadges(s, live)
   return (
-    <aside className={`flex shrink-0 flex-col bg-base-300 transition-[width] duration-200 ${collapsed ? 'w-[60px] px-2.5' : 'w-60 px-3'}`}>
+    <aside className={`hidden shrink-0 flex-col bg-base-300 transition-[width] duration-200 md:flex ${collapsed ? 'w-[60px] px-2.5' : 'w-60 px-3'}`}>
       <nav className="scroll-thin -mx-1 flex-1 overflow-y-auto px-1 pt-1">
         {GROUPS.map(([label, pages], i) => (
           <div key={label} className={i ? 'mt-5' : ''}>
@@ -173,6 +178,50 @@ function Sidebar({ s }: { s: AppState }) {
   )
 }
 
+// The pages you reach for on a phone; the rest sit behind More.
+const TABS: Page[] = ['inbox', 'sessions', 'tasks', 'github']
+const MORE = PAGES.filter((p) => !TABS.includes(p))
+const TAB = 'relative flex h-full flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium'
+
+/** Phone navigation: a tab bar in place of the sidebar. */
+function TabBar({ s }: { s: AppState }) {
+  const page = useUi((u) => u.page)
+  const [more, setMore] = useState(false)
+  const badges = navBadges(s, liveCount(s))
+  return (
+    <nav className="relative flex h-14 shrink-0 border-t border-base-content/8 bg-base-300 pb-[env(safe-area-inset-bottom)] box-content md:hidden">
+      {TABS.map((p) => {
+        const { label, icon: Icon } = PAGE_META[p]
+        const active = page === p
+        return (
+          <button key={p} onClick={() => go(p)} aria-current={active ? 'page' : undefined} className={`${TAB} ${active ? 'text-base-content' : 'text-faint'}`}>
+            <Icon size={20} className={active ? 'text-primary' : ''} />
+            <span className="max-w-full truncate px-1">{label}</span>
+            {!!badges[p]?.[0] && (
+              <span className={`absolute top-1.5 left-1/2 ml-2 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] font-semibold tabular-nums ${toneText(badges[p]![1])} bg-base-300 ring-1 ring-current`}>{badges[p]![0]}</span>
+            )}
+          </button>
+        )
+      })}
+      <button onClick={() => setMore((v) => !v)} aria-expanded={more} className={`${TAB} ${more || MORE.includes(page) ? 'text-base-content' : 'text-faint'}`}>
+        <Ellipsis size={20} className={MORE.includes(page) ? 'text-primary' : ''} />
+        More
+      </button>
+      {more && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setMore(false)} />
+          {/* Any choice closes the menu. */}
+          <div className="surface absolute right-2 bottom-full z-50 mb-2 w-56 space-y-px p-1.5 shadow-2xl animate-in" onClick={() => setMore(false)}>
+            {MORE.map((p) => (
+              <NavItem key={p} page={p} collapsed={false} />
+            ))}
+          </div>
+        </>
+      )}
+    </nav>
+  )
+}
+
 const PAGE_COMPONENT: Record<Page, (p: { s: AppState }) => ReactNode> = {
   overview: OverviewPage,
   inbox: InboxPage,
@@ -188,6 +237,7 @@ const PAGE_COMPONENT: Record<Page, (p: { s: AppState }) => ReactNode> = {
 export function App() {
   const s = useAppState()
   const page = useUi((u) => u.page)
+  const online = useOnline()
   useShortcuts()
   useActivityToasts(s)
   useEffect(() => {
@@ -205,17 +255,23 @@ export function App() {
   return (
     <div className="flex h-full flex-col">
       <TitleBar dark={isDark()} onToggleTheme={toggleTheme} />
+      {!online && (
+        <div role="status" className="shrink-0 bg-warning/15 py-1 text-center text-xs font-medium text-warning">
+          Reconnecting to your computer…
+        </div>
+      )}
       <div className="flex min-h-0 flex-1">
         <Sidebar s={s} />
-        {/* Content sits in an inset panel on the window chrome. */}
-        <div className="min-w-0 flex-1 pr-2 pb-2">
-          <main className="panel flex h-full flex-col overflow-hidden rounded-xl border border-base-content/8">
-            <div key={page} className="flex min-h-0 flex-1 flex-col px-6 pb-6 animate-in">
+        {/* Content sits in an inset panel on the window chrome; on a phone it fills the width. */}
+        <div className="min-w-0 flex-1 md:pr-2 md:pb-2">
+          <main className="panel flex h-full flex-col overflow-hidden border-base-content/8 max-md:border-t md:rounded-xl md:border">
+            <div key={page} className="page-root flex min-h-0 flex-1 flex-col px-4 pb-6 animate-in md:px-6">
               <Current s={s} />
             </div>
           </main>
         </div>
       </div>
+      <TabBar s={s} />
       <CommandPalette s={s} />
       <Dialogs s={s} />
       <Toasts />

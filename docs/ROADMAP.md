@@ -4,6 +4,10 @@
 
 ### Unreleased
 
+- Phone access: Settings can serve the same UI to your own devices through Tailscale, with a phone
+  layout: tab bar, full-screen details that slide in, the system back gesture to close them, and
+  dialogs as bottom sheets. The server listens on this computer only; see
+  `src/main/remote.ts`.
 - With "Agents merge on their own", `gh pr merge` is explicitly allowed, so auto mode no longer
   blocks it on shared repositories.
 - In auto mode, local git commands (`merge`, `rebase`, `reset --hard`, …) no longer wait in the

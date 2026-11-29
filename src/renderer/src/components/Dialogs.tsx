@@ -9,6 +9,7 @@ import type { Id } from '../../../shared/model'
 import { isTerminal } from '../../../shared/model'
 import { agoIso, priorityLabel } from '../lib/format'
 import { closeDialog, go, send, useUi, type Dialog } from '../lib/store'
+import { REMOTE } from '../lib/web-api'
 import { Badge, Banner, Chip, Kbd, SearchInput, Segmented, Spinner, Toggle } from './ui'
 
 function Modal({ title, children, footer, width = 'w-[560px]' }: { title: string; children: ReactNode; footer: ReactNode; width?: string }) {
@@ -18,8 +19,9 @@ function Modal({ title, children, footer, width = 'w-[560px]' }: { title: string
     return () => window.removeEventListener('keydown', esc)
   }, [])
   return (
-    <div className="modal modal-open" onMouseDown={(e) => e.target === e.currentTarget && closeDialog()}>
-      <div className={`modal-box ${width} max-w-[calc(100vw-2rem)] border hairline p-6 shadow-2xl`}>
+    // On a phone, dialogs are sheets that rise from the bottom edge.
+    <div className="modal modal-open max-md:modal-bottom" onMouseDown={(e) => e.target === e.currentTarget && closeDialog()}>
+      <div className={`modal-box sheet ${width} max-w-[calc(100vw-2rem)] border hairline p-6 shadow-2xl max-md:w-full max-md:max-w-full max-md:border-x-0 max-md:border-b-0 max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))]`}>
         <div className="mb-5 flex items-center justify-between">
           <h3 className="text-lg font-semibold">{title}</h3>
           <button className="btn btn-ghost btn-sm btn-square -mr-2" onClick={closeDialog} aria-label="Close">
@@ -114,7 +116,7 @@ function NewTask({ s, repoId }: { s: AppState; repoId?: Id | null }) {
       <Field label="Title">
         <input autoFocus className="input input-sm w-full" placeholder="What should Claude do?" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
       </Field>
-      <div className="grid grid-cols-[2fr_1.5fr_1fr] gap-3">
+      <div className="grid gap-3 md:grid-cols-[2fr_1.5fr_1fr]">
         <Field label="Repository">
           <RepoSelect s={s} value={repo} onChange={setRepo} />
         </Field>
@@ -163,7 +165,7 @@ function NewSession({ s, repoId }: { s: AppState; repoId?: Id | null }) {
   }
   return (
     <Modal title="New session" footer={<Footer confirm="Start session" disabled={!prompt.trim()} onConfirm={submit} />}>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid gap-3 md:grid-cols-2">
         <Field label="Repository">
           <RepoSelect s={s} value={repo} onChange={setRepo} none="No repository (home folder)" />
         </Field>
@@ -298,7 +300,7 @@ function AddRepo({ s, projectId }: { s: AppState; projectId: Id | null }) {
               <span className="muted min-w-0 truncate" title={s.cloneRoot}>
                 Clones into {s.cloneRoot}
               </span>
-              <button className="btn btn-ghost btn-xs shrink-0" onClick={() => void changeRoot()}>
+              <button className="desktop-only btn btn-ghost btn-xs shrink-0" onClick={() => void changeRoot()}>
                 Change
               </button>
             </div>
@@ -311,7 +313,8 @@ function AddRepo({ s, projectId }: { s: AppState; projectId: Id | null }) {
         )
       }
     >
-      <Segmented value={source} onChange={setSource} options={[['github', 'From GitHub'], ['local', 'Local folder']]} />
+      {/* Choosing a folder needs the computer's own file dialog. */}
+      {!REMOTE && <Segmented value={source} onChange={setSource} options={[['github', 'From GitHub'], ['local', 'Local folder']]} />}
       {source === 'local' ? (
         <div className="flex h-[372px] flex-col items-center justify-center gap-4 text-center">
           <p className="muted max-w-sm text-sm">Use a Git checkout that is already on this computer. Nothing is copied or moved; agents work in separate worktrees beside it.</p>

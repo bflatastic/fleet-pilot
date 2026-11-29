@@ -9,7 +9,7 @@ import { isLive } from '../../../shared/model'
 import { QuestionCard } from './Inbox'
 import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Prose, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
 import { bytes, clockSecs, duration, money, shortModel, startOfToday, tokens } from '../lib/format'
-import { openDialog, openRule, openTask, send, toast, ui, useUi, type SessionsView } from '../lib/store'
+import { closeDetail, openDialog, openRule, openTask, send, toast, ui, useUi, type SessionsView } from '../lib/store'
 import { SessionTimeline } from './Timeline'
 
 export function SessionsPage({ s }: { s: AppState }) {
@@ -47,7 +47,7 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
       <div className="mb-4 flex items-center gap-2">
         <Chip active={!liveOnly} onClick={() => setLiveOnly(false)} count={s.sessions.length}>All</Chip>
         <Chip active={liveOnly} onClick={() => setLiveOnly(true)} count={live}>Running</Chip>
-        <div className="ml-auto">
+        <div className="ml-auto min-w-0">
           <SearchInput value={search} onChange={setSearch} placeholder="Filter sessions" />
         </div>
       </div>
@@ -123,11 +123,10 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
   const entries = useTranscript(x.id)
   const res = s.resources.perSession[x.id]
   const pending = s.questions.filter((q) => q.sessionId === x.id && q.status === 'pending')
-  const close = () => ui.set((u) => ({ selection: { ...u.selection, session: null } }))
 
   return (
     <div className="flex h-full flex-col">
-      <DetailHeader title={x.title} onClose={close}>
+      <DetailHeader title={x.title} onClose={closeDetail}>
         <SessionBadge status={x.status} />
         <span className="faint text-xs">
           {shortModel(x.model)} · {duration((x.endedAt ?? Date.now()) - x.startedAt)} · {x.turns} turns
@@ -148,7 +147,7 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
       </div>
       <div className="mb-3 flex items-center gap-2">
         <span className="faint min-w-0 flex-1 truncate font-mono text-xs" title={x.cwd}>{x.cwd}</span>
-        <button className="btn btn-ghost btn-xs btn-square" title="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
+        <button className="desktop-only btn btn-ghost btn-xs btn-square" title="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
         <button
           className="btn btn-ghost btn-xs btn-square"
           title="Copy the Claude Code session id (for claude --resume)"
@@ -385,7 +384,7 @@ function Composer({ x, queued }: { x: Session; queued: QueuedMessage[] }) {
         }}
       />
       <div className="flex items-center justify-between px-1">
-        <span className="faint text-xs">
+        <span className="faint text-xs max-md:invisible">
           <Kbd>Ctrl Enter</Kbd> to {busy ? 'queue' : 'send'}
         </span>
         <button className="btn btn-primary btn-sm" disabled={!text.trim()} onClick={submit}>

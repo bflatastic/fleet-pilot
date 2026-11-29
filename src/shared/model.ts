@@ -276,6 +276,8 @@ export interface Settings {
   worktreeRoot: string
   /** Where repositories picked from GitHub are cloned. Empty = Documents\GitHub. */
   cloneRoot: string
+  /** Serve the UI to the developer's other devices (see src/main/remote.ts). */
+  remoteAccess: boolean
   theme: 'dark' | 'light' | 'system'
   githubRefreshMinutes: number
   mergePolicy: MergePolicy
@@ -297,6 +299,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifications: true,
   schedulerPaused: false,
   worktreeRoot: '',
+  remoteAccess: false,
   cloneRoot: '',
   theme: 'dark',
   githubRefreshMinutes: 5,
