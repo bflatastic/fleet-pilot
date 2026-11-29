@@ -397,11 +397,13 @@ function Transcript({ entries, who, repo, toolsOnly, dense, working, waitingOn }
         ? list.map((e) => <Entry key={e.id} e={e} />)
         : groupTools(list).map((g, i, all) => {
             if (Array.isArray(g)) return <ToolGroup key={g[0]!.id} entries={g} active={working && i === all.length - 1} />
-            // A turn runs from the developer's first message to its result.
+            // A turn runs from the developer's message to its result. Messages sent one after another before
+            // the agent answers count from the first; one sent after it spoke starts the count again, so a
+            // turn that was stopped yesterday does not make today's look a day long.
             const opens = g.kind === 'assistant' && !turn.spoke
             const took = g.kind === 'result' && turn.began != null ? g.at - turn.began : null
             if (g.kind === 'assistant') turn.spoke = true
-            else if (g.kind === 'user') turn = { spoke: false, began: turn.began ?? g.at }
+            else if (g.kind === 'user') turn = { spoke: false, began: turn.spoke ? g.at : (turn.began ?? g.at) }
             else if (g.kind === 'result') turn = { spoke: false, began: null }
             return <Entry key={g.id} e={g} repo={repo} who={who} found={g.id === focus} opens={opens} took={took} />
           })}
