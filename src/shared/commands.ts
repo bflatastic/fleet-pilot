@@ -13,13 +13,16 @@ export const READ_ALLOW = ['gh pr view', 'gh pr list', 'gh pr checks', 'gh pr di
 /** Programs that run other code: a rule for one of these would allow anything. */
 const RUNS_CODE = /^(bash|sh|zsh|pwsh|powershell|cmd|node|deno|bun|python\d*|py|ruby|perl|npx|npm|pnpm|yarn|env|sudo|xargs|eval|exec|timeout)$/
 
+/** How a part of a loop or a condition starts: shell syntax, not a program. */
+const CONTROL_FLOW = /^(for|while|until|if|case|do|then|else|elif|function)\s/
+
 /**
  * A rule prefix the developer may add from the Inbox: a program and one or two subcommand words
- * (`gh pr close`, `git fetch`). A whole program (`gh`) is too broad to hand out from a card, and
- * anything that runs other code is refused.
+ * (`gh pr close`, `git fetch`). A whole program (`gh`) is too broad to hand out from a card, as is
+ * `gh api`, which reaches all of GitHub, and anything that runs other code is refused.
  */
 export const isRulePrefix = (p: unknown): p is string =>
-  typeof p === 'string' && /^[\w.-]+( [a-z][a-z-]*){1,2}$/.test(p) && !RUNS_CODE.test(p.split(' ')[0]!)
+  typeof p === 'string' && /^[\w.-]+( [a-z][a-z-]*){1,2}$/.test(p) && !RUNS_CODE.test(p.split(' ')[0]!) && !p.startsWith('gh api')
 
 /** The parts of a command line, split on `;`, `&&`, `||`, `|` and newlines outside quotes. */
 export function commandParts(command: string): string[] {
@@ -44,14 +47,18 @@ export function commandParts(command: string): string[] {
 
 /**
  * Rule prefixes that would let `command` run next time, leaving out what `known` (and the
- * read-only list) already covers. One-word commands (`tail -3`) get none.
+ * read-only list) already covers. One-word commands (`tail -3`) get none, and neither does a
+ * command with a loop or a condition: no rule covers those, so the command would be checked anyway.
  */
 export function allowPrefixes(command: string, known: string[] = []): string[] {
+  const parts = commandParts(command)
+  if (parts.some((p) => CONTROL_FLOW.test(p))) return []
   const covered = new Set([...READ_ALLOW, ...known])
   const out = new Set<string>()
-  for (const part of commandParts(command)) {
-    // Skip `VAR=value` in front of the program.
-    const words = part.split(/\s+/).filter((w, i, all) => !(/^\w+=/.test(w) && all.slice(0, i).every((x) => /^\w+=/.test(x))))
+  // `VAR=value` in front of the program is skipped; `VAR=$(program …)` is not a program's prefix.
+  const assigns = (w: string) => /^\w+=(?!\$\(|`)/.test(w)
+  for (const part of parts) {
+    const words = part.split(/\s+/).filter((w, i, all) => !(assigns(w) && all.slice(0, i).every(assigns)))
     let n = 1
     while (n < 3 && /^[a-z][a-z-]*$/.test(words[n] ?? '')) n++
     const prefix = words.slice(0, n).join(' ')

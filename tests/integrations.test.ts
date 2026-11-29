@@ -150,6 +150,10 @@ describe('claude protocol', () => {
     expect(environment.join(' ')).toContain('github.com/acme/editor, github.com/acme/libs')
     expect(allow.join(' ')).toContain('Merging a pull request the task covers')
     expect(allow.join(' ')).toContain('Never with --admin')
+    // A review covers the pull requests the developer linked, wherever they are, and letting their CI run.
+    expect(allow.join(' ')).toContain("any the developer's own message links to, whichever repository it is in")
+    expect(allow.join(' ')).toContain('Approving the workflow runs of a covered pull request that wait for a maintainer')
+    expect(guard('ask', true).autoMode!.allow.join(' ')).toContain('not when the pull request changes files under .github/')
     // Merging is only described as expected when the merge policy allows it; other modes get no block.
     expect(guard('ask', true).autoMode!.allow.join(' ')).not.toContain('Merging a pull request')
     expect(guard('allow', false).autoMode).toBeUndefined()
@@ -275,10 +279,17 @@ describe('blocked commands', () => {
     expect(allowPrefixes(cmd, ['gh pr close', 'git log'])).toEqual([])
     expect(allowPrefixes('npm run deploy && node scripts/x.js && bash -c "rm -rf ."')).toEqual([])
     expect(allowPrefixes('cargo publish --dry-run')).toEqual(['cargo publish'])
+    // A loop is shell syntax, not a program: no rule would let such a command through, so none is offered.
+    const loop = 'gh pr merge 4272 --repo o/libs --merge && echo MERGED\nfor p in "a 1" "b 2"; do set -- $p; sha=$(gh pr view $2 --repo o/$1 --json headRefOid --jq .headRefOid); for id in $(gh api "repos/o/$1/actions/runs?head_sha=$sha" --jq \'.workflow_runs[].id\'); do gh api -X POST repos/o/$1/actions/runs/$id/approve >/dev/null && echo "approved $1"; done; done'
+    expect(allowPrefixes(loop)).toEqual([])
+    // Words like "do" inside quotes are just words, and a value read from a program names no prefix.
+    expect(allowPrefixes('gh pr close 9 --comment "merged; do not reopen"')).toEqual(['gh pr close'])
+    expect(allowPrefixes('sha=$(gh pr view 9 --json headRefOid) && cargo publish')).toEqual(['cargo publish'])
   })
   it('accepts only narrow rule prefixes', () => {
     for (const ok of ['gh pr close', 'git fetch', 'cargo publish']) expect([ok, isRulePrefix(ok)]).toEqual([ok, true])
-    for (const bad of ['gh', 'node scripts', 'npm run', 'gh pr close 9', 'git push *', 'rm -rf /', '', 3, null]) expect([bad, isRulePrefix(bad)]).toEqual([bad, false])
+    // `gh api` reaches everything on GitHub, like `gh` itself.
+    for (const bad of ['gh', 'gh api', 'gh api graphql', 'node scripts', 'npm run', 'gh pr close 9', 'git push *', 'rm -rf /', '', 3, null]) expect([bad, isRulePrefix(bad)]).toEqual([bad, false])
   })
 })
 
