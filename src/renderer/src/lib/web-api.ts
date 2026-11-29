@@ -62,3 +62,38 @@ if (REMOTE) {
   // Hides controls that only make sense on the computer itself (`.desktop-only`).
   document.documentElement.dataset.remote = ''
 }
+
+// ----- notifications on this device (browser only) ------------------------------------------
+
+/** `unsupported`: this browser can't (on an iPhone, only the Home Screen app can). `denied`: blocked in the device's settings. */
+export type PushState = 'unsupported' | 'off' | 'on' | 'denied'
+
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+const worker = () => navigator.serviceWorker.register('./sw.js')
+const tell = (subscription: PushSubscription, on: boolean) =>
+  fetch('/api/push', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ subscription: subscription.toJSON(), on }) })
+
+export async function pushState(): Promise<PushState> {
+  if (!pushSupported()) return 'unsupported'
+  if (Notification.permission === 'denied') return 'denied'
+  return (await (await worker()).pushManager.getSubscription()) ? 'on' : 'off'
+}
+
+/** Call straight from a tap: browsers only ask for permission in response to one. */
+export async function setPush(on: boolean): Promise<PushState> {
+  if (!pushSupported()) return 'unsupported'
+  if (on) {
+    const permission = await Notification.requestPermission()
+    if (permission !== 'granted') return permission === 'denied' ? 'denied' : 'off'
+  }
+  const push = (await worker()).pushManager
+  const existing = await push.getSubscription()
+  if (!on) {
+    if (existing) await Promise.all([tell(existing, false), existing.unsubscribe()])
+    return 'off'
+  }
+  const { key } = (await (await fetch('/api/push')).json()) as { key: string }
+  const r = await tell(existing ?? (await push.subscribe({ userVisibleOnly: true, applicationServerKey: key })), true)
+  if (!r.ok) throw new Error(await r.text())
+  return 'on'
+}

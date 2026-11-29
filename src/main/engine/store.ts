@@ -545,14 +545,17 @@ export class Store {
     for (const k of Object.keys(DEFAULT_SETTINGS)) if (k in parsed && typeof parsed[k] === typeof out[k]) out[k] = parsed[k]
     return out as unknown as Settings
   }
+  /** Small named values kept as JSON (queued messages, push keys and subscriptions). */
+  kv<T>(key: string, fallback: T): T {
+    const raw = this.get('SELECT value FROM kv WHERE key = ?', key)?.value
+    return raw ? safeJson<T>(String(raw), fallback) : fallback
+  }
+  setKv(key: string, value: unknown) {
+    this.run('INSERT INTO kv(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, JSON.stringify(value))
+  }
   /** Messages queued for busy sessions, so closing the app doesn't lose them. */
-  queued(): Record<string, QueuedMessage[]> {
-    const raw = this.get("SELECT value FROM kv WHERE key = 'queued'")?.value
-    return raw ? safeJson<Record<string, QueuedMessage[]>>(String(raw), {}) : {}
-  }
-  saveQueued(x: Record<string, QueuedMessage[]>) {
-    this.run("INSERT INTO kv(key, value) VALUES ('queued', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(x))
-  }
+  queued = () => this.kv<Record<string, QueuedMessage[]>>('queued', {})
+  saveQueued = (x: Record<string, QueuedMessage[]>) => this.setKv('queued', x)
   saveSettings(x: Settings) {
     this.run("INSERT INTO kv(key, value) VALUES ('settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(x))
   }

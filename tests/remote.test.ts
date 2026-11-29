@@ -43,6 +43,10 @@ describe('phone access: server', () => {
       command: (c: Command) => void commands.push(c),
       transcript: (id: string) => (id === 's1' ? [entry] : []),
       githubRepos: async () => [],
+      pushKey: () => 'the-key',
+      pushSubscribe: (sub: unknown) => {
+        if (!(sub as { endpoint?: string } | null)?.endpoint) throw new Error('Not a push subscription')
+      },
     } satisfies RemoteHost
     remote = createRemote(host, dir)
     const origin = `http://localhost:${await remote.listen(0)}`
@@ -79,6 +83,11 @@ describe('phone access: server', () => {
     expect((await post(origin, { nope: 1 })).status).toBe(400)
     expect(commands).toEqual([{ type: 'setSchedulerPaused', paused: true }])
     expect(await (await fetch(`${origin}/api/transcript?id=s1`)).json()).toEqual([entry])
+    // Phone notifications: the key to subscribe with, and a refused subscription is an error, not a crash.
+    expect(await (await fetch(`${origin}/api/push`)).json()).toEqual({ key: 'the-key' })
+    const subscribe = (subscription: unknown) => fetch(`${origin}/api/push`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ subscription }) })
+    expect((await subscribe({ endpoint: 'https://web.push.apple.com/x' })).status).toBe(204)
+    expect((await subscribe({})).status).toBe(400)
   })
 
   it('streams the whole state first, then only the parts that changed', async () => {
