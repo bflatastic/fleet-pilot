@@ -2,7 +2,7 @@
 // fields on blur or Enter, sliders on release.
 
 import { CircleCheck, CircleX, Copy, FolderOpen, X } from 'lucide-react'
-import { useState, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 
 import type { AppState, EnvCheck, RemoteStatus } from '../../../shared/api'
 import type { MergePolicy, Settings } from '../../../shared/model'
@@ -10,7 +10,7 @@ import { MERGE_POLICY_LABEL } from '../../../shared/model'
 import { Banner, Card, PageHeader, SettingRow, Segmented, Toggle } from '../components/ui'
 import { dateTime } from '../lib/format'
 import { send, toast } from '../lib/store'
-import { REMOTE } from '../lib/web-api'
+import { pushState, REMOTE, setPush, type PushState } from '../lib/web-api'
 
 const PERMISSION_MODES: [string, string][] = [
   ['auto', 'Auto: work without asking (default)'],
@@ -118,6 +118,34 @@ function PhoneSetup({ remote }: { remote: RemoteStatus }) {
         </li>
       )}
     </ol>
+  )
+}
+
+const PUSH_HELP: Record<PushState, string> = {
+  on: 'This device gets a notification when Claude needs you or a task finishes.',
+  off: 'Get a notification on this device when Claude needs you or a task finishes.',
+  unsupported: 'Not available in this browser. On an iPhone, open Craft Pilot from its Home Screen icon first.',
+  denied: "Blocked for Craft Pilot in this device's settings. Allow notifications there, then come back.",
+}
+
+/** Phone only: notifications are switched on per device, from that device. */
+function DeviceNotifications() {
+  const [state, setState] = useState<PushState | null>(null)
+  // The browser has to be asked; there is nothing to subscribe to.
+  useEffect(() => void pushState().then(setState), [])
+  if (!state) return null
+  return (
+    <Group title="This device">
+      <SettingRow title="Notifications" description={PUSH_HELP[state]}>
+        {(state === 'on' || state === 'off') && (
+          <Toggle
+            label="Notifications on this device"
+            checked={state === 'on'}
+            onChange={(on) => void setPush(on).then(setState, (e: Error) => toast('error', `Notifications could not be switched ${on ? 'on' : 'off'}: ${e.message}`))}
+          />
+        )}
+      </SettingRow>
+    </Group>
   )
 }
 
@@ -259,6 +287,8 @@ export function SettingsPage({ s }: { s: AppState }) {
               <Segmented<Settings['theme']> value={v.theme} onChange={(theme) => save({ theme })} options={[['dark', 'Dark'], ['light', 'Light'], ['system', 'System']]} />
             </SettingRow>
           </Group>
+
+          {REMOTE && <DeviceNotifications />}
 
           {/* Set up on the computer; a phone that turned it off would cut its own connection. */}
           {!REMOTE && (

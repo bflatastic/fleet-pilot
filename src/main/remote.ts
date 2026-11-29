@@ -20,6 +20,9 @@ export interface RemoteHost {
   command(c: Command): void
   transcript(sessionId: string): TranscriptEntry[]
   githubRepos(): Promise<RemoteRepo[]>
+  /** Phone notifications: the key to subscribe with, and adding or forgetting a subscription. */
+  pushKey(): string
+  pushSubscribe(subscription: unknown, on?: boolean): void
 }
 
 const TYPES: Record<string, string> = {
@@ -175,7 +178,13 @@ export function createRemote(host: RemoteHost, dir: string) {
       host.command(cmd)
       return void res.writeHead(204).end()
     }
+    if (method === 'POST' && url.pathname === '/api/push') {
+      const { subscription, on } = JSON.parse(await body(req)) as { subscription?: unknown; on?: boolean }
+      host.pushSubscribe(subscription, on !== false)
+      return void res.writeHead(204).end()
+    }
     if (method !== 'GET') return text(req, res, 405, 'Method not allowed')
+    if (url.pathname === '/api/push') return json(req, res, { key: host.pushKey() })
     if (url.pathname === '/events') return events(req, res)
     if (url.pathname === '/api/transcript') return json(req, res, host.transcript(url.searchParams.get('id') ?? ''))
     if (url.pathname === '/api/githubRepos') return json(req, res, await host.githubRepos())

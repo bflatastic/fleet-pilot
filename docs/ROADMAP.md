@@ -4,6 +4,8 @@
 
 ### Unreleased
 
+- Phone notifications: a phone running Craft Pilot from its Home Screen can switch on notifications
+  (Settings → This device) and is told when Claude needs you, a task finishes or an action is blocked.
 - Settings shows which build is running: version, commit and build time.
 - Spend at a glance: the Overview shows what sessions cost today and over seven days, and each task
   shows its cost so far.

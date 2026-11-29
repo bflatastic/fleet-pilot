@@ -59,6 +59,7 @@ import {
 import * as git from './git'
 import * as github from './github'
 import { Monitor } from './monitor'
+import * as push from './push'
 import { Store } from './store'
 
 export const TRANSCRIPT_CAP = 3000
@@ -320,6 +321,40 @@ export class Engine {
 
   private notify(title: string, body: string) {
     if (this.state.settings.notifications) this.hooks.notify(title, body)
+    void this.pushToPhones(title, body)
+  }
+
+  // ----- phone notifications (see push.ts) --------------------------------------------
+
+  /** The key a phone subscribes with; made on first use. */
+  pushKey(): string {
+    return this.vapid().publicKey
+  }
+
+  private vapid(): push.Vapid {
+    let v = this.store.kv<push.Vapid | null>('vapid', null)
+    if (!v) this.store.setKv('vapid', (v = push.createVapid()))
+    return v
+  }
+
+  /** Adds (or with `on` false, forgets) a phone that wants notifications. */
+  pushSubscribe(sub: unknown, on = true) {
+    if (!push.isSubscription(sub)) throw new Error('Not a push subscription')
+    const others = this.store.kv<push.PushSubscription[]>('pushSubscriptions', []).filter((s) => s.endpoint !== sub.endpoint)
+    this.store.setKv('pushSubscriptions', on ? [...others, sub] : others)
+  }
+
+  private async pushToPhones(title: string, body: string) {
+    const subs = this.store.kv<push.PushSubscription[]>('pushSubscriptions', [])
+    if (!subs.length) return
+    // Push services want to know who is sending: the address the phone subscribed on.
+    const subject = this.state.remote.url ?? 'https://localhost'
+    const results = await Promise.allSettled(subs.map((s) => push.send(s, this.vapid(), subject, { title: truncate(title, 80), body: truncate(body, 240) })))
+    // 404 and 410: that phone unsubscribed or reinstalled; stop sending to it.
+    const gone = subs.filter((_, i) => { const r = results[i]!; return r.status === 'fulfilled' && (r.value === 404 || r.value === 410) })
+    if (gone.length) this.store.setKv('pushSubscriptions', this.store.kv<push.PushSubscription[]>('pushSubscriptions', []).filter((s) => !gone.some((g) => g.endpoint === s.endpoint)))
+    const failed = results.find((r) => r.status === 'rejected' || (r.status === 'fulfilled' && r.value >= 400 && r.value !== 404 && r.value !== 410))
+    if (failed) this.log('system', 'info', `A phone notification was not accepted: ${failed.status === 'rejected' ? truncate(String((failed.reason as Error).message), 120) : `HTTP ${failed.value}`}`)
   }
 
   private pushAudit(entry: Omit<GitAudit, 'id'>) {
