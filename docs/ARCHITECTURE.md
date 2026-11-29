@@ -21,6 +21,8 @@ src/
       store.ts     SQLite persistence (built-in node:sqlite, WAL)
       claude.ts    Claude Code stream-json protocol, command line, child process; the `Agent` interface
       codex.ts     Codex app-server protocol, translated into the same events (CODEX_INTEGRATION.md)
+      acp.ts       Agent Client Protocol (Gemini through `agy acp`), likewise (GEMINI_INTEGRATION.md)
+      rpc.ts       JSON-RPC over stdio, shared by those two drivers
       git.ts       git CLI: inspection, worktrees, protected branches, audit log
       github.ts    gh CLI: issues, PRs, checks, approved write operations
       monitor.ts   CPU / memory sampling, including per-session process trees

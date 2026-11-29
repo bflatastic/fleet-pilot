@@ -24,11 +24,15 @@ export const isWaiting = (s: TaskStatus) => s === 'draft' || s === 'queued' || s
 export type TaskSource = 'manual' | 'issue' | 'pr'
 
 /** The coding agents Craft Pilot can drive, by what their sessions are called. */
-export const AGENT_LABEL = { claude: 'Claude', codex: 'Codex' } as const
+export const AGENT_LABEL = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const
 export type AgentKind = keyof typeof AGENT_LABEL
 export const AGENT_OPTIONS = Object.entries(AGENT_LABEL) as [AgentKind, string][]
+/** The agents that can be picked: Claude, those whose CLI was found, and the one already chosen. */
+export const agentChoices = (env: Record<AgentKind, { ok: boolean } | null>, chosen: AgentKind) => AGENT_OPTIONS.filter(([a]) => a === 'claude' || a === chosen || env[a]?.ok)
 /** Their command-line tools. */
-export const AGENT_CLI: Record<AgentKind, string> = { claude: 'Claude Code', codex: 'Codex CLI' }
+export const AGENT_CLI: Record<AgentKind, string> = { claude: 'Claude Code', codex: 'Codex CLI', gemini: 'Antigravity CLI' }
+/** The commands they are started with when Settings gives no path. */
+export const AGENT_BIN: Record<AgentKind, string> = { claude: 'claude', codex: 'codex', gemini: 'agy' }
 
 export const SESSION_STATUS_LABEL = {
   starting: 'Starting',
@@ -344,6 +348,8 @@ export interface Settings {
   claudePath: string
   /** Empty = `codex` on PATH. */
   codexPath: string
+  /** Empty = `agy` (the Antigravity CLI, which runs Gemini) on PATH. */
+  geminiPath: string
   /** The agent new tasks and sessions use unless another is picked. */
   agent: AgentKind
   /** The Claude account new sessions run under (see ClaudeAccount). */
@@ -381,6 +387,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   claudePath: '',
   codexPath: '',
+  geminiPath: '',
   agent: 'claude',
   account: DEFAULT_ACCOUNT.id,
   autoSwitchAccount: false,

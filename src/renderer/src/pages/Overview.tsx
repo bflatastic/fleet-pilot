@@ -2,7 +2,7 @@ import { CalendarDays, CircleCheck, CircleDollarSign, CircleX, FolderGit2, GitPu
 
 import type { AppState } from '../../../shared/api'
 import { summarizeChecks } from '../../../shared/github'
-import { activeAccount, isLive, questionSummary } from '../../../shared/model'
+import { activeAccount, AGENT_LABEL, isLive, questionSummary } from '../../../shared/model'
 import { ActivityRow } from './Activity'
 import { CheckIcon } from './Github'
 import { decisionCount } from './Inbox'
@@ -17,11 +17,12 @@ function greeting() {
 }
 
 export function EnvironmentBanners({ s }: { s: AppState }) {
+  const other = s.settings.agent === 'claude' ? null : s.env[s.settings.agent]
   const items = [
     limitBanner(s),
     s.env.claude?.ok === false && <Banner key="c" tone="error">Claude Code CLI unavailable: {s.env.claude.detail}</Banner>,
-    // Codex is optional: its absence only matters once new work is set to start with it.
-    s.settings.agent === 'codex' && s.env.codex?.ok === false && <Banner key="x" tone="warning" action={<button className="btn btn-xs btn-ghost" onClick={() => go('settings')}>Settings</button>}>New work starts with Codex, but its CLI is unavailable: {s.env.codex.detail}</Banner>,
+    // The other agents are optional: a missing CLI only matters once new work is set to start with it.
+    other?.ok === false && <Banner key="x" tone="warning" action={<button className="btn btn-xs btn-ghost" onClick={() => go('settings')}>Settings</button>}>New work starts with {AGENT_LABEL[s.settings.agent]}, but its CLI is unavailable: {other.detail}</Banner>,
     s.env.gh?.ok === false && <Banner key="g" tone="warning">GitHub CLI not ready ({s.env.gh.detail}). Run `gh auth login` to see issues and pull requests.</Banner>,
     s.env.git?.ok === false && <Banner key="t" tone="error">Git unavailable: {s.env.git.detail}</Banner>,
     s.settings.schedulerPaused && (

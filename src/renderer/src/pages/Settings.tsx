@@ -6,7 +6,7 @@ import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'r
 
 import type { AppState, EnvCheck, RemoteStatus } from '../../../shared/api'
 import type { MergePolicy, Settings } from '../../../shared/model'
-import { activeAccount, AGENT_OPTIONS, DEFAULT_ACCOUNT, isLimited, MERGE_POLICY_LABEL } from '../../../shared/model'
+import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_LABEL, agentChoices, DEFAULT_ACCOUNT, isLimited, MERGE_POLICY_LABEL } from '../../../shared/model'
 import { usageSummary } from '../components/Usage'
 import { Badge, Banner, Card, PageHeader, SettingRow, Segmented, Toggle } from '../components/ui'
 import { ago, dateTime, upcoming } from '../lib/format'
@@ -27,6 +27,8 @@ type Range = 'maxConcurrent' | 'buildJobs' | 'stallMinutes' | 'maxSessionMinutes
 
 const save = (settings: Partial<Settings>) => send({ type: 'updateSettings', settings })
 const trim = (raw: string) => raw.trim()
+/** Optional agents: each has a CLI of its own to find. */
+const OTHER_AGENTS = ['codex', 'gemini'] as const
 const nonNegative = (raw: string) => Math.max(0, Number(raw) || 0)
 
 /** An input that saves on blur or Enter. `parse` normalizes what was typed. */
@@ -237,6 +239,7 @@ export function SettingsPage({ s }: { s: AppState }) {
   // Sliders fire on every step; they show a local value and save on release.
   const [sliding, setSliding] = useState<Partial<Pick<Settings, Range>>>({})
   const v = s.settings
+  const agents = agentChoices(s.env, v.agent)
   const range = (k: Range, label: string, min: number, max: number, step: number, show: (n: number) => string) => {
     const value = sliding[k] ?? v[k]
     const commit = (n: number) => {
@@ -291,21 +294,28 @@ export function SettingsPage({ s }: { s: AppState }) {
 
           <ClaudeAccounts s={s} />
 
-          <Group title="Codex">
-            <SettingRow
-              title="CLI path"
-              description={
-                s.env.codex == null ? 'Looking for the Codex CLI…'
-                : s.env.codex.ok ? `Found ${s.env.codex.detail}. Leave empty to use \`codex\` from PATH. Its model and sign-in are Codex's own. It works inside the task's folder; commits, pushes of the task branch and routine gh commands follow the same rules as Claude, and anything else that reaches outside asks in the Inbox.`
-                : 'Not found. Install the Codex CLI and sign in to it, or give its path here. Leave empty to use `codex` from PATH.'
-              }
-            >
-              <Field className="input input-sm w-72" aria-label="Codex CLI path" placeholder="codex" value={v.codexPath} parse={trim} onSave={(codexPath) => save({ codexPath })} />
-            </SettingRow>
-            {/* Without the CLI there is nothing to choose, except the way back to Claude. */}
-            {(s.env.codex?.ok || v.agent !== 'claude') && (
-              <SettingRow title="Agent for new work" description="What new tasks and sessions start with. Either can be picked for a single task or session when you create it.">
-                <Segmented value={v.agent} options={AGENT_OPTIONS} onChange={(agent) => save({ agent })} />
+          <Group title="Other agents">
+            {OTHER_AGENTS.map((a) => {
+              const found = s.env[a]
+              const usual = `Leave empty to use \`${AGENT_BIN[a]}\` from PATH.`
+              return (
+                <SettingRow
+                  key={a}
+                  title={`${AGENT_LABEL[a]} CLI path`}
+                  description={
+                    found == null ? `Looking for the ${AGENT_CLI[a]}…`
+                    : found.ok ? `Found ${found.detail}. ${usual} Its model and sign-in are the CLI's own.`
+                    : `Not found. Install the ${AGENT_CLI[a]} and sign in to it, or give its path here. ${usual}`
+                  }
+                >
+                  <Field className="input input-sm w-72" aria-label={`${AGENT_LABEL[a]} CLI path`} placeholder={AGENT_BIN[a]} value={v[`${a}Path`]} parse={trim} onSave={(path) => save({ [`${a}Path`]: path })} />
+                </SettingRow>
+              )
+            })}
+            {/* Without another CLI there is nothing to choose, except the way back to Claude. */}
+            {agents.length > 1 && (
+              <SettingRow title="Agent for new work" description="What new tasks and sessions start with; any of them can be picked for a single task or session when you create it. Codex and Gemini work inside the task's folder: commits, pushes of the task branch and routine gh commands follow the same rules as Claude, and anything else that reaches outside asks in the Inbox.">
+                <Segmented value={v.agent} options={agents} onChange={(agent) => save({ agent })} />
               </SettingRow>
             )}
           </Group>

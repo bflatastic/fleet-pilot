@@ -82,8 +82,9 @@ export type EnvCheck = { ok: true; detail: string } | { ok: false; detail: strin
 
 export interface EnvStatus {
   claude: EnvCheck
-  /** Not ok just means Codex can't be picked; nothing else depends on it. */
+  /** Not ok just means Codex or Gemini can't be picked; nothing else depends on them. */
   codex: EnvCheck
+  gemini: EnvCheck
   gh: EnvCheck
   git: EnvCheck
 }

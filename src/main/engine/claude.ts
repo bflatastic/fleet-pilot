@@ -32,6 +32,8 @@ export interface PermissionRequest {
   toolName: string
   input: unknown
   description: string | null
+  /** The agent's own sandbox holds this command: only a rule against it stands in its way. */
+  sandboxed?: boolean
 }
 
 export type Incoming =
@@ -428,7 +430,7 @@ export function probeUsage(program: string, cwd: string, extraEnv: Record<string
 }
 
 /** `<cli> --version` for the environment check. `name` is what the CLI is called; `bin` its usual command. */
-export function cliVersion(program: string, name = 'Claude Code CLI', bin = 'claude'): { ok: boolean; detail: string } {
+export function cliVersion(program: string, name: string, bin: string): { ok: boolean; detail: string } {
   const run = resolveProgram(program, ['--version'])
   const r = spawnSync(run.cmd, run.args, { encoding: 'utf8', windowsHide: true, shell: run.shell, env: { ...process.env, ...run.env }, timeout: 20_000 })
   if (r.error) return { ok: false, detail: `${name} not found (${r.error.message}). Install it and make sure \`${bin}\` is on PATH.` }
