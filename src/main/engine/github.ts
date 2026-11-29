@@ -102,6 +102,9 @@ export async function listRepos(): Promise<RemoteRepo[]> {
 /** `gh repo clone`, so private repositories work with the developer's existing sign-in. */
 export const clone = (slug: string, dest: string, cwd: string) => exec('gh', ['repo', 'clone', slug, dest], cwd, ENV)
 
+/** A private repository under the signed-in account for the checkout at `dir`, set as its `origin` and pushed. */
+export const createRepo = (name: string, dir: string) => exec('gh', ['repo', 'create', name, '--private', '--source', dir, '--remote', 'origin', '--push'], dir, ENV)
+
 export const execute = async (repo: string, op: WriteOp) => (await gh(writeOpArgs(op, repo))).trim()
 
 export async function authStatus(): Promise<{ ok: boolean; detail: string }> {

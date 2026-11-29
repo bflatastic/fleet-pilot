@@ -208,6 +208,10 @@ export function questionSummary(q: Pick<Question, 'kind' | 'input' | 'toolName'>
   return detail ? `Allow ${q.toolName}: ${detail.split('\n')[0]}` : `Allow ${q.toolName}?`
 }
 
+/** Built-in workflows the app itself starts tasks with. */
+export const WORKFLOW_PROJECT = 'project-work'
+export const WORKFLOW_NEW_APP = 'new-app'
+
 export interface Workflow {
   key: string
   name: string

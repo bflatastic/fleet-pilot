@@ -166,6 +166,8 @@ export type Command =
   | { type: 'addRepo'; path: string; projectId: Id | null }
   /** Clone `owner/name` (or a GitHub URL) into the clone folder, then register it. */
   | { type: 'cloneRepo'; repo: string; projectId: Id | null }
+  /** Start a new app: an empty repository in the clone folder, private on GitHub when `github`, and a task that builds it. */
+  | { type: 'createApp'; name: string; description: string; github: boolean; projectId: Id | null }
   | { type: 'removeRepo'; id: Id }
   | { type: 'refreshRepo'; id: Id }
   | { type: 'setRepoProject'; repoId: Id; projectId: Id | null }

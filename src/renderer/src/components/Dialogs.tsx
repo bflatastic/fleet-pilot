@@ -8,7 +8,7 @@ import { MERGE_METHOD_LABEL, parseRepoSlug, type MergeMethod, type RemoteRepo } 
 import type { Id } from '../../../shared/model'
 import { isTerminal } from '../../../shared/model'
 import { agoIso, priorityLabel } from '../lib/format'
-import { closeDialog, go, send, useUi, type Dialog } from '../lib/store'
+import { closeDialog, go, send, useUi, type Dialog, type RepoSource } from '../lib/store'
 import { REMOTE } from '../lib/web-api'
 import { Badge, Banner, Chip, Kbd, SearchInput, Segmented, Spinner, Toggle } from './ui'
 
@@ -96,11 +96,11 @@ export function PrioritySelect({ value, onChange, className = 'w-full' }: { valu
   )
 }
 
-function NewTask({ s, repoId }: { s: AppState; repoId?: Id | null }) {
-  const [title, setTitle] = useState('')
+function NewTask({ s, repoId, ...preset }: { s: AppState; repoId?: Id | null; workflow?: string; title?: string }) {
+  const [title, setTitle] = useState(preset.title ?? '')
   const [description, setDescription] = useState('')
   const [repo, setRepo] = useState<Id | null>(repoId ?? (s.repos.length === 1 ? s.repos[0].id : null))
-  const [workflow, setWorkflow] = useState<string | null>(null)
+  const [workflow, setWorkflow] = useState<string | null>(preset.workflow ?? null)
   const [priority, setPriority] = useState(1)
   const [approved, setApproved] = useState(false)
   const [dependsOn, setDependsOn] = useState<Id[]>([])
@@ -235,8 +235,16 @@ const sameSlug = (a: string, b: string | null | undefined) => a.toLowerCase() ==
 const REPO_ROWS = 100
 
 /** Add a repository: pick one from GitHub (it is cloned for you) or use a local checkout. */
-function AddRepo({ s, projectId }: { s: AppState; projectId: Id | null }) {
-  const [source, setSource] = useState<'github' | 'local'>('github')
+function AddRepo({ s, projectId, ...preset }: { s: AppState; projectId: Id | null; source?: RepoSource }) {
+  const [source, setSource] = useState<RepoSource>(preset.source ?? 'github')
+  const [app, setApp] = useState({ name: '', description: '', github: s.env.gh?.ok === true })
+  const appReady = /[a-z0-9]/i.test(app.name) && app.description.trim().length > 0
+  const createApp = () => {
+    if (!appReady) return
+    send({ type: 'createApp', ...app, projectId })
+    go('repos')
+    closeDialog()
+  }
   const [repos, setRepos] = useState<Loadable<RemoteRepo[]>>({ status: 'loading' })
   const [query, setQuery] = useState('')
   const [owner, setOwner] = useState('')
@@ -291,7 +299,7 @@ function AddRepo({ s, projectId }: { s: AppState; projectId: Id | null }) {
 
   return (
     <Modal
-      title="Add repository"
+      title={source === 'new' ? 'New app' : 'Add repository'}
       width="w-[640px]"
       footer={
         source === 'github' ? (
@@ -306,6 +314,13 @@ function AddRepo({ s, projectId }: { s: AppState; projectId: Id | null }) {
             </div>
             <Footer confirm="Clone and add" disabled={!choice} onConfirm={() => clone(choice)} />
           </>
+        ) : source === 'new' ? (
+          <>
+            <span className="muted mr-auto min-w-0 truncate text-xs" title={s.cloneRoot}>
+              Created in {s.cloneRoot}
+            </span>
+            <Footer confirm="Create and build" disabled={!appReady} onConfirm={createApp} />
+          </>
         ) : (
           <button className="btn btn-ghost" onClick={closeDialog}>
             Cancel
@@ -314,8 +329,33 @@ function AddRepo({ s, projectId }: { s: AppState; projectId: Id | null }) {
       }
     >
       {/* Choosing a folder needs the computer's own file dialog. */}
-      {!REMOTE && <Segmented value={source} onChange={setSource} options={[['github', 'From GitHub'], ['local', 'Local folder']]} />}
-      {source === 'local' ? (
+      <Segmented value={source} onChange={setSource} options={[['github', 'From GitHub'], ...(REMOTE ? [] : ([['local', 'Local folder']] as [RepoSource, string][])), ['new', 'New app']]} />
+      {source === 'new' ? (
+        <div className="flex h-[372px] flex-col gap-4">
+          <Field label="Name" hint="Also the folder and repository name, in lower case with dashes.">
+            <input autoFocus className="input input-sm w-full" placeholder="Recipe Box" value={app.name} onChange={(e) => setApp({ ...app, name: e.target.value })} />
+          </Field>
+          <Field label="What should it be?">
+            <textarea
+              className="textarea textarea-sm h-40 w-full"
+              placeholder="What the app does, who it is for, the platform or stack if you care, and what the first version must be able to do. (Markdown)"
+              value={app.description}
+              onChange={(e) => setApp({ ...app, description: e.target.value })}
+              onKeyDown={(e) => e.key === 'Enter' && e.ctrlKey && createApp()}
+            />
+          </Field>
+          <div>
+            <label className="flex cursor-pointer items-center gap-3 text-sm">
+              <Toggle checked={app.github} onChange={(github) => setApp({ ...app, github })} />
+              Create a private GitHub repository for it
+            </label>
+            <p className="faint mt-2 text-xs">
+              {app.github ? 'Under your own GitHub account. Claude opens a pull request with the first version.' : 'The app stays on this computer; Claude leaves the first version on a branch for you.'} A task with the New app workflow starts
+              right away.
+            </p>
+          </div>
+        </div>
+      ) : source === 'local' ? (
         <div className="flex h-[372px] flex-col items-center justify-center gap-4 text-center">
           <p className="muted max-w-sm text-sm">Use a Git checkout that is already on this computer. Nothing is copied or moved; agents work in separate worktrees beside it.</p>
           <button className="btn btn-primary btn-sm" autoFocus onClick={() => void useFolder()}>
@@ -460,7 +500,7 @@ export function Dialogs({ s }: { s: AppState }) {
   if (!d) return null
   switch (d.kind) {
     case 'newTask':
-      return <NewTask s={s} repoId={d.repoId} />
+      return <NewTask s={s} repoId={d.repoId} workflow={d.workflow} title={d.title} />
     case 'newSession':
       return <NewSession s={s} repoId={d.repoId} />
     case 'confirm':
@@ -507,7 +547,7 @@ export function Dialogs({ s }: { s: AppState }) {
         />
       )
     case 'addRepo':
-      return <AddRepo s={s} projectId={d.projectId} />
+      return <AddRepo s={s} projectId={d.projectId} source={d.source} />
     case 'newProject':
       return <TextDialog title="New project" label="Name" placeholder="e.g. Website" confirm="Create" onSubmit={(name) => send({ type: 'addProject', name })} />
     case 'newWorkflow':
