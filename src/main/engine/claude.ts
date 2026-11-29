@@ -1,9 +1,11 @@
 // Claude Code CLI integration: stream-json protocol, command line, and the child process.
 // See docs/CLAUDE_CODE_INTEGRATION.md for why this mode is used.
 
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import os from 'node:os'
 import readline from 'node:readline'
+
+import { planLabel, type UsageWindow } from '../../shared/model'
 
 // ----- protocol ---------------------------------------------------------------------------
 
@@ -42,6 +44,8 @@ export type Incoming =
   /** The current list of background jobs (`run_in_background` commands), by description. */
   | { kind: 'background'; tasks: string[] }
   | { kind: 'status'; subtype: string; detail: string | null }
+  /** Where the account stands against its plan's limits, by window (`seven_day`, `five_hour`…). */
+  | { kind: 'usage'; windows: Record<string, UsageWindow> }
   | { kind: 'other'; type: string }
 
 type J = Record<string, unknown>
@@ -116,6 +120,18 @@ export function parseLine(line: string): Incoming {
         }
       }
       return { kind: 'other_control', requestId, subtype: str(req.subtype) }
+    }
+    case 'rate_limit_event': {
+      const info = (v.rate_limit_info ?? {}) as J
+      // Current CLIs list every window they know; older ones describe only the one in force.
+      const raw = (info.unifiedWindows ?? { [str(info.rateLimitType) || 'limit']: info }) as Record<string, J>
+      const windows: Record<string, UsageWindow> = {}
+      for (const [name, w] of Object.entries(raw)) {
+        // A refusal without a figure means the window is used up.
+        const used = typeof w?.utilization === 'number' ? w.utilization : w?.status === 'rejected' ? 1 : null
+        if (used != null) windows[name] = { used, resetsAt: typeof w.resetsAt === 'number' ? w.resetsAt * 1000 : null, status: str(w.status) || 'allowed' }
+      }
+      return { kind: 'usage', windows }
     }
     default:
       return { kind: 'other', type }
@@ -286,6 +302,22 @@ export class ClaudeProcess {
       this.child.kill('SIGKILL')
     }
   }
+}
+
+/** Who is signed in and on which plan (`claude auth status`); null when signed out or the CLI can't say. */
+export function signedIn(program: string, extraEnv: Record<string, string> = {}): Promise<{ plan: string | null; email: string | null } | null> {
+  const { cmd, prefix, env } = resolveProgram(program)
+  return new Promise((resolve) =>
+    // The exit code is 1 when signed out; the JSON on stdout says so too.
+    execFile(cmd, [...prefix, 'auth', 'status'], { windowsHide: true, timeout: 20_000, env: { ...process.env, ...env, ...extraEnv } }, (_err, stdout) => {
+      try {
+        const v = JSON.parse(String(stdout)) as J
+        resolve(v.loggedIn === true ? { plan: planLabel(str(v.subscriptionType), str(v.planTier)), email: str(v.email) || null } : null)
+      } catch {
+        resolve(null)
+      }
+    }),
+  )
 }
 
 /** `claude --version` for the environment check. */

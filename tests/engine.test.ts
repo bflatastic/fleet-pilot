@@ -104,6 +104,14 @@ describe('engine', () => {
     expect(e.state.segments.filter((g) => g.sessionId === sess.id).every((g) => g.end != null)).toBe(true)
     expect(e.state.activity.some((a) => a.kind === 'build' && a.level === 'success')).toBe(true)
     expect(e.state.gitAudit.some((a) => a.command.startsWith('git worktree add'))).toBe(true)
+    // Claude Code said who is signed in and how much of the week is used; a restart keeps it.
+    await waitFor(e, 'plan', (s) => s.accounts[0].plan != null)
+    expect(e.state.accounts).toEqual([
+      { id: 'default', name: 'This computer', plan: 'Max 20x', email: 'dev@example.com', usageAt: expect.any(Number), windows: { seven_day: { used: 0.69, resetsAt: 1796094000000, status: 'allowed' } } },
+    ])
+    e.stop()
+    engines.splice(engines.indexOf(e), 1)
+    expect(engine(e.state.dataDir).state.accounts[0]).toMatchObject({ plan: 'Max 20x', windows: { seven_day: { used: 0.69 } } })
   })
 
   it('keeps a resumed session able to ask, despite the stale result the CLI sends first', async () => {

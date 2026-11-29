@@ -48,6 +48,12 @@ No separate model API key is needed: the CLI uses whatever authentication Claude
 - `control_request` with `subtype: "can_use_tool"`: a **permission prompt**. It carries
   `tool_name`, `input`, `tool_use_id`, an optional `description`, and `permission_suggestions`.
 - `system/permission_denied`: a tool call blocked by a deny rule.
+- `rate_limit_event`: once a turn, where the signed-in account stands against its plan.
+  `rate_limit_info.unifiedWindows` maps a window (`seven_day`, `five_hour`, …) to `utilization`
+  (0 to 1), `resetsAt` (Unix seconds) and `status` (`allowed`, `allowed_warning`, `rejected`).
+  Older CLIs describe one window at the top level instead (`rateLimitType`, `utilization`). This is
+  where the usage bars come from; the plan name comes from `claude auth status` (`planTier`,
+  `subscriptionType`). The docs list the event without these fields: they were read off CLI 2.1.331.
 - Other control requests (`hook_callback`, …) must still be answered; Craft Pilot replies with an error.
 
 ## Questions, permissions and plans

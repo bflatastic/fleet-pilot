@@ -8,9 +8,14 @@
 // BLOCKED runs a command that auto mode's classifier refuses, then carries on, like the real CLI.
 // BACKGROUND starts a background job and ends the turn; when the job ends (once stdin closes or
 // after a short delay), it starts a wake-up turn itself that asks a question, like the real CLI.
+// `auth status` answers like a signed-in Max account, and every turn reports weekly usage.
 import readline from 'node:readline'
 
 const args = process.argv.slice(2)
+if (args[0] === 'auth') {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'dev@example.com', subscriptionType: 'max', planTier: 'max_20x' }))
+  process.exit(0)
+}
 const i = args.findIndex((a) => a === '--session-id' || a === '--resume')
 const session = i >= 0 ? args[i + 1] : ''
 const emit = (v) => process.stdout.write(`${JSON.stringify(v)}\n`)
@@ -93,6 +98,7 @@ for (let line = await next(); line != null; line = await next()) {
   const denial = 'Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Destructive or Unwanted Actions]. If you have other tasks, continue working on those.'
   emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', ...(blocked ? { is_error: true, content: denial } : { content: 'test result: ok' }) }] } })
   cost += 0.01
+  emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt: 1796094000, rateLimitType: 'seven_day', unifiedWindows: { seven_day: { utilization: 0.69, resetsAt: 1796094000, status: 'allowed' } } }, session_id: session })
   const failed = text.includes('FAIL')
   emit({
     type: 'result',

@@ -6,6 +6,7 @@ import { isLive, questionSummary } from '../../../shared/model'
 import { ActivityRow } from './Activity'
 import { CheckIcon } from './Github'
 import { decisionCount } from './Inbox'
+import { UsageCard } from '../components/Usage'
 import { Badge, Banner, Card, Dot, EmptyState, PageHeader, Row, SESSION_TONE, Sparkline, Spinner, Stat } from '../components/ui'
 import { ago, bytes, duration, money, spend, startOfToday } from '../lib/format'
 import { go, openDialog, openGithub, openSession, openTask, send } from '../lib/store'
@@ -155,6 +156,7 @@ export function OverviewPage({ s }: { s: AppState }) {
                     ))}
                   </Card>
                 )}
+                <UsageCard account={s.accounts[0]!} />
                 <Card title="System" action={<button className="btn btn-ghost btn-xs" onClick={() => go('settings')}>Limits</button>}>
                   {!r.available ? (
                     <Spinner label="Sampling CPU and memory…" />

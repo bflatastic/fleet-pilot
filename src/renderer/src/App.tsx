@@ -6,6 +6,7 @@ import { interrupts, isLive } from '../../shared/model'
 import { CommandPalette } from './components/CommandPalette'
 import { Dialogs } from './components/Dialogs'
 import { Toasts } from './components/Toasts'
+import { UsageMeter } from './components/Usage'
 import { TitleBar } from './components/TitleBar'
 import { Dot, Spinner, toneText } from './components/ui'
 import { PAGE_META } from './lib/pages'
@@ -145,7 +146,10 @@ function Sidebar({ s }: { s: AppState }) {
           </div>
         ))}
       </nav>
-      <div className="space-y-2 py-3">
+      <div className="relative space-y-2 py-3">
+        {/* Toasts dock over the sidebar's empty part, where they cover no content and no message box. */}
+        <Toasts className="absolute bottom-full left-0 w-[216px]" />
+        <UsageMeter account={s.accounts[0]!} collapsed={collapsed} onClick={() => go('overview')} />
         {collapsed ? (
           <button
             className="grid h-8 w-full place-items-center rounded-lg hover:bg-base-content/5"
@@ -274,7 +278,7 @@ export function App() {
       <TabBar s={s} />
       <CommandPalette s={s} />
       <Dialogs s={s} />
-      <Toasts />
+      <Toasts className="fixed top-11 right-3 left-3 md:hidden" />
     </div>
   )
 }

@@ -3,6 +3,7 @@
 import type { Issue, PrDetail, PullRequest, RemoteRepo, WriteOp } from './github'
 import type {
   Activity,
+  ClaudeAccount,
   GitAudit,
   Id,
   Millis,
@@ -93,6 +94,8 @@ export interface AppState {
   cloning: string[]
   settings: Settings
   env: EnvStatus
+  /** Claude sign-ins with their plan and usage; the first is this computer's own. */
+  accounts: ClaudeAccount[]
   projects: Project[]
   repos: Repo[]
   repoInfo: Record<Id, Loadable<RepoInfo>>
