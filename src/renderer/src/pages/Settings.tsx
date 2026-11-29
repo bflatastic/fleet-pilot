@@ -404,6 +404,11 @@ export function SettingsPage({ s }: { s: AppState }) {
                 <Toggle label="Use Craft Pilot from your phone" checked={v.remoteAccess} onChange={(remoteAccess) => save({ remoteAccess })} />
               </SettingRow>
               {v.remoteAccess && <PhoneSetup remote={s.remote} />}
+              {v.remoteAccess && (
+                <SettingRow title="Terminal from your phone" description="Lets your phone open a session's Terminal tab: a shell on this computer, for a command that asks for a password or a login. It can only be turned on here, at the computer. Off, the terminal works in this window only.">
+                  <Toggle label="Terminal from your phone" checked={v.remoteTerminal} onChange={(remoteTerminal) => save({ remoteTerminal })} />
+                </SettingRow>
+              )}
             </Group>
           )}
 

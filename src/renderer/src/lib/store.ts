@@ -96,6 +96,8 @@ interface UiState {
   sessionsView: SessionsView
   /** Sessions shown side by side on the Sessions page (see shared/panes.ts). */
   sessionPanes: string[]
+  /** A command waiting to be typed into a session's terminal, which opens for it. */
+  typed: { session: string; command: string } | null
 }
 
 const saved = (() => {
@@ -115,6 +117,7 @@ export const ui = createStore<UiState>({
   sidebarCollapsed: saved.sidebarCollapsed ?? false,
   sessionsView: saved.sessionsView === 'timeline' ? 'timeline' : 'list',
   sessionPanes: [],
+  typed: null,
 })
 
 ui.subscribe(() => {
@@ -200,6 +203,11 @@ export const openTask = (id: Id) => {
 // The detail panel lives in the list view, so opening a session from the timeline switches back.
 // It is shown alone: any sessions open beside each other give way.
 export const openSession = (id: string) => ui.set((s) => ({ page: 'sessions', sessionsView: 'list', sessionPanes: [id], selection: { ...s.selection, session: id } }))
+/** Opens a session's terminal with `command` typed in. It is not run: the developer presses Enter there. */
+export const typeInTerminal = (session: string, command: string) => {
+  openSession(session)
+  ui.set({ typed: { session, command } })
+}
 const applyPanes = (f: typeof showInPane) => (id: string) => {
   const u = ui.get()
   const [sessionPanes, session] = f(u.selection.session, u.sessionPanes, id)

@@ -379,6 +379,8 @@ export interface Settings {
   extraAllow: string[]
   /** Serve the UI to the developer's other devices (see src/main/remote.ts). */
   remoteAccess: boolean
+  /** Session terminals may be used over phone access too. Only the computer itself can change this. */
+  remoteTerminal: boolean
   theme: 'dark' | 'light' | 'system'
   githubRefreshMinutes: number
   mergePolicy: MergePolicy
@@ -408,6 +410,7 @@ export const DEFAULT_SETTINGS: Settings = {
   worktreeRoot: '',
   extraAllow: [],
   remoteAccess: false,
+  remoteTerminal: false,
   cloneRoot: '',
   theme: 'dark',
   githubRefreshMinutes: 5,

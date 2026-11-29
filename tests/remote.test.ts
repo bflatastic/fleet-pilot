@@ -5,8 +5,9 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { allowed, createRemote, type RemoteHost } from '../src/main/remote'
-import type { AppState, Command } from '../src/shared/api'
-import type { TranscriptEntry } from '../src/shared/model'
+import { Terminals } from '../src/main/engine/terminal'
+import type { AppState, Command, TerminalEvent, TerminalInfo } from '../src/shared/api'
+import type { Settings, TranscriptEntry } from '../src/shared/model'
 
 describe('phone access: who may connect', () => {
   const local = { host: 'localhost:4747' }
@@ -32,7 +33,11 @@ const STORED = `${'5c'.repeat(16)}.png`
 
 describe('phone access: server', () => {
   let remote: ReturnType<typeof createRemote> | null = null
-  afterEach(() => remote?.close())
+  const shells: Terminals[] = []
+  afterEach(() => {
+    shells.splice(0).forEach((t) => t.closeAll())
+    return remote?.close()
+  })
 
   async function start() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-remote-'))
@@ -40,6 +45,7 @@ describe('phone access: server', () => {
     fs.writeFileSync(path.join(dir, '..', 'cp-remote-secret.json'), '{}')
     const commands: Command[] = []
     const entry = { id: 1, sessionId: 's1', text: 'hello' } as unknown as TranscriptEntry
+    const terminals = Object.assign(new Terminals((e) => terminals.onEvent(e)), { onEvent: (_e: TerminalEvent) => {} })
     const host = {
       state: { tasks: [], stalled: ['a'] } as unknown as AppState,
       command: (c: Command) => void commands.push(c),
@@ -55,8 +61,14 @@ describe('phone access: server', () => {
       pushSubscribe: (sub: unknown) => {
         if (!(sub as { endpoint?: string } | null)?.endpoint) throw new Error('Not a push subscription')
       },
+      // Real shells, started in the served folder.
+      openTerminal: (session: string, place: string, cols: number, rows: number) => terminals.open(`${session}:${place}`, dir, cols, rows),
+      terminals,
     } satisfies RemoteHost
-    remote = createRemote(host, dir)
+    const made = createRemote(host, dir)
+    shells.push(terminals)
+    terminals.onEvent = (e) => void made.terminal(e)
+    remote = made
     const origin = `http://localhost:${await remote.listen(0)}`
     return { origin, host, commands, entry, remote }
   }
@@ -112,6 +124,43 @@ describe('phone access: server', () => {
     expect((await fetch(`${origin}/attachments/..%2fcp-remote-secret.json`)).status).toBe(404)
     expect((await fetch(`${origin}/attachments/missing.png`)).status).toBe(404)
   })
+
+  it('gives the phone a terminal only when the computer allowed it', async () => {
+    const { origin, host, commands } = await start()
+    const post = (path: string, body: unknown) => fetch(`${origin}${path}`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const terminal = (body: unknown) => post('/api/terminal', body)
+    host.state.settings = { remoteTerminal: false } as Settings
+    expect((await terminal({ op: 'open', session: 's1', place: 'task', cols: 80, rows: 24 })).status).toBe(403)
+    // The phone cannot allow it for itself: the rest of a settings change still goes through.
+    await post('/api/command', { type: 'updateSettings', settings: { remoteTerminal: true, theme: 'light' } })
+    expect(commands).toEqual([{ type: 'updateSettings', settings: { theme: 'light' } }])
+
+    host.state.settings.remoteTerminal = true
+    const abort = new AbortController()
+    const stream = events(`${origin}/events`, abort.signal)
+    await stream.next()
+    const opened = (await (await terminal({ op: 'open', session: 's1', place: 'task', cols: 80, rows: 24 })).json()) as TerminalInfo
+    expect(opened).toMatchObject({ id: 's1:task', end: 0 })
+    // What is typed reaches a real shell, and its answer comes back: 40+2 is only in the output.
+    const sum = process.platform === 'win32' ? 'echo ("cp-term-" + (40+2))' : 'echo cp-term-$((40+2))'
+    expect((await terminal({ op: 'write', id: opened.id, data: `${sum}\r` })).status).toBe(204)
+    let printed = ''
+    while (!printed.includes('cp-term-42')) {
+      const [name, e] = (await stream.next()).value as [string, TerminalEvent]
+      if (name === 'terminal' && e.id === opened.id) printed += e.data ?? ''
+    }
+    // A page that opens it later gets what was printed, and where the news starts.
+    const again = (await (await terminal({ op: 'open', session: 's1', place: 'task', cols: 100, rows: 30 })).json()) as TerminalInfo
+    expect(again.output).toContain('cp-term-42')
+    expect(again.end).toBeGreaterThanOrEqual(printed.length)
+    expect((await terminal({ op: 'close', id: opened.id })).status).toBe(204)
+    for (let ended = false; !ended; ) {
+      const [name, e] = (await stream.next()).value as [string, TerminalEvent]
+      ended = name === 'terminal' && e.exit === true
+    }
+    expect((await terminal({ op: 'dance', id: opened.id })).status).toBe(400)
+    abort.abort()
+  }, 30_000)
 
   it('streams the whole state first, then only the parts that changed', async () => {
     const { origin, host, entry, remote } = await start()
