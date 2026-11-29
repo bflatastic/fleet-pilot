@@ -2,7 +2,7 @@ import { Ellipsis, Pause, Play } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState } from '../../shared/api'
-import { isLive } from '../../shared/model'
+import { interrupts, isLive } from '../../shared/model'
 import { CommandPalette } from './components/CommandPalette'
 import { Dialogs } from './components/Dialogs'
 import { Toasts } from './components/Toasts'
@@ -72,7 +72,7 @@ function useShortcuts() {
   }, [])
 }
 
-/** Warnings, errors and successes from the engine become toasts. */
+/** Activity that needs you (see `interrupts`) becomes a toast. */
 function useActivityToasts(s: AppState | null) {
   const seen = useRef<number | null>(null)
   useEffect(() => {
@@ -80,7 +80,7 @@ function useActivityToasts(s: AppState | null) {
     const newest = s.activity[0]?.id ?? 0
     if (seen.current != null) {
       for (const a of s.activity.filter((x) => x.id > seen.current!).reverse()) {
-        if (a.level !== 'info') toast(a.level, a.message)
+        if (interrupts(a)) toast(a.level, a.message)
       }
     }
     seen.current = Math.max(seen.current ?? 0, newest)

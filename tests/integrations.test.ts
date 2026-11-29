@@ -12,6 +12,7 @@ import { Store } from '../src/main/engine/store'
 import { allowPrefixes, commandParts, isRulePrefix } from '../src/shared/commands'
 import { parseRepoSlug } from '../src/shared/github'
 import { parseInline, parseMarkdown } from '../src/shared/markdown'
+import { interrupts } from '../src/shared/model'
 import { isTransient } from '../src/main/engine/github'
 import { tempRepo } from './helpers'
 
@@ -93,6 +94,14 @@ describe('claude protocol', () => {
     expect([...allow, ...deny, ...ask].filter((r) => r.endsWith(':*)') && r.includes('*', 0) && r.slice(0, -3).includes('*'))).toEqual([])
     // Pushes elsewhere are left to the permission mode (auto mode's own check decides).
     expect(decide('git push origin feature/x')).toBe('default')
+  })
+})
+
+describe('toasts', () => {
+  it('interrupt for what needs you, not for pull requests changing state', () => {
+    expect(interrupts({ kind: 'github', level: 'warning' })).toBe(false)
+    expect(interrupts({ kind: 'session', level: 'info' })).toBe(false)
+    for (const [kind, level] of [['github', 'error'], ['github', 'success'], ['question', 'warning'], ['session', 'success'], ['error', 'error']] as const) expect([kind, level, interrupts({ kind, level })]).toEqual([kind, level, true])
   })
 })
 
