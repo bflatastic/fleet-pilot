@@ -159,7 +159,7 @@ export function SettingsPage({ s }: { s: AppState }) {
                 {MODELS.map((m) => <option key={m} value={m} />)}
               </datalist>
             </SettingRow>
-            <SettingRow title="Permission mode" description="How often agents stop to ask. Whatever you pick, pushes to main stay blocked and destructive git still asks in the Inbox.">
+            <SettingRow title="Permission mode" description="How often agents stop to ask. Whatever you pick, pushes to main stay blocked and force pushes ask in the Inbox. In Auto, Claude Code's own safety check covers other risky git commands; the other modes ask about them.">
               <select className="select select-sm w-72" aria-label="Permission mode" value={v.permissionMode} onChange={(e) => save({ permissionMode: e.target.value })}>
                 {PERMISSION_MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>

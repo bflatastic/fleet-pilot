@@ -50,6 +50,18 @@ describe('claude protocol', () => {
     expect(rules('ask').ask).toContain('Bash(gh pr merge:*)')
     expect(rules('deny').deny).toContain('PowerShell(gh pr merge:*)')
     expect(rules('allow').deny).toContain('Bash(git push origin main:*)')
+    // "Agents merge on their own" needs an allow rule: without one, auto mode's classifier blocks the merge.
+    expect(rules('allow').allow).toContain('Bash(gh pr merge:*)')
+    for (const p of ['ask', 'deny'] as const) expect(rules(p).allow).not.toContain('Bash(gh pr merge:*)')
+  })
+  it('leaves local git operations to Claude Code in auto mode, but still asks before force pushes', () => {
+    const rules = (auto: boolean) => JSON.parse(gitGuard('allow', auto)).permissions as Record<string, string[]>
+    for (const local of ['Bash(git merge:*)', 'Bash(git reset --hard:*)', 'PowerShell(git rebase:*)']) {
+      expect(rules(false).ask).toContain(local)
+      expect(rules(true).ask).not.toContain(local)
+    }
+    for (const push of ['Bash(git push --force:*)', 'Bash(git push * --force*)', 'Bash(git push * :cp/*)']) expect(rules(true).ask).toContain(push)
+    expect(rules(true).deny).toEqual(rules(false).deny)
   })
   it('allows task branch pushes and still blocks main, force pushes and deletions', () => {
     const { allow, deny, ask } = JSON.parse(gitGuard('allow')).permissions as Record<string, string[]>
