@@ -4,6 +4,8 @@
 
 ### Unreleased
 
+- Turning phone access on sets up the Tailscale link by itself (no terminal command) and shows the
+  address; Tailscale is found even when it is not on PATH.
 - The open session takes 70% of the Sessions page, with its header on two short rows, so the
   conversation has most of the room. Switching sessions no longer makes the message box jump.
 - Toasts dock in the sidebar above the queue card instead of covering the message box (on a phone,

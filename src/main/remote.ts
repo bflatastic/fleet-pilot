@@ -1,6 +1,7 @@
 // Phone access: serves the renderer and the engine API over HTTP, on this computer only.
-// `tailscale serve --bg <port>` then makes it reachable over HTTPS from the developer's own
-// devices. Nothing here listens on the network, so Tailscale is the only way in.
+// Tailscale Serve (set up by `tailnet` below when phone access starts) makes it reachable over
+// HTTPS from the developer's own devices. Nothing here listens on the network, so Tailscale is the
+// only way in.
 
 import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
@@ -52,26 +53,44 @@ export function allowed(method: string, h: http.IncomingHttpHeaders): boolean {
 // its usual Windows folder is tried as well.
 const TAILSCALE = ['tailscale', ...(process.platform === 'win32' ? [path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Tailscale', 'tailscale.exe')] : [])]
 
-/** `https://<this computer>.<tailnet>.ts.net` when Tailscale is installed and signed in. */
-export async function tailnetUrl(): Promise<string | null> {
-  for (const bin of TAILSCALE) {
-    const url = await tailnetUrlFrom(bin)
-    if (url) return url
-  }
-  return null
+const run = (bin: string, args: string[], timeout: number) =>
+  new Promise<{ ok: boolean; out: string }>((resolve) => {
+    execFile(bin, args, { timeout, windowsHide: true }, (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout}\n${stderr}` }))
+  })
+
+export interface Tailnet {
+  /** `https://<this computer>.<tailnet>.ts.net`, when Tailscale is installed and signed in. */
+  url: string | null
+  /** Tailscale Serve now forwards that address to the local port. */
+  served: boolean
+  /** Where to switch HTTPS on for the tailnet, when that is what stopped Serve. */
+  enableUrl: string | null
 }
 
-const tailnetUrlFrom = (bin: string) =>
-  new Promise<string | null>((resolve) => {
-    execFile(bin, ['status', '--json'], { timeout: 5000, windowsHide: true }, (err, stdout) => {
-      try {
-        const name = err ? '' : String(JSON.parse(stdout).Self?.DNSName ?? '').replace(/\.$/, '')
-        resolve(name.endsWith('.ts.net') ? `https://${name}` : null)
-      } catch {
-        resolve(null)
-      }
-    })
-  })
+/**
+ * Finds this computer's tailnet address and, with `serve`, has Tailscale forward it to `port`
+ * (`tailscale serve --bg`: HTTPS, the developer's own devices only, kept across restarts). Doing it
+ * again changes nothing, so it runs every time phone access starts.
+ */
+export async function tailnet(port: number, serve: boolean): Promise<Tailnet> {
+  for (const bin of TAILSCALE) {
+    const status = await run(bin, ['status', '--json'], 5000)
+    if (!status.ok) continue
+    let name = ''
+    try {
+      name = String(JSON.parse(status.out.slice(0, status.out.lastIndexOf('}') + 1)).Self?.DNSName ?? '').replace(/\.$/, '')
+    } catch {
+      // Not JSON: treated as signed out.
+    }
+    if (!name.endsWith('.ts.net')) break
+    const url = `https://${name}`
+    if (!serve) return { url, served: false, enableUrl: null }
+    // On a tailnet without HTTPS, Serve prints where to enable it and waits; the timeout ends the wait.
+    const served = await run(bin, ['serve', '--bg', String(port)], 15_000)
+    return { url, served: served.ok, enableUrl: served.ok ? null : (/https:\/\/login\.tailscale\.com\/\S+/.exec(served.out)?.[0] ?? null) }
+  }
+  return { url: null, served: false, enableUrl: null }
+}
 
 const event = (name: string, json: string) => `event: ${name}\ndata: ${json}\n\n`
 

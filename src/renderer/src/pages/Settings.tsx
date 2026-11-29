@@ -82,7 +82,7 @@ function CopyLine({ text }: { text: string }) {
   )
 }
 
-/** One-time steps to reach this computer from a phone over Tailscale. */
+/** What is left to do to reach this computer from a phone over Tailscale; the app sets up the link itself. */
 function PhoneSetup({ remote }: { remote: RemoteStatus }) {
   if (remote.error) return <div className="py-3"><Banner tone="error">{remote.error}</Banner></div>
   if (!remote.port) return null
@@ -95,14 +95,27 @@ function PhoneSetup({ remote }: { remote: RemoteStatus }) {
           {remote.url ? 'Tailscale is running on this computer.' : 'Tailscale is not installed or not signed in on this computer. Once it is, turn phone access off and on.'}
         </div>
       </li>
-      <li>
-        Run this once in a new terminal on this computer (one opened before Tailscale was installed won't find it). If it asks you to enable HTTPS, open the link it shows.
-        <CopyLine text={`tailscale serve --bg ${remote.port}`} />
-      </li>
-      <li>
-        {remote.url ? 'On your phone, with Tailscale on, open this address in Safari.' : 'On your phone, with Tailscale on, open the https address that command prints.'} Then tap Share and choose Add to Home Screen.
-        {remote.url && <CopyLine text={remote.url} />}
-      </li>
+      {remote.url && !remote.served && (
+        <li>
+          {remote.enableUrl ? (
+            <>
+              Your Tailscale network needs HTTPS switched on once.{' '}
+              <button className="link link-primary" onClick={() => window.api.openExternal(remote.enableUrl!)}>Switch it on</button>, then turn phone access off and on.
+            </>
+          ) : (
+            <>
+              Craft Pilot could not set up the link in Tailscale. Run this once in a new terminal on this computer, then turn phone access off and on.
+              <CopyLine text={`tailscale serve --bg ${remote.port}`} />
+            </>
+          )}
+        </li>
+      )}
+      {remote.served && (
+        <li>
+          On your phone, with Tailscale on, open this address in Safari. Then tap Share and choose Add to Home Screen. The address stays the same.
+          <CopyLine text={remote.url!} />
+        </li>
+      )}
     </ol>
   )
 }
@@ -230,7 +243,7 @@ export function SettingsPage({ s }: { s: AppState }) {
           {/* Set up on the computer; a phone that turned it off would cut its own connection. */}
           {!REMOTE && (
             <Group title="Phone access">
-              <SettingRow title="Use Craft Pilot from your phone" description="Opens Craft Pilot in your phone's browser through Tailscale, a private network between your own devices. Nothing is opened to the internet, and this computer has to be on.">
+              <SettingRow title="Use Craft Pilot from your phone" description="Opens Craft Pilot in your phone's browser through Tailscale, a private network between your own devices. Craft Pilot sets up the link in Tailscale for you. Nothing is opened to the internet, and this computer has to be on.">
                 <Toggle label="Use Craft Pilot from your phone" checked={v.remoteAccess} onChange={(remoteAccess) => save({ remoteAccess })} />
               </SettingRow>
               {v.remoteAccess && <PhoneSetup remote={s.remote} />}
