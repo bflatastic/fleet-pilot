@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest'
 import {
   applicableRules,
   canTransition,
+  commandRepos,
   compose,
   findDuplicate,
   isBuildCommand,
   isGitCommand,
+  mergeNotice,
   nextRunnable,
   openDependencies,
   render,
@@ -120,6 +122,16 @@ describe('rules', () => {
   it('classifies shell commands', () => {
     expect(isBuildCommand('cargo test -p x')).toBe(true)
     expect(isBuildCommand('git status')).toBe(false)
+  })
+  it('names the repository and pull requests of an agent merge', () => {
+    // The shapes agents really write: a loop, a shell variable, a path that is not a repository.
+    expect(commandRepos('cd "C:/Users/x/worktrees/libs/3"; for n in 4201 4204; do gh pr merge $n --repo acme/libs --merge 2>&1; done')).toEqual(['acme/libs'])
+    expect(commandRepos('cd /tmp 2>/dev/null; R=acme/tools; M="C:/Users/x"; gh pr merge 7 --repo "$R" && gh pr view 7 -R ${R}')).toEqual(['acme/tools'])
+    expect(commandRepos("gh pr merge 1 -R 'a/b.c' && gh pr merge 2 --repo=d/e")).toEqual(['a/b.c', 'd/e'])
+    expect(commandRepos('gh pr merge 7 --squash')).toEqual([])
+    expect(commandRepos('gh pr merge 7 --repo $UNSET')).toEqual([])
+    expect(mergeNotice('acme/libs', [{ number: 4201, title: 'Fix the ruler corner' }])).toEqual({ title: 'Merged acme/libs#4201', body: 'Fix the ruler corner' })
+    expect(mergeNotice('a/b', [{ number: 1, title: 'x' }, { number: 2, title: 'y' }])).toEqual({ title: 'Merged 2 pull requests in a/b', body: '#1, #2' })
     expect(isGitCommand('cd x && git push origin cp/1')).toBe(true)
     expect(isGitCommand('echo gitlab')).toBe(false)
   })

@@ -72,7 +72,25 @@ export async function listPrs(repo: string, limit = PR_FULL_LIMIT): Promise<Pull
   return prs.map((p) => ({ ...p, statusCheckRollup: checks.get(p.number) ?? null }))
 }
 
-export const prDetail = async (repo: string, n: number): Promise<PrDetail> =>
+const MERGED_QUERY = `query($owner: String!, $name: String!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: MERGED, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { number title mergedAt mergedBy { login } } }
+  }
+}`
+const MERGED_JQ = '.data | .viewer.login as $me | [.repository.pullRequests.nodes[] | select(.mergedBy.login == $me) | {number, title, mergedAt}]'
+
+/**
+ * Pull requests this GitHub account merged in `repo` since `sinceMs`. Agents merge with the
+ * developer's own `gh` login. Read from the repository, not from search, so a merge shows at once.
+ */
+export async function listMerged(repo: string, sinceMs: number): Promise<{ number: number; title: string }[]> {
+  const [owner, name] = repo.split('/')
+  const out = await gh(['api', 'graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=${MERGED_QUERY}`, '--jq', MERGED_JQ])
+  return (JSON.parse(out) as { number: number; title: string; mergedAt: string }[]).filter((p) => Date.parse(p.mergedAt) >= sinceMs)
+}
+
+export const prDetail =async (repo: string, n: number): Promise<PrDetail> =>
   JSON.parse(await gh(['pr', 'view', String(n), '--repo', repo, '--json', 'body,mergeable,additions,deletions,changedFiles,files,reviews,closingIssuesReferences,mergeStateStatus,statusCheckRollup']))
 
 /** Every repository the account can reach (own, collaborator, organization), most recently pushed first. */

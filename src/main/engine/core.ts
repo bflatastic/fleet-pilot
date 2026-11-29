@@ -115,6 +115,23 @@ export function isBuildCommand(cmd: string): boolean {
 
 export const isMergeCommand = (cmd: string) => cmd.includes('gh pr merge')
 
+/**
+ * GitHub repositories (`owner/name`) a command passes to `gh` with `--repo` or `-R`, written out or
+ * through a shell variable (`R=owner/name; gh pr merge 7 --repo "$R"`).
+ */
+export function commandRepos(cmd: string): string[] {
+  const slug = String.raw`[\w.-]+/[\w.-]+`
+  const vars = new Map(Array.from(cmd.matchAll(new RegExp(String.raw`\b(\w+)=["']?(${slug})`, 'g')), (m) => [m[1]!, m[2]!]))
+  const named = Array.from(cmd.matchAll(new RegExp(String.raw`(?:--repo|-R)[ =]["']?(?:\$\{?(\w+)|(${slug}))`, 'g')), (m) => m[2] ?? vars.get(m[1]!))
+  return [...new Set(named.filter((r) => r != null))]
+}
+
+/** What to tell the developer about pull requests an agent merged in one repository. */
+export function mergeNotice(repo: string, prs: { number: number; title: string }[]): { title: string; body: string } {
+  if (prs.length === 1) return { title: `Merged ${repo}#${prs[0]!.number}`, body: prs[0]!.title }
+  return { title: `Merged ${prs.length} pull requests in ${repo}`, body: prs.map((p) => `#${p.number}`).join(', ') }
+}
+
 /** True when a shell command is a git or gh invocation worth auditing. */
 export function isGitCommand(cmd: string): boolean {
   return cmd
