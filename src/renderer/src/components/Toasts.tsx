@@ -9,13 +9,12 @@ const STYLE = {
   error: ['alert-error', AlertCircle],
 } as const
 
-export function Toasts() {
+/** `className` places the stack: above the sidebar's footer on a desktop, under the title bar on a phone. */
+export function Toasts({ className }: { className: string }) {
   const toasts = useUi((u) => u.toasts)
   if (!toasts.length) return null
   return (
-    // Docked over the sidebar's empty lower part (above the queue card), where they cover no content and
-    // no message box. A phone has no sidebar: there they sit under the title bar.
-    <div className="toast toast-start toast-bottom bottom-28 left-3 z-50 w-[216px] p-0 max-md:top-11 max-md:right-3 max-md:bottom-auto max-md:left-3 max-md:w-auto">
+    <div className={`z-50 flex flex-col gap-2 ${className}`}>
       {toasts.map((t) => {
         const [cls, Icon] = STYLE[t.level]
         return (

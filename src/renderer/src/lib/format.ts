@@ -31,6 +31,9 @@ export const clock = (ms: number) => {
 export const clockSecs = (ms: number) => `${clock(ms)}:${pad(new Date(ms).getSeconds())}`
 export const dateTime = (ms: number) => new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 
+/** A time ahead: "14:05" when it is today, otherwise "Tue 14:05". */
+export const upcoming = (ms: number) => (ms < startOfToday() + 86_400_000 ? clock(ms) : `${new Date(ms).toLocaleDateString(undefined, { weekday: 'short' })} ${clock(ms)}`)
+
 export function startOfToday(): number {
   const d = new Date()
   d.setHours(0, 0, 0, 0)

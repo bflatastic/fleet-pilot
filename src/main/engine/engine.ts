@@ -18,6 +18,7 @@ import { describeWriteOp, parseRepoSlug, hasConflicts, mergePrs, summarizeChecks
 import type {
   Activity,
   ActivityKind,
+  ClaudeAccount,
   EntryKind,
   GitAudit,
   Id,
@@ -35,8 +36,9 @@ import type {
   Task,
   TaskStatus,
   TranscriptEntry,
+  UsageWindow,
 } from '../../shared/model'
-import { isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
+import { DEFAULT_ACCOUNT, isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
 import * as claude from './claude'
 import {
   applicableRules,
@@ -280,6 +282,7 @@ export class Engine {
       cloning: [],
       settings,
       env: { claude: null, gh: null, git: null },
+      accounts: this.store.kv('accounts', [DEFAULT_ACCOUNT]),
       projects: this.store.projects(),
       repos: this.store.repos(),
       repoInfo: {},
@@ -437,6 +440,24 @@ export class Engine {
     ])
     this.state.env = { claude: cl, gh, git: gv }
     this.changed()
+    const who = cl.ok ? await claude.signedIn(this.claudeProgram()) : null
+    if (who) this.updateAccount(DEFAULT_ACCOUNT.id, (a) => Object.assign(a, who))
+  }
+
+  private updateAccount(id: string, f: (a: ClaudeAccount) => void) {
+    const a = this.state.accounts.find((x) => x.id === id)
+    if (!a) return
+    f(a)
+    this.store.setKv('accounts', this.state.accounts)
+    this.changed()
+  }
+
+  /** Claude Code reports usage with every turn; each window keeps its latest figure. */
+  private onUsage(account: string, windows: Record<string, UsageWindow>) {
+    this.updateAccount(account, (a) => {
+      Object.assign(a.windows, windows)
+      a.usageAt = now()
+    })
   }
 
   private tick() {
@@ -1050,6 +1071,8 @@ export class Engine {
       case 'status':
         if (msg.subtype === 'permission_denied') this.addEntry(sid, 'error', null, msg.detail ?? 'A tool call was denied by a permission rule', true)
         return
+      case 'usage':
+        return this.onUsage(DEFAULT_ACCOUNT.id, msg.windows)
       case 'other':
         return
     }

@@ -12,7 +12,7 @@ import { Store } from '../src/main/engine/store'
 import { allowPrefixes, commandParts, isRulePrefix } from '../src/shared/commands'
 import { mergePrs, parseRepoSlug, type PullRequest } from '../src/shared/github'
 import { parseInline, parseMarkdown } from '../src/shared/markdown'
-import { interrupts } from '../src/shared/model'
+import { interrupts, planLabel, usageWindows } from '../src/shared/model'
 import { spend } from '../src/renderer/src/lib/format'
 import { isTransient } from '../src/main/engine/github'
 import { tempRepo } from './helpers'
@@ -26,6 +26,23 @@ describe('claude protocol', () => {
     expect(u).toEqual({ kind: 'tool_results', results: [{ toolUseId: 't2', content: 'bad\n[image]', isError: true }] })
     const r = parseLine('{"type":"result","subtype":"success","is_error":false,"num_turns":3,"result":"done","total_cost_usd":0.0122,"usage":{"input_tokens":6,"cache_creation_input_tokens":100,"cache_read_input_tokens":50,"output_tokens":603}}')
     expect(r).toMatchObject({ kind: 'result', result: { inputTokens: 156, outputTokens: 603, result: 'done', totalCostUsd: 0.0122 } })
+  })
+  it('reads usage against the plan from rate limit events', () => {
+    // As CLI 2.1.331 sends it: seconds, and a share between 0 and 1.
+    const live = '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796094000,"rateLimitType":"seven_day","overageStatus":"rejected","isUsingOverage":false,"unifiedWindows":{"seven_day":{"utilization":0.69,"resetsAt":1796094000,"status":"allowed"},"five_hour":{"utilization":0.12,"resetsAt":1795500000,"status":"allowed"}}}}'
+    expect(parseLine(live)).toEqual({
+      kind: 'usage',
+      windows: { seven_day: { used: 0.69, resetsAt: 1796094000000, status: 'allowed' }, five_hour: { used: 0.12, resetsAt: 1795500000000, status: 'allowed' } },
+    })
+    // Older shape: one window, described at the top. A refusal without a figure is a full window.
+    expect(parseLine('{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","utilization":0.91,"resetsAt":10}}')).toEqual({ kind: 'usage', windows: { five_hour: { used: 0.91, resetsAt: 10000, status: 'allowed_warning' } } })
+    expect(parseLine('{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day"}}')).toEqual({ kind: 'usage', windows: { seven_day: { used: 1, resetsAt: null, status: 'rejected' } } })
+    expect(parseLine('{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}')).toEqual({ kind: 'usage', windows: {} })
+    // Shown in a fixed order, without windows that have reset; plan names read like Claude's.
+    const windows = { seven_day_opus: { used: 0.2, resetsAt: 900, status: 'allowed' }, extra: { used: 0.1, resetsAt: null, status: 'allowed' }, seven_day: { used: 0.69, resetsAt: 900, status: 'allowed' }, five_hour: { used: 0.5, resetsAt: 100, status: 'allowed' } }
+    expect(usageWindows({ windows }, 50).map(([, label]) => label)).toEqual(['5-hour session', 'Weekly', 'Weekly, Opus', 'extra'])
+    expect(usageWindows({ windows }, 100).map(([name]) => name)).toEqual(['seven_day', 'seven_day_opus', 'extra'])
+    expect([planLabel('max', 'max_20x'), planLabel('pro', ''), planLabel('', '')]).toEqual(['Max 20x', 'Pro', null])
   })
   it('parses permission requests and answers them', () => {
     const p = parseLine('{"type":"control_request","request_id":"f7","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which?"}]}}}')

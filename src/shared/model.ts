@@ -265,6 +265,46 @@ export interface GitAudit {
   output: string
 }
 
+/** One of Claude's usage windows, as Claude Code last reported it. */
+export interface UsageWindow {
+  /** Share of the window's allowance used, 0 to 1. */
+  used: number
+  resetsAt: Millis | null
+  /** Claude's own verdict: `allowed`, `allowed_warning` or `rejected`. */
+  status: string
+}
+
+/** Claude Code's names for the windows, in display order. Others are shown by their own name. */
+export const USAGE_WINDOW_LABEL: Record<string, string> = { five_hour: '5-hour session', seven_day: 'Weekly', seven_day_opus: 'Weekly, Opus', seven_day_sonnet: 'Weekly, Sonnet' }
+
+/** A Claude sign-in agents can run under, with the plan and usage Claude Code reported for it. */
+export interface ClaudeAccount {
+  /** `default` is this computer's own Claude Code sign-in. */
+  id: string
+  name: string
+  /** `Max 20x`, `Pro`…; null until Claude Code said. */
+  plan: string | null
+  email: string | null
+  windows: Record<string, UsageWindow>
+  /** When usage was last reported. */
+  usageAt: Millis | null
+}
+
+export const DEFAULT_ACCOUNT: ClaudeAccount = { id: 'default', name: 'This computer', plan: null, email: null, windows: {}, usageAt: null }
+
+/** `max_20x` -> `Max 20x`. `tier` is the finer name, when Claude Code gives one. */
+export const planLabel = (type: string, tier: string) => (tier || type).replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) || null
+
+/** An account's windows that have not reset yet, in display order: `[name, label, window]`. */
+export function usageWindows(a: Pick<ClaudeAccount, 'windows'>, nowMs: Millis): [string, string, UsageWindow][] {
+  const order = Object.keys(USAGE_WINDOW_LABEL)
+  const rank = (k: string) => (order.indexOf(k) + 1 || order.length + 1)
+  return Object.entries(a.windows)
+    .filter(([, w]) => w.resetsAt == null || w.resetsAt > nowMs)
+    .sort(([a], [b]) => rank(a) - rank(b))
+    .map(([k, w]) => [k, USAGE_WINDOW_LABEL[k] ?? k.replace(/_/g, ' '), w])
+}
+
 export interface Settings {
   /** Empty = `claude` on PATH. A `.js`/`.mjs` path runs with Node (used by tests). */
   claudePath: string
