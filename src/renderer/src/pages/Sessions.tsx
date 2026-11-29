@@ -12,7 +12,7 @@ import { QuestionCard } from './Inbox'
 import { AttachButton, AttachedImage, PickedImages, useImages } from '../components/Attachments'
 import { SessionChanges } from '../components/Changes'
 import { Markdown } from '../components/Markdown'
-import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Prose, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
+import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
 import { bytes, clockSecs, duration, money, shortModel, spend, startOfToday, tokens, used } from '../lib/format'
 import { closeDetail, closePane, openBeside, openDialog, openRule, openSession, openTask, send, showSession, toast, ui, useUi, type SessionsView } from '../lib/store'
 import { REMOTE, useMedia } from '../lib/web-api'
@@ -186,13 +186,36 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
   const typed = useUi((u) => u.typed?.session === x.id)
   if (typed && tab !== 'terminal') setTab('terminal')
   const res = s.resources.perSession[x.id]
+  const actions = (
+    <>
+      <button className="desktop-only btn btn-ghost btn-xs btn-square" title={`Open working directory: ${x.cwd}`} aria-label="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
+      <button
+        className="btn btn-ghost btn-xs btn-square"
+        title={COPY_ID[x.agent]}
+        aria-label={COPY_ID[x.agent]}
+        onClick={() => {
+          window.api.copy(x.thread ?? x.id)
+          toast('info', 'Session id copied')
+        }}
+      >
+        <Copy size={14} />
+      </button>
+      {x.taskId != null && <button className="btn btn-xs" onClick={() => openTask(x.taskId!)}><ListTodo size={13} /> Task #{x.taskId}</button>}
+      {isLive(x.status) && (
+        <button className="btn btn-xs btn-error btn-soft" title="Interrupt and stop; send a message later to resume" onClick={() => send({ type: 'stopSession', id: x.id })}>
+          <Square size={12} /> Stop
+        </button>
+      )}
+    </>
+  )
 
   return (
     <div className="flex h-full flex-col">
       {/* Everything above the conversation stays on two short rows, so the conversation gets the height. */}
       <DetailHeader title={x.title} onClose={closeDetail} compact>
         <SessionBadge status={x.status} />
-        <span className="faint text-xs tabular-nums">
+        {/* On a phone the numbers keep to one line, and the buttons sit beside them instead of under the tabs. */}
+        <span className="faint min-w-0 text-xs tabular-nums max-md:flex-1 max-md:truncate">
           {[
             shortModel(x.model),
             duration((x.endedAt ?? Date.now()) - x.startedAt),
@@ -204,6 +227,7 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
             ...(res ? [`CPU ${Math.round(res.cpu / s.resources.cores)}%`, bytes(res.memory)] : []),
           ].join(' · ')}
         </span>
+        <span className="flex shrink-0 items-center gap-1 md:hidden">{actions}</span>
       </DetailHeader>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {/* Five tabs are wider than a phone: the row scrolls sideways there. */}
@@ -211,23 +235,7 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
           <Segmented<Tab> value={tab} onChange={setTab} options={[['conversation', 'Conversation'], ['changes', 'Changes'], ['tools', 'Tool activity'], ['instructions', 'Instructions'], ['terminal', 'Terminal']]} />
         </div>
         <span className="flex-1" />
-        <button className="desktop-only btn btn-ghost btn-xs btn-square" title={`Open working directory: ${x.cwd}`} aria-label="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
-        <button
-          className="btn btn-ghost btn-xs btn-square"
-          title={COPY_ID[x.agent]}
-          onClick={() => {
-            window.api.copy(x.thread ?? x.id)
-            toast('info', 'Session id copied')
-          }}
-        >
-          <Copy size={14} />
-        </button>
-        {x.taskId != null && <button className="btn btn-xs" onClick={() => openTask(x.taskId!)}><ListTodo size={13} /> Task #{x.taskId}</button>}
-        {isLive(x.status) && (
-          <button className="btn btn-xs btn-error btn-soft" title="Interrupt and stop; send a message later to resume" onClick={() => send({ type: 'stopSession', id: x.id })}>
-            <Square size={12} /> Stop
-          </button>
-        )}
+        <span className="flex items-center gap-2 max-md:hidden">{actions}</span>
       </div>
       {x.error && (
         <div className="mb-3">
@@ -320,6 +328,8 @@ function Transcript({ entries, who, repo, toolsOnly, dense, working, waitingOn }
       found.scrollIntoView({ block: 'center' })
     } else if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight
   }, [list.length, focus])
+  // Where the conversation is while it is laid out: whether the agent has spoken in this turn, and when the turn began.
+  let turn: { spoke: boolean; began: number | null } = { spoke: false, began: null }
   return (
     <div
       ref={box}
@@ -340,9 +350,16 @@ function Transcript({ entries, who, repo, toolsOnly, dense, working, waitingOn }
       )}
       {toolsOnly
         ? list.map((e) => <Entry key={e.id} e={e} />)
-        : groupTools(list).map((g, i, all) =>
-            Array.isArray(g) ? <ToolGroup key={g[0]!.id} entries={g} active={working && i === all.length - 1} /> : <Entry key={g.id} e={g} repo={repo} who={who} found={g.id === focus} />,
-          )}
+        : groupTools(list).map((g, i, all) => {
+            if (Array.isArray(g)) return <ToolGroup key={g[0]!.id} entries={g} active={working && i === all.length - 1} />
+            // A turn runs from the developer's first message to its result.
+            const opens = g.kind === 'assistant' && !turn.spoke
+            const took = g.kind === 'result' && turn.began != null ? g.at - turn.began : null
+            if (g.kind === 'assistant') turn.spoke = true
+            else if (g.kind === 'user') turn = { spoke: false, began: turn.began ?? g.at }
+            else if (g.kind === 'result') turn = { spoke: false, began: null }
+            return <Entry key={g.id} e={g} repo={repo} who={who} found={g.id === focus} opens={opens} took={took} />
+          })}
       {working && entries && (
         <div className="faint flex items-center gap-2 py-1 text-xs">
           <span className="loading loading-dots loading-xs" /> {waitingOn ? `Waiting on ${waitingOn}…` : `${who} is working…`}
@@ -420,36 +437,42 @@ function ToolGroup({ entries, active }: { entries: TranscriptEntry[]; active: bo
 }
 
 /** `who` names the agent on its messages; tool entries don't show it. */
-/** `found`: the message a search led to, marked so it stands out. */
-function Entry({ e, repo, who, found = false }: { e: TranscriptEntry; repo?: string | null; who?: string; found?: boolean }) {
+/**
+ * `found`: the message a search led to, marked so it stands out. `opens`: the first thing the agent
+ * says in a turn, which carries its name. `took`: how long the turn that ends here ran.
+ */
+function Entry({ e, repo, who, found = false, opens = false, took = null }: { e: TranscriptEntry; repo?: string | null; who?: string; found?: boolean; opens?: boolean; took?: number | null }) {
   const mark = found ? 'outline-2 outline-offset-2 outline-primary/70' : ''
   switch (e.kind) {
     case 'user': {
       const { text, images } = splitImages(e.text, () => '')
       return (
-        <div data-entry={e.id} className={`rounded-box border border-primary/25 bg-primary/8 p-3 ${mark}`}>
-          <div className="mb-1 flex items-center gap-2 text-xs">
-            <span className="font-semibold text-primary">You</span>
-            <span className="faint">{clockSecs(e.at)}</span>
+        // The developer's messages sit to the right, as in a chat; the agent's take the full width.
+        <div data-entry={e.id} className="flex flex-col items-end">
+          <div className={`max-w-[88%] rounded-box bg-base-content/7 px-3.5 py-2.5 ${mark}`}>
+            {/* What the developer writes is Markdown too: a task's instructions, a review's quoted lines. */}
+            {text && <Markdown repo={repo}>{text.slice(0, 4000)}</Markdown>}
+            {images.length > 0 && (
+              <div className={`flex flex-wrap gap-2 ${text ? 'mt-2' : ''}`}>
+                {images.map((name) => (
+                  <AttachedImage key={name} name={name} />
+                ))}
+              </div>
+            )}
           </div>
-          {text && <Prose>{text.slice(0, 4000)}</Prose>}
-          {images.length > 0 && (
-            <div className={`flex flex-wrap gap-2 ${text ? 'mt-2' : ''}`}>
-              {images.map((name) => (
-                <AttachedImage key={name} name={name} />
-              ))}
-            </div>
-          )}
+          <span className="faint mt-1 text-[11px] tabular-nums">{clockSecs(e.at)}</span>
         </div>
       )
     }
     case 'assistant':
       return (
         <div data-entry={e.id} className={`rounded-field py-1 ${mark}`}>
-          <div className="mb-1 flex items-center gap-2 text-xs">
-            <span className="font-semibold">{who}</span>
-            <span className="faint">{clockSecs(e.at)}</span>
-          </div>
+          {opens && (
+            <div className="mb-1 flex items-center gap-2 text-xs">
+              <span className="font-semibold">{who}</span>
+              <span className="faint">{clockSecs(e.at)}</span>
+            </div>
+          )}
           <Markdown repo={repo} terminal={e.sessionId}>{e.text}</Markdown>
         </div>
       )
@@ -470,10 +493,17 @@ function Entry({ e, repo, who, found = false }: { e: TranscriptEntry; repo?: str
         </details>
       )
     case 'result':
-      return (
-        <div className={`flex items-center gap-2 rounded-field px-3 py-2 text-xs font-medium ${e.isError ? 'bg-error/10 text-error' : 'bg-success/10 text-success'}`}>
-          {e.isError ? <CircleX size={14} /> : <CircleCheck size={14} />}
-          {e.isError ? 'Turn ended with an error' : 'Turn finished'}
+      // A turn that went well ends quietly; one that failed should be seen.
+      return e.isError ? (
+        <div className="flex items-center gap-2 rounded-field bg-error/10 px-3 py-2 text-xs font-medium text-error">
+          <CircleX size={14} /> Turn ended with an error
+        </div>
+      ) : (
+        <div className="faint flex items-center gap-2 py-0.5 text-xs">
+          <CircleCheck size={13} className="shrink-0 text-success" />
+          {/* A turn over within the second has no time worth telling. */}
+          {took != null && took >= 1000 ? `Worked for ${duration(took)}` : 'Turn finished'}
+          <span className="h-px flex-1 bg-base-content/8" />
         </div>
       )
     case 'error':
