@@ -5,11 +5,11 @@ Guidance for AI coding agents (Claude Code, Codex, …) working on Craft Pilot i
 ## Project
 
 Electron desktop app in TypeScript: a React + Tailwind CSS + daisyUI renderer, and an engine in
-the main process (Node child processes for `claude`, `codex`, `git`, `gh`; SQLite via `node:sqlite`). It
-orchestrates Claude Code and Codex sessions, tasks, git worktrees and GitHub issues/PRs. Read
+the main process (Node child processes for `claude`, `codex`, `agy`, `git`, `gh`; SQLite via `node:sqlite`). It
+orchestrates Claude Code, Codex and Gemini sessions, tasks, git worktrees and GitHub issues/PRs. Read
 `docs/ARCHITECTURE.md` first, and `docs/CLAUDE_CODE_INTEGRATION.md` before touching
-`src/main/engine/claude.ts` or session logic in `engine.ts`. `src/main/engine/codex.ts` has its
-own contract: `docs/CODEX_INTEGRATION.md`.
+`src/main/engine/claude.ts` or session logic in `engine.ts`. The other drivers have their own
+contracts: `docs/CODEX_INTEGRATION.md` for `codex.ts`, `docs/GEMINI_INTEGRATION.md` for `acp.ts`.
 
 ## Commands
 
@@ -54,8 +54,8 @@ Set `CRAFT_PILOT_DATA=<dir>` to run against a throwaway database and worktree fo
 
 - Test new pure logic in `tests/core.test.ts`. Integration behaviour (git, store, protocol) goes
   in `tests/integrations.test.ts`.
-- Engine behaviour is covered end-to-end by `tests/engine.test.ts` against `tests/fake-claude.mjs`
-  and `tests/fake-codex.mjs`; extend the fake when you add protocol handling.
+- Engine behaviour is covered end-to-end by `tests/engine.test.ts` against `tests/fake-claude.mjs`,
+  `tests/fake-codex.mjs` and `tests/fake-agy.mjs`; extend the fake when you add protocol handling.
 
 ## Git
 

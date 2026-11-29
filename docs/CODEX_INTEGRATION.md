@@ -17,7 +17,7 @@ Each session is one `codex app-server` child process holding one thread. Sign-in
 Codex's own (`~/.codex`); Craft Pilot passes neither. `codex app-server generate-ts --out <dir>`
 prints the exact message types of the installed version.
 
-## One engine, two drivers
+## One engine, several drivers
 
 The engine knows one vocabulary: the `Incoming` events and the `Agent` interface in
 `src/main/engine/claude.ts`. `ClaudeProcess` speaks Claude Code's stream-json; `CodexProcess`
