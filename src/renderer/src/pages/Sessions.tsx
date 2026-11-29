@@ -84,6 +84,8 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
           )
         }
         detail={session ? <SessionDetail key={session.id} s={s} x={session} /> : null}
+        // The open session is the main thing on this page: the conversation gets most of the width.
+        share={70}
       />
     </>
   )
@@ -126,28 +128,25 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
 
   return (
     <div className="flex h-full flex-col">
-      <DetailHeader title={x.title} onClose={closeDetail}>
+      {/* Everything above the conversation stays on two short rows, so the conversation gets the height. */}
+      <DetailHeader title={x.title} onClose={closeDetail} compact>
         <SessionBadge status={x.status} />
-        <span className="faint text-xs">
-          {shortModel(x.model)} · {duration((x.endedAt ?? Date.now()) - x.startedAt)} · {x.turns} turns
+        <span className="faint text-xs tabular-nums">
+          {[
+            shortModel(x.model),
+            duration((x.endedAt ?? Date.now()) - x.startedAt),
+            `${x.turns} turns`,
+            money(x.costUsd),
+            `${tokens(x.inputTokens)} in`,
+            `${tokens(x.outputTokens)} out`,
+            ...(res ? [`CPU ${Math.round(res.cpu / s.resources.cores)}%`, bytes(res.memory)] : []),
+          ].join(' · ')}
         </span>
       </DetailHeader>
-      <div className="stats stats-horizontal mb-3 w-full border hairline bg-base-200/50 text-sm">
-        {[
-          ['Cost', money(x.costUsd)],
-          ['Input', tokens(x.inputTokens)],
-          ['Output', tokens(x.outputTokens)],
-          ...(res ? [['CPU', `${Math.round(res.cpu / s.resources.cores)}%`], ['Memory', bytes(res.memory)]] : []),
-        ].map(([k, v]) => (
-          <div key={k} className="stat px-4 py-2">
-            <div className="stat-title text-xs">{k}</div>
-            <div className="text-base font-semibold tabular-nums">{v}</div>
-          </div>
-        ))}
-      </div>
-      <div className="mb-3 flex items-center gap-2">
-        <span className="faint min-w-0 flex-1 truncate font-mono text-xs" title={x.cwd}>{x.cwd}</span>
-        <button className="desktop-only btn btn-ghost btn-xs btn-square" title="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Segmented<Tab> value={tab} onChange={setTab} options={[['conversation', 'Conversation'], ['tools', 'Tool activity'], ['instructions', 'Instructions']]} />
+        <span className="flex-1" />
+        <button className="desktop-only btn btn-ghost btn-xs btn-square" title={`Open working directory: ${x.cwd}`} aria-label="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
         <button
           className="btn btn-ghost btn-xs btn-square"
           title="Copy the Claude Code session id (for claude --resume)"
@@ -170,9 +169,6 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
           <Banner tone="error">{x.error.slice(0, 600)}</Banner>
         </div>
       )}
-      <div className="mb-3">
-        <Segmented<Tab> value={tab} onChange={setTab} options={[['conversation', 'Conversation'], ['tools', 'Tool activity'], ['instructions', 'Instructions']]} />
-      </div>
       {tab === 'instructions' ? (
         <Instructions s={s} x={x} />
       ) : (
@@ -198,7 +194,6 @@ function Transcript({ entries, toolsOnly, working, waitingOn }: { entries: Trans
   useLayoutEffect(() => {
     if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight
   }, [list.length])
-  if (!entries) return <Spinner label="Loading conversation…" />
   return (
     <div
       ref={box}
@@ -208,13 +203,21 @@ function Transcript({ entries, toolsOnly, working, waitingOn }: { entries: Trans
       }}
       className="scroll-thin min-h-40 flex-1 space-y-2 overflow-y-auto pr-1"
     >
-      {!list.length && <p className="muted text-sm">{toolsOnly ? 'No tool calls yet.' : 'No messages yet.'}</p>}
+      {/* The box keeps its place while a conversation loads, so the message box below doesn't jump when
+          switching sessions. Loading usually takes a few milliseconds: the spinner only fades in if it drags on. */}
+      {!entries ? (
+        <div className="[animation:fade-in_160ms_ease-out_250ms_both]">
+          <Spinner label="Loading conversation…" />
+        </div>
+      ) : (
+        !list.length && <p className="muted text-sm">{toolsOnly ? 'No tool calls yet.' : 'No messages yet.'}</p>
+      )}
       {toolsOnly
         ? list.map((e) => <Entry key={e.id} e={e} />)
         : groupTools(list).map((g, i, all) =>
             Array.isArray(g) ? <ToolGroup key={g[0]!.id} entries={g} active={working && i === all.length - 1} /> : <Entry key={g.id} e={g} />,
           )}
-      {working && (
+      {working && entries && (
         <div className="faint flex items-center gap-2 py-1 text-xs">
           <span className="loading loading-dots loading-xs" /> {waitingOn ? `Waiting on ${waitingOn}…` : 'Claude is working…'}
         </div>
@@ -398,6 +401,9 @@ function Composer({ x, queued }: { x: Session; queued: QueuedMessage[] }) {
 function Instructions({ s, x }: { s: AppState; x: Session }) {
   return (
     <div className="scroll-thin flex-1 overflow-y-auto">
+      <Section label="Working directory">
+        <p className="faint font-mono text-xs break-all select-text">{x.cwd}</p>
+      </Section>
       <Section label="Rules applied">
         {!x.rulesUsed.length && <p className="faint text-sm">No rules were applied to this session.</p>}
         <ul className="space-y-1">
