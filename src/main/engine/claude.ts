@@ -39,6 +39,8 @@ export type Incoming =
   | { kind: 'result'; result: TurnResult }
   | { kind: 'permission'; request: PermissionRequest }
   | { kind: 'other_control'; requestId: string; subtype: string }
+  /** The current list of background jobs (`run_in_background` commands), by description. */
+  | { kind: 'background'; tasks: string[] }
   | { kind: 'status'; subtype: string; detail: string | null }
   | { kind: 'other'; type: string }
 
@@ -64,6 +66,10 @@ export function parseLine(line: string): Incoming {
     case 'system': {
       const subtype = str(v.subtype)
       if (subtype === 'init') return { kind: 'init', sessionId: str(v.session_id), model: str(v.model) }
+      if (subtype === 'background_tasks_changed') {
+        const tasks = (Array.isArray(v.tasks) ? v.tasks : []) as J[]
+        return { kind: 'background', tasks: tasks.map((t) => str(t.description) || str(t.task_type) || 'background task') }
+      }
       const detail = [v.status_detail, v.detail, v.message].find((x) => typeof x === 'string') as string | undefined
       return { kind: 'status', subtype, detail: detail ?? null }
     }

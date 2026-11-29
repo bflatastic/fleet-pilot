@@ -183,7 +183,7 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
               <QuestionCard s={s} q={q} compact />
             </div>
           ))}
-          <Transcript entries={entries} toolsOnly={tab === 'tools'} working={x.status === 'working'} />
+          <Transcript entries={entries} toolsOnly={tab === 'tools'} working={x.status === 'working'} waitingOn={[...s.segments].reverse().find((g) => g.sessionId === x.id && g.end == null)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
           <Composer x={x} />
         </>
       )}
@@ -191,7 +191,8 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
   )
 }
 
-function Transcript({ entries, toolsOnly, working }: { entries: TranscriptEntry[] | null; toolsOnly: boolean; working: boolean }) {
+/** `waitingOn`: a background job Claude is waiting for (say, CI), shown instead of "working". */
+function Transcript({ entries, toolsOnly, working, waitingOn }: { entries: TranscriptEntry[] | null; toolsOnly: boolean; working: boolean; waitingOn: string | null }) {
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const list = entries?.filter((e) => !toolsOnly || e.kind === 'tool_use' || e.kind === 'tool_result') ?? []
@@ -216,7 +217,7 @@ function Transcript({ entries, toolsOnly, working }: { entries: TranscriptEntry[
           )}
       {working && (
         <div className="faint flex items-center gap-2 py-1 text-xs">
-          <span className="loading loading-dots loading-xs" /> Claude is working…
+          <span className="loading loading-dots loading-xs" /> {waitingOn ? `Waiting on ${waitingOn}…` : 'Claude is working…'}
         </div>
       )}
     </div>
