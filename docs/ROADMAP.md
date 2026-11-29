@@ -4,6 +4,9 @@
 
 ### Unreleased
 
+- Issues & PRs lists every open pull request (up to 1000 per repository), not just the 100 most
+  recent: the rest arrive in light form and load their details when opened. The list shows 100 rows
+  at a time; search and filters cover all of them.
 - Toasts are for what needs you. Notes about pull requests changing state (failing checks,
   conflicts) stay in Activity and on Issues & PRs instead of popping up.
 - Closing Craft Pilot no longer costs the work in flight: when it starts again, interrupted tasks
