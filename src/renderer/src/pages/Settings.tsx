@@ -1,14 +1,15 @@
 // Application settings. Every control saves on its own: toggles and selects immediately, text
 // fields on blur or Enter, sliders on release.
 
-import { CircleCheck, CircleX, FolderOpen } from 'lucide-react'
+import { CircleCheck, CircleX, Copy, FolderOpen } from 'lucide-react'
 import { useState, type InputHTMLAttributes, type ReactNode } from 'react'
 
-import type { AppState, EnvCheck } from '../../../shared/api'
+import type { AppState, EnvCheck, RemoteStatus } from '../../../shared/api'
 import type { MergePolicy, Settings } from '../../../shared/model'
 import { MERGE_POLICY_LABEL } from '../../../shared/model'
-import { Card, PageHeader, SettingRow, Segmented, Toggle } from '../components/ui'
-import { send } from '../lib/store'
+import { Banner, Card, PageHeader, SettingRow, Segmented, Toggle } from '../components/ui'
+import { send, toast } from '../lib/store'
+import { REMOTE } from '../lib/web-api'
 
 const PERMISSION_MODES: [string, string][] = [
   ['auto', 'Auto: work without asking (default)'],
@@ -58,6 +59,51 @@ function EnvRow({ name, check }: { name: string; check: EnvCheck }) {
         {check?.detail ?? 'Checking…'}
       </span>
     </div>
+  )
+}
+
+/** Text to type or open elsewhere, with a copy button. */
+function CopyLine({ text }: { text: string }) {
+  return (
+    <span className="mt-1.5 flex items-center gap-1 rounded-field border hairline bg-base-300/70 py-1 pr-1 pl-2.5">
+      <code className="min-w-0 flex-1 truncate font-mono text-xs select-text">{text}</code>
+      <button
+        className="btn btn-ghost btn-xs btn-square"
+        title="Copy"
+        aria-label={`Copy ${text}`}
+        onClick={() => {
+          window.api.copy(text)
+          toast('info', 'Copied')
+        }}
+      >
+        <Copy size={13} />
+      </button>
+    </span>
+  )
+}
+
+/** One-time steps to reach this computer from a phone over Tailscale. */
+function PhoneSetup({ remote }: { remote: RemoteStatus }) {
+  if (remote.error) return <div className="py-3"><Banner tone="error">{remote.error}</Banner></div>
+  if (!remote.port) return null
+  return (
+    <ol className="list-decimal space-y-3 py-3 pl-5 text-sm marker:text-faint">
+      <li>
+        Install Tailscale on this computer and on your phone, and sign in to the same account on both.{' '}
+        <button className="link link-primary" onClick={() => window.api.openExternal('https://tailscale.com/download')}>Get Tailscale</button>
+        <div className="faint mt-0.5 text-xs">
+          {remote.url ? 'Tailscale is running on this computer.' : 'Tailscale was not found on this computer. After you install it, turn phone access off and on.'}
+        </div>
+      </li>
+      <li>
+        Run this once in a terminal on this computer. If it asks you to enable HTTPS, open the link it shows.
+        <CopyLine text={`tailscale serve --bg ${remote.port}`} />
+      </li>
+      <li>
+        {remote.url ? 'On your phone, with Tailscale on, open this address in Safari.' : 'On your phone, with Tailscale on, open the https address that command prints.'} Then tap Share and choose Add to Home Screen.
+        {remote.url && <CopyLine text={remote.url} />}
+      </li>
+    </ol>
   )
 }
 
@@ -181,6 +227,16 @@ export function SettingsPage({ s }: { s: AppState }) {
             </SettingRow>
           </Group>
 
+          {/* Set up on the computer; a phone that turned it off would cut its own connection. */}
+          {!REMOTE && (
+            <Group title="Phone access">
+              <SettingRow title="Use Craft Pilot from your phone" description="Opens Craft Pilot in your phone's browser through Tailscale, a private network between your own devices. Nothing is opened to the internet, and this computer has to be on.">
+                <Toggle label="Use Craft Pilot from your phone" checked={v.remoteAccess} onChange={(remoteAccess) => save({ remoteAccess })} />
+              </SettingRow>
+              {v.remoteAccess && <PhoneSetup remote={s.remote} />}
+            </Group>
+          )}
+
           <Group title="Environment">
             <EnvRow name="Claude Code" check={s.env.claude} />
             <EnvRow name="GitHub CLI" check={s.env.gh} />
@@ -188,7 +244,7 @@ export function SettingsPage({ s }: { s: AppState }) {
             <div className="flex items-center gap-3 py-2 text-sm">
               <span className="w-[calc(7rem+27px)] shrink-0 font-medium">Data folder</span>
               <span className="muted min-w-0 flex-1 truncate font-mono text-xs">{s.dataDir}</span>
-              <button className="btn btn-ghost btn-xs btn-square" title="Open data folder" aria-label="Open data folder" onClick={() => window.api.openPath(s.dataDir)}>
+              <button className="desktop-only btn btn-ghost btn-xs btn-square" title="Open data folder" aria-label="Open data folder" onClick={() => window.api.openPath(s.dataDir)}>
                 <FolderOpen size={14} />
               </button>
             </div>

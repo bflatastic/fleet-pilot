@@ -119,7 +119,7 @@ function RepoDetail({ s, r }: { s: AppState; r: Repo }) {
     <div>
       <DetailHeader title={r.name} onClose={() => ui.set((u) => ({ selection: { ...u.selection, repo: null } }))}>
         <span className="faint truncate font-mono text-xs">{r.path}</span>
-        <button className="btn btn-ghost btn-xs btn-square" title="Open in Explorer" onClick={() => window.api.openPath(r.path)}><FolderOpen size={13} /></button>
+        <button className="desktop-only btn btn-ghost btn-xs btn-square" title="Open in Explorer" onClick={() => window.api.openPath(r.path)}><FolderOpen size={13} /></button>
       </DetailHeader>
       <div className="flex flex-wrap gap-2">
         <button className="btn btn-sm btn-primary" onClick={() => openDialog({ kind: 'newTask', repoId: r.id })}><Plus size={14} /> New task here</button>
@@ -184,7 +184,7 @@ function RepoDetail({ s, r }: { s: AppState; r: Repo }) {
                       </div>
                       <div className="faint truncate font-mono text-xs">{wt.path}</div>
                     </div>
-                    <button className="btn btn-ghost btn-xs btn-square" title="Open in Explorer" onClick={() => window.api.openPath(wt.path)}><FolderOpen size={13} /></button>
+                    <button className="desktop-only btn btn-ghost btn-xs btn-square" title="Open in Explorer" onClick={() => window.api.openPath(wt.path)}><FolderOpen size={13} /></button>
                     {!main && (
                       <div className="dropdown dropdown-end">
                         <button tabIndex={0} className="btn btn-ghost btn-xs btn-square" disabled={busy} title={busy ? 'In use by a running task' : 'Remove worktree'}>

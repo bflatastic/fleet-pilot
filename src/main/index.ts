@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import type { AppState, Command } from '../shared/api'
 import { Engine } from './engine/engine'
+import { createRemote, tailnetUrl } from './remote'
 
 // Window chrome colours (base-300 in the daisyUI themes), shown before the renderer paints.
 const DARK_BG = '#0c0d0f'
@@ -14,6 +15,26 @@ if (!app.requestSingleInstanceLock()) app.quit()
 
 let win: BrowserWindow | null = null
 let engine: Engine | null = null
+let remote: ReturnType<typeof createRemote> | null = null
+let remoteOn = false
+const REMOTE_PORT = Number(process.env.CRAFT_PILOT_PORT) || 4747
+
+/** Starts or stops phone access to follow the setting. */
+async function syncRemote(on: boolean) {
+  if (on === remoteOn || !engine || !remote) return
+  remoteOn = on
+  if (!on) {
+    await remote.close()
+    return engine.setRemote({ port: 0, url: null, error: null })
+  }
+  try {
+    await remote.listen(REMOTE_PORT)
+    engine.setRemote({ port: REMOTE_PORT, url: await tailnetUrl(), error: null })
+  } catch (e) {
+    const busy = (e as NodeJS.ErrnoException).code === 'EADDRINUSE'
+    engine.setRemote({ port: 0, url: null, error: busy ? `Port ${REMOTE_PORT} is used by another program. Close it, then turn phone access off and on.` : (e as Error).message })
+  }
+}
 
 /** Same folder as the 0.1 (Rust) app on Windows, so existing tasks and rules carry over. */
 function dataDir() {
@@ -69,9 +90,14 @@ app.whenReady().then(() => {
     engine = new Engine(dataDir(), {
       onChange: (state) => {
         win?.webContents.send('state', state)
+        remote?.push()
+        void syncRemote(state.settings.remoteAccess)
         if (nativeTheme.themeSource !== state.settings.theme) applyTheme(state.settings.theme)
       },
-      onTranscript: (entry) => win?.webContents.send('transcript', entry),
+      onTranscript: (entry) => {
+        win?.webContents.send('transcript', entry)
+        remote?.transcript(entry)
+      },
       notify: (title, body) => {
         if (Notification.isSupported()) new Notification({ title, body }).show()
       },
@@ -81,6 +107,8 @@ app.whenReady().then(() => {
     app.quit()
     return
   }
+
+  remote = createRemote(engine, path.join(import.meta.dirname, '../renderer'))
 
   ipcMain.on('command', (_e, cmd: Command) => engine?.command(cmd))
   ipcMain.handle('state', () => engine?.state)
@@ -115,4 +143,7 @@ app.whenReady().then(() => {
 })
 
 app.on('window-all-closed', () => app.quit())
-app.on('before-quit', () => engine?.stop())
+app.on('before-quit', () => {
+  void remote?.close()
+  engine?.stop()
+})

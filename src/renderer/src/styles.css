@@ -208,6 +208,16 @@
       var(--color-base-200);
     box-shadow: inset 0 1px 0 var(--edge);
   }
+  /* Phone access: controls that open folders and files on the computer itself. */
+  [data-remote] .desktop-only {
+    display: none;
+  }
+  /* Touch screens can't hover, so controls revealed on hover stay visible. */
+  @media (hover: none) {
+    .group-hover:opacity-100 {
+      opacity: 1;
+    }
+  }
   .hairline {
     @apply border-base-content/8;
   }
@@ -226,6 +236,18 @@
   }
   .animate-in {
     animation: fade-in 160ms ease-out;
+  }
+}
+
+/* iOS zooms the page when a focused field's text is under 16px. */
+@media (pointer: coarse) {
+  .input,
+  .select,
+  .textarea,
+  input,
+  select,
+  textarea {
+    font-size: 16px;
   }
 }
 

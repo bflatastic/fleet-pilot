@@ -50,8 +50,8 @@ export function TasksPage({ s }: { s: AppState }) {
             {label}
           </Chip>
         ))}
-        <div className="ml-auto flex gap-2">
-          <SearchInput value={search} onChange={setSearch} placeholder="Filter tasks" className="w-48" />
+        <div className="ml-auto flex gap-2 max-md:w-full">
+          <SearchInput value={search} onChange={setSearch} placeholder="Filter tasks" className="w-48 max-md:min-w-0 max-md:flex-1" />
           <div className="w-44">
             <RepoSelect s={s} value={repo} onChange={setRepo} none="All repositories" />
           </div>
@@ -158,7 +158,7 @@ function TaskList({ s, filter, search, repo, selected }: { s: AppState; filter: 
                     setOver(null)
                   }}
                 >
-                  {canDrag ? <GripVertical size={14} className="-ml-1 shrink-0 cursor-grab opacity-0 transition group-hover:opacity-40" /> : <span className="-ml-1 w-3.5 shrink-0" />}
+                  {canDrag ? <GripVertical size={14} className="-ml-1 shrink-0 cursor-grab opacity-0 transition group-hover:opacity-40 max-md:hidden" /> : <span className="-ml-1 w-3.5 shrink-0 max-md:hidden" />}
                   <span className={`h-8 w-1 shrink-0 rounded-full ${PRIORITY_BAR[t.priority] ?? PRIORITY_BAR[1]}`} title={`Priority ${t.priority}`} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-2">
@@ -294,7 +294,7 @@ function TaskDetail({ s, t }: { s: AppState; t: Task }) {
                     'Worktree',
                     <span key="w" className="flex min-w-0 items-center gap-1">
                       <span className="truncate font-mono text-xs">{t.worktree}</span>
-                      <button className="btn btn-ghost btn-xs btn-square" title="Open in Explorer" onClick={() => window.api.openPath(t.worktree!)}>
+                      <button className="desktop-only btn btn-ghost btn-xs btn-square" title="Open in Explorer" onClick={() => window.api.openPath(t.worktree!)}>
                         <FolderOpen size={13} />
                       </button>
                     </span>,

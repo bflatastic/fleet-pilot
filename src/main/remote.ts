@@ -1,0 +1,189 @@
+// Phone access: serves the renderer and the engine API over HTTP, on this computer only.
+// `tailscale serve --bg <port>` then makes it reachable over HTTPS from the developer's own
+// devices. Nothing here listens on the network, so Tailscale is the only way in.
+
+import { execFile } from 'node:child_process'
+import fs from 'node:fs/promises'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import path from 'node:path'
+import zlib from 'node:zlib'
+
+import type { AppState, Command } from '../shared/api'
+import type { RemoteRepo } from '../shared/github'
+import type { TranscriptEntry } from '../shared/model'
+
+/** The part of the engine a remote client can reach: the same calls the desktop window makes. */
+export interface RemoteHost {
+  readonly state: AppState
+  command(c: Command): void
+  transcript(sessionId: string): TranscriptEntry[]
+  githubRepos(): Promise<RemoteRepo[]>
+}
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.woff2': 'font/woff2',
+}
+const MAX_BODY = 1_000_000
+
+/**
+ * Only our own page may talk to the server. The address must be this computer or its tailnet name
+ * (so a hostile DNS name pointed at 127.0.0.1 is refused), and a browser request must come from
+ * that same page (so another site open on this computer can't send commands).
+ */
+export function allowed(method: string, h: http.IncomingHttpHeaders): boolean {
+  // Tailscale Serve may forward under its own Host; it passes the address the phone used here.
+  const host = String(h['x-forwarded-host'] ?? h.host ?? '')
+  const name = host.replace(/:\d+$/, '')
+  if (name !== 'localhost' && name !== '127.0.0.1' && !name.endsWith('.ts.net')) return false
+  const site = h['sec-fetch-site']
+  if (site && site !== 'same-origin' && site !== 'none') return false
+  return method === 'GET' || h.origin === `https://${host}` || h.origin === `http://${host}`
+}
+
+/** `https://<this computer>.<tailnet>.ts.net` when Tailscale is installed and signed in. */
+export const tailnetUrl = () =>
+  new Promise<string | null>((resolve) => {
+    execFile('tailscale', ['status', '--json'], { timeout: 5000, windowsHide: true }, (err, stdout) => {
+      try {
+        const name = err ? '' : String(JSON.parse(stdout).Self?.DNSName ?? '').replace(/\.$/, '')
+        resolve(name.endsWith('.ts.net') ? `https://${name}` : null)
+      } catch {
+        resolve(null)
+      }
+    })
+  })
+
+const event = (name: string, json: string) => `event: ${name}\ndata: ${json}\n\n`
+
+export function createRemote(host: RemoteHost, dir: string) {
+  const root = path.resolve(dir)
+  const clients = new Set<zlib.Gzip>()
+  /** The JSON last sent for each top-level part of the state. */
+  const sent = new Map<string, string>()
+  let timer: NodeJS.Timeout | null = null
+  let dirty = false
+
+  const emit = (text: string, to: Iterable<zlib.Gzip> = clients) => {
+    for (const c of to) {
+      c.write(text)
+      c.flush()
+    }
+  }
+
+  // The state is large and changes every second or so; a phone only gets the parts that changed.
+  function flush() {
+    dirty = false
+    const changed: string[] = []
+    for (const [k, v] of Object.entries(host.state)) {
+      const json = JSON.stringify(v)
+      if (sent.get(k) === json) continue
+      sent.set(k, json)
+      changed.push(`${JSON.stringify(k)}:${json}`)
+    }
+    if (changed.length) emit(event('state', `{${changed.join(',')}}`))
+  }
+
+  /** Call when the engine's state changed. At most one update a second goes out. */
+  function push() {
+    if (!clients.size) return
+    if (timer) return void (dirty = true)
+    flush()
+    timer = setTimeout(() => {
+      timer = null
+      if (dirty) push()
+    }, 1000)
+  }
+
+  function reply(req: http.IncomingMessage, res: http.ServerResponse, status: number, type: string, body: string | Buffer, headers: http.OutgoingHttpHeaders = {}) {
+    const zip = /\bgzip\b/.test(String(req.headers['accept-encoding'])) && !/^(image|font)\//.test(type) && body.length > 1024
+    res.writeHead(status, { 'content-type': type, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', ...headers, ...(zip && { 'content-encoding': 'gzip' }) })
+    res.end(zip ? zlib.gzipSync(body) : body)
+  }
+  const text = (req: http.IncomingMessage, res: http.ServerResponse, status: number, body: string) => reply(req, res, status, 'text/plain; charset=utf-8', body)
+  const json = (req: http.IncomingMessage, res: http.ServerResponse, value: unknown) => reply(req, res, 200, TYPES['.json'], JSON.stringify(value))
+
+  async function body(req: http.IncomingMessage) {
+    const chunks: Buffer[] = []
+    let size = 0
+    for await (const c of req as AsyncIterable<Buffer>) {
+      if ((size += c.length) > MAX_BODY) throw new Error('Request too large')
+      chunks.push(c)
+    }
+    return Buffer.concat(chunks).toString('utf8')
+  }
+
+  function events(req: http.IncomingMessage, res: http.ServerResponse) {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'content-encoding': 'gzip' })
+    const gz = zlib.createGzip()
+    gz.pipe(res)
+    // Bring everyone up to date first, so `sent` is exactly what the new client receives.
+    flush()
+    clients.add(gz)
+    emit(event('state', `{${[...sent].map(([k, v]) => `${JSON.stringify(k)}:${v}`).join(',')}}`), [gz])
+    req.on('close', () => {
+      clients.delete(gz)
+      gz.end()
+    })
+  }
+
+  async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
+    const method = req.method ?? ''
+    const url = new URL(req.url ?? '/', 'http://localhost')
+    if (!allowed(method, req.headers)) return text(req, res, 403, 'Forbidden')
+    if (method === 'POST' && url.pathname === '/api/command') {
+      const cmd = JSON.parse(await body(req)) as Command
+      if (typeof cmd?.type !== 'string') return text(req, res, 400, 'Not a command')
+      host.command(cmd)
+      return void res.writeHead(204).end()
+    }
+    if (method !== 'GET') return text(req, res, 405, 'Method not allowed')
+    if (url.pathname === '/events') return events(req, res)
+    if (url.pathname === '/api/transcript') return json(req, res, host.transcript(url.searchParams.get('id') ?? ''))
+    if (url.pathname === '/api/githubRepos') return json(req, res, await host.githubRepos())
+
+    const file = path.resolve(root, `.${decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname)}`)
+    const type = TYPES[path.extname(file)]
+    // Only known file types from inside the renderer folder.
+    const data = type && file.startsWith(root + path.sep) ? await fs.readFile(file).catch(() => null) : null
+    if (!data) return text(req, res, 404, 'Not found')
+    // Built assets have hashed names, so they can be cached for good.
+    reply(req, res, 200, type, data, url.pathname.startsWith('/assets/') ? { 'cache-control': 'public, max-age=31536000, immutable' } : {})
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((e: Error) => (res.headersSent ? res.end() : text(req, res, 400, e.message)))
+  })
+  // Keeps idle connections open through proxies and mobile networks.
+  const ping = setInterval(() => emit(': ping\n\n'), 25_000)
+  ping.unref()
+
+  return {
+    push,
+    transcript: (e: TranscriptEntry) => emit(event('transcript', JSON.stringify(e))),
+    /** Loopback only: other computers reach it through Tailscale Serve, never directly. Resolves with the port in use. */
+    listen: (port: number) =>
+      new Promise<number>((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(port, '127.0.0.1', () => {
+          server.off('error', reject)
+          resolve((server.address() as AddressInfo).port)
+        })
+      }),
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const c of clients) c.end()
+        clients.clear()
+        sent.clear()
+        if (!server.listening) return resolve()
+        server.close(() => resolve())
+        server.closeAllConnections()
+      }),
+  }
+}

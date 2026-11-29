@@ -6,6 +6,7 @@ import { Copy, Keyboard, Minus, Moon, PanelLeftClose, PanelLeftOpen, Search, Squ
 import { useEffect, useState, type ReactNode } from 'react'
 
 import { openDialog, ui, useUi } from '../lib/store'
+import { REMOTE } from '../lib/web-api'
 import { Kbd } from './ui'
 
 /** The brand mark, same geometry as build/logo.svg: a two-tone pilot arrowhead in the theme's teals. */
@@ -18,9 +19,9 @@ export function Logo({ size = 18 }: { size?: number }) {
   )
 }
 
-function IconButton({ title, onClick, children }: { title: string; onClick: () => void; children: ReactNode }) {
+function IconButton({ title, onClick, children, className = '' }: { title: string; onClick: () => void; children: ReactNode; className?: string }) {
   return (
-    <button title={title} aria-label={title} onClick={onClick} className="no-drag grid size-8 place-items-center rounded-md text-base-content/60 transition-colors hover:bg-base-content/8 hover:text-base-content">
+    <button title={title} aria-label={title} onClick={onClick} className={`no-drag grid size-8 place-items-center rounded-md text-base-content/60 transition-colors hover:bg-base-content/8 hover:text-base-content ${className}`}>
       {children}
     </button>
   )
@@ -50,15 +51,15 @@ export function TitleBar({ dark, onToggleTheme }: { dark: boolean; onToggleTheme
 
   return (
     <header className="drag flex h-10 shrink-0 items-center bg-base-300 select-none">
-      {/* Same width as the sidebar below, so the brand lines up with the navigation. */}
-      <div className={`flex h-full shrink-0 items-center transition-[width] duration-200 ${collapsed ? 'w-[60px] justify-center' : 'w-60 justify-between pr-2 pl-5'}`}>
+      {/* Same width as the sidebar below, so the brand lines up with the navigation. A phone has no sidebar: just the mark. */}
+      <div className={`flex h-full shrink-0 items-center transition-[width] duration-200 max-md:!w-auto max-md:!pr-0 max-md:!pl-4 ${collapsed ? 'w-[60px] justify-center' : 'w-60 justify-between pr-2 pl-5'}`}>
         {!collapsed && (
           <div className="flex items-center gap-2">
             <Logo />
-            <span className="text-[13px] font-semibold tracking-tight">Craft Pilot</span>
+            <span className="text-[13px] font-semibold tracking-tight max-md:hidden">Craft Pilot</span>
           </div>
         )}
-        <IconButton title={collapsed ? 'Expand sidebar (Ctrl B)' : 'Collapse sidebar (Ctrl B)'} onClick={toggleSidebar}>
+        <IconButton className="max-md:hidden" title={collapsed ? 'Expand sidebar (Ctrl B)' : 'Collapse sidebar (Ctrl B)'} onClick={toggleSidebar}>
           {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
         </IconButton>
       </div>
@@ -70,7 +71,7 @@ export function TitleBar({ dark, onToggleTheme }: { dark: boolean; onToggleTheme
         >
           <Search size={14} />
           <span className="flex-1 truncate text-left">Search tasks, sessions, PRs or run a command…</span>
-          <Kbd>Ctrl K</Kbd>
+          <span className="max-md:hidden"><Kbd>Ctrl K</Kbd></span>
         </button>
       </div>
 
@@ -79,19 +80,24 @@ export function TitleBar({ dark, onToggleTheme }: { dark: boolean; onToggleTheme
           <IconButton title={dark ? 'Light theme (Ctrl Shift L)' : 'Dark theme (Ctrl Shift L)'} onClick={onToggleTheme}>
             {dark ? <Sun size={16} /> : <Moon size={16} />}
           </IconButton>
-          <IconButton title="Keyboard shortcuts (F1)" onClick={() => openDialog({ kind: 'shortcuts' })}>
+          <IconButton className="max-md:hidden" title="Keyboard shortcuts (F1)" onClick={() => openDialog({ kind: 'shortcuts' })}>
             <Keyboard size={16} />
           </IconButton>
         </div>
-        <WindowButton title="Minimize" onClick={() => window.api.window.minimize()}>
-          <Minus size={16} strokeWidth={1.5} />
-        </WindowButton>
-        <WindowButton title={maximized ? 'Restore' : 'Maximize'} onClick={() => window.api.window.toggleMaximize()}>
-          {maximized ? <Copy size={13} strokeWidth={1.5} className="-scale-x-100" /> : <Square size={13} strokeWidth={1.5} />}
-        </WindowButton>
-        <WindowButton title="Close" danger onClick={() => window.api.window.close()}>
-          <X size={17} strokeWidth={1.5} />
-        </WindowButton>
+        {/* A browser has its own window controls. */}
+        {!REMOTE && (
+          <>
+            <WindowButton title="Minimize" onClick={() => window.api.window.minimize()}>
+              <Minus size={16} strokeWidth={1.5} />
+            </WindowButton>
+            <WindowButton title={maximized ? 'Restore' : 'Maximize'} onClick={() => window.api.window.toggleMaximize()}>
+              {maximized ? <Copy size={13} strokeWidth={1.5} className="-scale-x-100" /> : <Square size={13} strokeWidth={1.5} />}
+            </WindowButton>
+            <WindowButton title="Close" danger onClick={() => window.api.window.close()}>
+              <X size={17} strokeWidth={1.5} />
+            </WindowButton>
+          </>
+        )}
       </div>
     </header>
   )

@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import type { Answer, AppState, Command, NewTask, QueuedMessage, RepoInfo } from '../../shared/api'
+import type { Answer, AppState, Command, NewTask, QueuedMessage, RemoteStatus, RepoInfo } from '../../shared/api'
 import { prKey } from '../../shared/api'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
 import { describeWriteOp, parseRepoSlug, hasConflicts, summarizeChecks, writeOpArgs } from '../../shared/github'
@@ -224,6 +224,7 @@ export class Engine {
       github: {},
       prDetails: {},
       resources: { available: false, cpu: 0, memUsed: 0, memTotal: 0, cores: 1, history: [], perSession: {} },
+      remote: { port: 0, url: null, error: null },
       stalled: [],
       queued: {},
       githubWrites: [],
@@ -249,6 +250,12 @@ export class Engine {
     this.live.clear()
     live.forEach((l) => l.proc.kill())
     this.store.close()
+  }
+
+  /** The window owns the phone-access server; it reports its status here for the UI. */
+  setRemote(remote: RemoteStatus) {
+    this.state.remote = remote
+    this.changed()
   }
 
   transcript(sessionId: string): TranscriptEntry[] {

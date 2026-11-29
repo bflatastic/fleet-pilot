@@ -9,6 +9,7 @@ import type { Id } from '../../../shared/model'
 import { isTerminal } from '../../../shared/model'
 import { agoIso, priorityLabel } from '../lib/format'
 import { closeDialog, go, send, useUi, type Dialog } from '../lib/store'
+import { REMOTE } from '../lib/web-api'
 import { Badge, Banner, Chip, Kbd, SearchInput, Segmented, Spinner, Toggle } from './ui'
 
 function Modal({ title, children, footer, width = 'w-[560px]' }: { title: string; children: ReactNode; footer: ReactNode; width?: string }) {
@@ -114,7 +115,7 @@ function NewTask({ s, repoId }: { s: AppState; repoId?: Id | null }) {
       <Field label="Title">
         <input autoFocus className="input input-sm w-full" placeholder="What should Claude do?" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
       </Field>
-      <div className="grid grid-cols-[2fr_1.5fr_1fr] gap-3">
+      <div className="grid gap-3 md:grid-cols-[2fr_1.5fr_1fr]">
         <Field label="Repository">
           <RepoSelect s={s} value={repo} onChange={setRepo} />
         </Field>
@@ -163,7 +164,7 @@ function NewSession({ s, repoId }: { s: AppState; repoId?: Id | null }) {
   }
   return (
     <Modal title="New session" footer={<Footer confirm="Start session" disabled={!prompt.trim()} onConfirm={submit} />}>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid gap-3 md:grid-cols-2">
         <Field label="Repository">
           <RepoSelect s={s} value={repo} onChange={setRepo} none="No repository (home folder)" />
         </Field>
@@ -298,7 +299,7 @@ function AddRepo({ s, projectId }: { s: AppState; projectId: Id | null }) {
               <span className="muted min-w-0 truncate" title={s.cloneRoot}>
                 Clones into {s.cloneRoot}
               </span>
-              <button className="btn btn-ghost btn-xs shrink-0" onClick={() => void changeRoot()}>
+              <button className="desktop-only btn btn-ghost btn-xs shrink-0" onClick={() => void changeRoot()}>
                 Change
               </button>
             </div>
@@ -311,7 +312,8 @@ function AddRepo({ s, projectId }: { s: AppState; projectId: Id | null }) {
         )
       }
     >
-      <Segmented value={source} onChange={setSource} options={[['github', 'From GitHub'], ['local', 'Local folder']]} />
+      {/* Choosing a folder needs the computer's own file dialog. */}
+      {!REMOTE && <Segmented value={source} onChange={setSource} options={[['github', 'From GitHub'], ['local', 'Local folder']]} />}
       {source === 'local' ? (
         <div className="flex h-[372px] flex-col items-center justify-center gap-4 text-center">
           <p className="muted max-w-sm text-sm">Use a Git checkout that is already on this computer. Nothing is copied or moved; agents work in separate worktrees beside it.</p>

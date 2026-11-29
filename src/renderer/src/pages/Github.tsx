@@ -107,8 +107,8 @@ export function GithubPage({ s }: { s: AppState }) {
                 <input type="checkbox" className="checkbox checkbox-xs" checked={hideDrafts} onChange={(e) => setHideDrafts(e.target.checked)} /> Hide drafts
               </label>
             )}
-            <div className="ml-auto">
-              <SearchInput value={search} onChange={setSearch} placeholder="Search title, #number, author" className="w-64" />
+            <div className="ml-auto max-md:w-full">
+              <SearchInput value={search} onChange={setSearch} placeholder="Search title, #number, author" className="w-64 max-md:w-full" />
             </div>
           </div>
           {Object.entries(s.github)

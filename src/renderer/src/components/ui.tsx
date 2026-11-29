@@ -89,12 +89,12 @@ export function Dot({ tone, pulse = false }: { tone: Tone; pulse?: boolean }) {
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
   const Icon = PAGE_META[useUi((u) => u.page)].icon
   return (
-    // Bleeds to the panel edges (App pads the page by px-6) so the hairline spans the panel.
-    <header className="-mx-6 mb-6 flex h-11 shrink-0 items-center justify-between gap-4 border-b border-base-content/6 px-6">
+    // Bleeds to the panel edges (App pads the page by px-4, px-6 from md) so the hairline spans the panel.
+    <header className="-mx-4 mb-6 flex h-11 shrink-0 items-center justify-between gap-4 border-b border-base-content/6 px-4 md:-mx-6 md:px-6">
       <div className="flex min-w-0 items-center gap-2">
         <Icon size={15} className="shrink-0 text-faint" aria-hidden />
         <h1 className="shrink-0 text-[13px] font-semibold">{title}</h1>
-        {subtitle && <p className="faint ml-1.5 min-w-0 truncate text-[13px]">{subtitle}</p>}
+        {subtitle && <p className="faint ml-1.5 min-w-0 truncate text-[13px] max-md:hidden">{subtitle}</p>}
       </div>
       {/* Controls sit at 28px in the 44px bar, leaving 8px above and below. */}
       {actions && <div className="flex shrink-0 items-center gap-2 [&_.btn]:h-7 [&_.btn]:min-h-7 [&_.input]:h-7 [&_.select]:h-7">{actions}</div>}
@@ -168,7 +168,7 @@ export function Section({ label, action, children }: { label: string; action?: R
 
 export function SearchInput({ value, onChange, placeholder, className = 'w-56', autoFocus }: { value: string; onChange: (v: string) => void; placeholder: string; className?: string; autoFocus?: boolean }) {
   return (
-    <label className={`input input-sm ${className}`}>
+    <label className={`input input-sm max-w-full ${className}`}>
       <Search size={14} className="opacity-50" />
       <input type="search" autoFocus={autoFocus} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={placeholder} />
     </label>
@@ -288,7 +288,7 @@ export function DetailHeader({ title, onClose, children }: { title: string; onCl
   )
 }
 
-/** List with an optional resizable detail panel on the right. Width persists per page. */
+/** List with an optional resizable detail panel on the right. Width persists per page. On a phone the detail replaces the list. */
 export function SplitView({ id, list, detail }: { id: string; list: ReactNode; detail: ReactNode | null }) {
   const key = `split:${id}`
   const [width, setWidth] = useState(() => Number(localStorage.getItem(key)) || 520)
@@ -312,11 +312,11 @@ export function SplitView({ id, list, detail }: { id: string; list: ReactNode; d
   }, [key, width])
   return (
     <div className="flex min-h-0 flex-1 gap-0">
-      <div className="page-scroll scroll-thin -mx-2 min-w-0 flex-1 overflow-y-auto px-2">{list}</div>
+      <div className={`page-scroll scroll-thin -mx-2 min-w-0 flex-1 overflow-y-auto px-2 ${detail ? 'max-md:hidden' : ''}`}>{list}</div>
       {detail && (
         <>
           <div
-            className="group flex w-4 shrink-0 cursor-col-resize justify-center"
+            className="group flex w-4 shrink-0 cursor-col-resize justify-center max-md:hidden"
             onPointerDown={(e) => {
               // Start from the width on screen: the half-page floor can make it wider than the saved width.
               drag.current = { x: e.clientX, w: (e.currentTarget.nextElementSibling as HTMLElement).offsetWidth }
@@ -327,7 +327,7 @@ export function SplitView({ id, list, detail }: { id: string; list: ReactNode; d
           >
             <span className="h-full w-0.5 rounded-full transition-colors group-hover:bg-primary/50" />
           </div>
-          <aside className="surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in" style={{ width: `max(${width}px, 50%)` }}>
+          <aside className="surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in max-md:!w-full max-md:p-4" style={{ width: `max(${width}px, 50%)` }}>
             {detail}
           </aside>
         </>
@@ -363,7 +363,7 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 /** Settings-style row: label + description, control on the right. */
 export function SettingRow({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-16 items-center justify-between gap-6 py-3">
+    <div className="flex min-h-16 items-center justify-between gap-x-6 gap-y-2 py-3 max-md:flex-wrap">
       <div className="min-w-0">
         <div className="text-sm font-medium">{title}</div>
         {description && <div className="faint mt-0.5 text-xs leading-relaxed">{description}</div>}

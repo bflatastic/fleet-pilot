@@ -139,7 +139,7 @@ function Editor({ s, rule, onDirty }: { s: AppState; rule: Rule; onDirty: (d: bo
         </span>
         <div className="ml-auto flex items-center gap-3">
           <button
-            className="btn btn-ghost btn-xs"
+            className="desktop-only btn btn-ghost btn-xs"
             title="Create a rule in this scope from a Markdown file"
             onClick={async () => {
               const path = await window.api.pickFile([{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }])

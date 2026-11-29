@@ -32,6 +32,10 @@ Set `CRAFT_PILOT_DATA=<dir>` to run against a throwaway database and worktree fo
   `user_version`); never edit an existing one. Keep the schema compatible with existing databases.
 - `src/renderer`: UI only. Pages read `AppState` and call `send(Command)`; they never reach Node.
 - `src/preload`: the typed bridge. Add a channel there and in `shared/api.ts` together.
+- Phone access is a second bridge with the same `Api`: `src/main/remote.ts` (HTTP server, loopback
+  only, reached through Tailscale Serve) and `src/renderer/src/lib/web-api.ts` (the browser side).
+  A new channel goes in both. Mark controls that need the computer itself (folders, file dialogs)
+  with `desktop-only`, and keep pages usable at phone width (`max-md:`).
 
 ## UI conventions
 

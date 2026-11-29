@@ -47,7 +47,7 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
       <div className="mb-4 flex items-center gap-2">
         <Chip active={!liveOnly} onClick={() => setLiveOnly(false)} count={s.sessions.length}>All</Chip>
         <Chip active={liveOnly} onClick={() => setLiveOnly(true)} count={live}>Running</Chip>
-        <div className="ml-auto">
+        <div className="ml-auto min-w-0">
           <SearchInput value={search} onChange={setSearch} placeholder="Filter sessions" />
         </div>
       </div>
@@ -148,7 +148,7 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
       </div>
       <div className="mb-3 flex items-center gap-2">
         <span className="faint min-w-0 flex-1 truncate font-mono text-xs" title={x.cwd}>{x.cwd}</span>
-        <button className="btn btn-ghost btn-xs btn-square" title="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
+        <button className="desktop-only btn btn-ghost btn-xs btn-square" title="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
         <button
           className="btn btn-ghost btn-xs btn-square"
           title="Copy the Claude Code session id (for claude --resume)"
@@ -385,7 +385,7 @@ function Composer({ x, queued }: { x: Session; queued: QueuedMessage[] }) {
         }}
       />
       <div className="flex items-center justify-between px-1">
-        <span className="faint text-xs">
+        <span className="faint text-xs max-md:invisible">
           <Kbd>Ctrl Enter</Kbd> to {busy ? 'queue' : 'send'}
         </span>
         <button className="btn btn-primary btn-sm" disabled={!text.trim()} onClick={submit}>

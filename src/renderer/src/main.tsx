@@ -1,3 +1,5 @@
+// First, so `window.api` exists before the store subscribes to it.
+import './lib/web-api'
 import './styles.css'
 
 import { StrictMode } from 'react'

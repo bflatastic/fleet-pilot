@@ -114,10 +114,20 @@ export interface AppState {
   github: Record<Id, GithubState>
   prDetails: Record<string, Loadable<PrDetail>>
   resources: Resources
+  remote: RemoteStatus
   stalled: string[]
   /** Messages waiting for a busy session, per session id, oldest first. Not persisted. */
   queued: Record<string, QueuedMessage[]>
   githubWrites: string[]
+}
+
+/** Phone access, when the `remoteAccess` setting is on. */
+export interface RemoteStatus {
+  /** The local port being served; 0 while off. */
+  port: number
+  /** This computer's Tailscale address, when Tailscale is installed and signed in. */
+  url: string | null
+  error: string | null
 }
 
 export interface QueuedMessage {
