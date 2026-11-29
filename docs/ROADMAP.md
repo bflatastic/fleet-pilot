@@ -4,6 +4,8 @@
 
 ### Unreleased
 
+- Toasts are for what needs you. Notes about pull requests changing state (failing checks,
+  conflicts) stay in Activity and on Issues & PRs instead of popping up.
 - Closing Craft Pilot no longer costs the work in flight: when it starts again, interrupted tasks
   and sessions continue by themselves (a setting), and messages queued for a session are kept.
 - Claude's messages, task results, plans and GitHub descriptions render their Markdown (headings,
