@@ -4,6 +4,10 @@
 
 ### Unreleased
 
+- With "Agents merge on their own", `gh pr merge` is explicitly allowed, so auto mode no longer
+  blocks it on shared repositories.
+- In auto mode, local git commands (`merge`, `rebase`, `reset --hard`, …) no longer wait in the
+  Inbox; Claude Code's own check reviews them. Force pushes still ask and pushes to main stay blocked.
 - Messages to a busy session queue, like in Claude Code, and go out when the turn ends; each has
   "Send now" to steer the running turn, and can be removed. No more "send again in a moment".
 - Sessions waiting on a background job (say, `gh pr checks --watch`) are shown as waiting on it,
