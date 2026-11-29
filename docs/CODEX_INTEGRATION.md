@@ -2,8 +2,8 @@
 
 How Craft Pilot drives the OpenAI Codex CLI. Verified against Codex CLI 0.172.0 on Windows 11
 (November 2026), signed in with ChatGPT: a task that edits and commits, an Inbox approval, a
-declined approval, and a resumed thread. `tests/fake-codex.mjs` is shaped after what that version
-sent.
+declined approval, a resumed thread, a message steered into a running turn, and an interrupt.
+`tests/fake-codex.mjs` is shaped after what that version sent.
 
 ## Interface choice
 
@@ -94,5 +94,4 @@ that need it and refusing ones that can't be quoted safely.
 
 - `item/tool/requestUserInput`, `item/fileChange/requestApproval`, `item/permissions/requestApproval`
   and MCP elicitations: handled from their published types; none came up in the verification runs.
-- `turn/steer` during a running turn (Send now), and `turn/interrupt` (Stop).
 - A failed turn (`usageLimitExceeded`, sign-in expired).
