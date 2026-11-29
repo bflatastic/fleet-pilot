@@ -1333,10 +1333,11 @@ export class Engine {
     const cmd = claude.shellCommand(req.toolName, req.input)
     // Codex and Gemini ask before a command leaves their sandbox (git's own folder and the network
     // are outside it). The rules Claude Code is handed answer what they cover; the rest is the developer's call.
+    // Gemini also asks about a command that stays inside: that one runs unless a rule forbids it.
     if (s && s.agent !== 'claude' && cmd) {
       const { mergePolicy, extraAllow } = this.state.settings
       const verdict = guardVerdict(cmd, guardRules({ merge: mergePolicy, extra: extraAllow, branch: this.task(s.taskId)?.branch }))
-      if (verdict === 'allow') return live.proc.allow(req.requestId, req.input)
+      if (verdict === 'allow' || (verdict === 'ask' && req.sandboxed)) return live.proc.allow(req.requestId, req.input)
       if (verdict === 'deny') return live.proc.deny(req.requestId, "Craft Pilot's rules do not allow this command (a push to the default branch, or a merge while merging is turned off). Do not retry it; leave it to the developer.")
     }
     const kind: QuestionKind = req.toolName === 'AskUserQuestion' ? 'question' : req.toolName === 'ExitPlanMode' ? 'plan' : 'permission'

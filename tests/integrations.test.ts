@@ -157,13 +157,19 @@ describe('claude protocol', () => {
 
 describe('agent client protocol', () => {
   it('reads ACP tool calls and their results', () => {
-    const run = { toolCallId: 't1', kind: 'execute', title: 'Run the tests', rawInput: { command: 'cargo test' } }
-    expect(acp.toolUse(run)).toEqual({ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cargo test' } })
-    // An agent that sends no raw input names the command in the title.
-    expect(acp.toolUse({ toolCallId: 't2', kind: 'execute', title: 'git status' })).toEqual({ type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'git status' } })
-    const edit = { toolCallId: 't3', kind: 'edit', title: 'Edit files', status: 'completed', locations: [{ path: 'a.ts' }], content: [{ type: 'diff', path: 'a.ts', oldText: 'x', newText: 'y' }, { type: 'diff', path: 'b.ts', newText: 'z' }] }
-    expect(acp.toolUse(edit)).toEqual({ type: 'tool_use', id: 't3', name: 'Edit', input: { file_path: 'a.ts, b.ts' } })
-    expect(acp.toolResult(edit)).toEqual({ toolUseId: 't3', content: 'update a.ts\nupdate b.ts', isError: false })
+    // agy runs commands in the platform's shell.
+    const sh = process.platform === 'win32' ? 'PowerShell' : 'Bash'
+    const run = { toolCallId: 't1', kind: 'execute', title: 'cargo test', rawInput: { CommandLine: 'cargo test', toolSummary: 'Run the tests' } }
+    expect(acp.toolUse(run)).toEqual({ type: 'tool_use', id: 't1', name: sh, input: { command: 'cargo test' } })
+    // Without raw input the title is the command.
+    expect(acp.toolUse({ toolCallId: 't2', kind: 'execute', title: 'git status' })).toEqual({ type: 'tool_use', id: 't2', name: sh, input: { command: 'git status' } })
+    // A command that exits with an error is still `completed`; its output starts with when it ran.
+    const output = 'Created At: 2026-11-29T22:24:04+07:00\nCompleted At: 2026-11-29T22:24:09+07:00\nCommand exited with code 1.\n\nCommand output:\nboom\n'
+    expect(acp.toolResult({ ...run, status: 'completed', rawOutput: { output, exit_code: 1 }, content: [{ type: 'content', content: { type: 'text', text: output } }] })).toEqual({ toolUseId: 't1', content: 'Command exited with code 1.\n\nCommand output:\nboom\n', isError: true })
+    // A finished call names Windows paths as /C:/….
+    const edit = { toolCallId: 't3', kind: 'edit', title: 'Edit files', status: 'completed', locations: [{ path: 'a.ts' }], content: [{ type: 'diff', path: 'a.ts', oldText: 'x', newText: 'y' }, { type: 'diff', path: '/C:/repo/b.ts', newText: 'z' }] }
+    expect(acp.toolUse(edit)).toEqual({ type: 'tool_use', id: 't3', name: 'Edit', input: { file_path: 'a.ts, C:/repo/b.ts' } })
+    expect(acp.toolResult(edit)).toEqual({ toolUseId: 't3', content: 'update a.ts\nupdate C:/repo/b.ts', isError: false })
     expect(acp.toolUse({ toolCallId: 't4', kind: 'read', title: 'Read notes.md' })).toEqual({ type: 'tool_use', id: 't4', name: 'Read', input: { file_path: 'Read notes.md' } })
     expect(acp.toolUse({ toolCallId: 't5', title: 'lookup', rawInput: { q: 'x' } })).toEqual({ type: 'tool_use', id: 't5', name: 'lookup', input: { q: 'x' } })
     expect(acp.toolResult({ toolCallId: 't1', status: 'failed', content: [{ type: 'content', content: { type: 'text', text: 'boom' } }] })).toEqual({ toolUseId: 't1', content: 'boom', isError: true })

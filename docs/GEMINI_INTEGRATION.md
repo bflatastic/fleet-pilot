@@ -5,9 +5,10 @@ How Craft Pilot drives Gemini. Since June 2026 Google's terminal agent is the An
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP) server, an interface that code editors
 use too.
 
-**Not yet run against the real CLI.** The driver follows the published ACP v1 schema and
-Antigravity's ACP guide (antigravity.google/docs/cli/acp); `tests/fake-agy.mjs` is shaped after
-those, not after a recording. See "Not yet seen on the real CLI" below before relying on a detail.
+Verified against Antigravity CLI 1.5.20 on Windows: a task with edits, commands and a commit, a
+follow-up in the same conversation, a message sent mid-turn, a stop, and rejected commands.
+`tests/fake-agy.mjs` is shaped after what that version sent. See "Not yet seen on the real CLI"
+for what is left.
 
 ## Interface choice
 
@@ -30,38 +31,61 @@ ids, replies, the agent's open requests) is `RpcChild` in `rpc.ts`; ACP messages
 
 | Engine | ACP |
 | --- | --- |
-| start | `initialize` (protocol version 1, form elicitation) → `session/new` (`cwd`, no MCP servers, `systemPrompt` = the composed rules, appended) |
-| resume | `session/resume` with the session id stored on the session (`Session.thread`) |
+| start | `initialize` (protocol version 1, form elicitation) → `session/new` (`cwd`, no MCP servers, the composed rules as `_meta.antigravity.systemPrompt.append`) |
+| resume | `session/resume` with the session id stored on the session (`Session.thread`); the history is not replayed |
 | `init` event | the session response: session id, and the model from its config options |
-| `user(text)` | `session/prompt`; one sent while a turn runs joins that turn |
+| `user(text)` | `session/prompt`; one sent while a turn runs takes that turn over |
 | `user_replay` | sent with the prompt: ACP has no acknowledgement of its own |
 | assistant text | `agent_message_chunk` updates, joined into one message per `messageId` |
 | tool call and result | `tool_call` / `tool_call_update`, merged: a call is shown once it runs or asks, and closed when `completed` or `failed` |
 | `permission` | `session/request_permission` → answered with the `allow_once` or `reject_once` option |
 | question | `elicitation/create` in form mode → shown like AskUserQuestion, answered `{action: "accept", content: {<field>: <value>}}` |
 | `permission_cleared` | `$/cancel_request`, or a request still open when its turn ends |
-| `result` | the response to the last open `session/prompt` (`end_turn`; `cancelled` after a stop; anything else is an error) |
+| `result` | the response to the last open `session/prompt` (`end_turn`; `cancelled` after a stop; anything else is an error), with the tokens every prompt of the session reported |
 | `interrupt()` | `session/cancel`, and every open request answered as cancelled |
-| end of session | stdin EOF (killed after 5 s if the server stays) |
+| end of session | stdin EOF: `agy` exits within a second or two (killed after 5 s if it stays) |
 
-**Tool calls.** ACP names a call's kind, not its tool. `execute` becomes a shell command (from
-`rawInput.command`, else the title), `edit`/`delete`/`move` an `Edit` of the paths in its locations
-and diffs, `read` a `Read`, `search` a `Grep`, `fetch` a `WebFetch`; anything else keeps its title.
+**Tool calls.** ACP names a call's kind, not its tool. `execute` becomes a shell command
+(`rawInput.CommandLine`, else the title; PowerShell on Windows), `edit`/`delete`/`move` an `Edit`
+of the paths in its locations and diffs, `read` a `Read`, `search` a `Grep`, `fetch` a `WebFetch`;
+anything else keeps its name. A command that exits with an error is still `completed`: its
+`rawOutput.exit_code` marks the result as an error. Its output starts with two timestamp lines,
+which are dropped.
 
-**Agents without a system prompt.** If the agent does not advertise `sessionCapabilities.systemPrompt`,
-the rules go in front of the first message instead.
+**The system prompt** is Antigravity's own extension: it announces
+`agentCapabilities._meta.antigravity.systemPrompt.append` and takes the text under the same path
+of `session/new`. If an agent does not announce it, the rules go in front of the first message
+instead.
 
-**Several prompts in one turn.** The turn is over when every `session/prompt` has its response. A
-prompt the agent refuses while a turn runs is sent again once that turn ends, as part of the same
-turn for the engine.
+**Several prompts in one turn.** A prompt sent while a turn runs takes the turn over: `agy` answers
+the earlier prompt at once (`end_turn`) and the later one when the work is done. The turn is over
+for the engine when every `session/prompt` has its response. While the turn waits for a permission
+or form answer `agy` refuses a new prompt; that one is sent again once the turn ends, as part of
+the same turn for the engine.
 
 ## Permissions
 
-`--sandbox` makes commands run inside the task's folder without asking; a command that needs the
-network or anything else outside asks first. Those requests get the same answer Codex's do
-(`guardRules` / `guardVerdict` in `engine.ts`): commits, pushes of the task branch and routine `gh`
-commands are allowed, pushes to the default branch and merges under "Never" are rejected with a
-message, and everything else is an Inbox card. The permission mode setting does not apply.
+`agy` asks before every command, with two options: allow once or reject once. `--sandbox` runs a
+command in a sandbox unless the agent asks for it to run outside (`rawInput.BypassSandbox`). On
+Windows the sandbox has no network and cannot write to the task's folder or the user profile, so
+anything that builds, commits in a normal checkout or reaches GitHub is first tried inside, fails,
+and is asked again for outside. The agent's own file edits in the task's folder need no approval.
+
+Every request goes through the rules Codex's requests get (`guardRules` / `guardVerdict` in
+`engine.ts`):
+
+- A rule forbids the command (a push to the default branch, a merge under "Never"): rejected, with
+  the reason as a message.
+- The command stays in the sandbox: allowed.
+- It leaves the sandbox and the rules allow it (commits, pushes of the task branch, routine `gh`
+  commands, what the developer chose to always allow): allowed.
+- Anything else that leaves the sandbox is an Inbox card. That includes test and build commands
+  that write files.
+
+A rejection ends the agent's turn, so the reason always follows as a prompt that keeps it going.
+The permission mode setting does not apply. `agy`'s own modes are left at `default`: its `auto`
+mode approves commands outside the sandbox itself (a push to `main` ran without a request), which
+would skip the rules above.
 
 The developer's own Antigravity permission rules (`~/.gemini/antigravity-cli/settings.json`) apply
 before any of this: what they allow or deny never reaches Craft Pilot.
@@ -69,8 +93,8 @@ before any of this: what they allow or deny never reaches Craft Pilot.
 ## What differs from Claude Code
 
 - **Reasons.** A rejection carries no text, so the developer's note follows as a prompt.
-- **Usage.** ACP v1 reports the context window in use (`usage_update`), not tokens spent or cost.
-  Nothing is recorded, so a Gemini session shows 0 tokens and spend totals leave Gemini out.
+- **Usage.** Each prompt response reports its tokens; cached input counts as input, as it does for
+  Claude. There is no cost, so spend totals leave Gemini out.
 - **Limits and accounts.** Usage bars, limit pauses and account switching are Claude-only. While
   the Claude account is at its limit, queued Gemini tasks still start.
 - **Links to open** (`elicitation/create` in URL mode) are declined.
@@ -78,10 +102,8 @@ before any of this: what they allow or deny never reaches Craft Pilot.
 
 ## Not yet seen on the real CLI
 
-Everything above, until a verification run. The points most likely to differ:
-
-- where `agy` puts the command of an `execute` call (`rawInput.command` or the title), and whether
-  it wraps it in a PowerShell call on Windows as Codex does;
-- whether the sandbox asks before `git commit` in a worktree, as Codex's does;
-- what a second `session/prompt` returns while a turn runs (steering);
-- whether `agy` advertises the system prompt capability, and whether it exits at stdin EOF.
+- A question from the agent (`elicitation/create`): the handling follows the ACP schema only.
+- `$/cancel_request`: `agy` did not send one when a turn was cancelled with a request open.
+- The sign-in error, and the hint to run `agy` that goes with it.
+- The sandbox on macOS and Linux. If a platform has none, a command without `BypassSandbox` would
+  run unsandboxed and still be allowed.

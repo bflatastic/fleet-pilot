@@ -2,8 +2,7 @@
 // stdio), translated into the events the engine already handles for Claude Code (see claude.ts).
 // See docs/GEMINI_INTEGRATION.md.
 
-import { shellCommand, str, type Agent, type Block, type ChildOptions, type J, type ProcessEvent, type ToolResult } from './claude'
-import { shell } from './codex'
+import { num, str, type Agent, type Block, type ChildOptions, type J, type ProcessEvent, type ToolResult } from './claude'
 import { RpcChild } from './rpc'
 
 export interface AcpConfig extends ChildOptions {
@@ -25,19 +24,21 @@ interface Ask {
 const list = (v: unknown) => (Array.isArray(v) ? (v as J[]) : [])
 const textBlocks = (text: string) => [{ type: 'text', text }]
 const CANCELLED = { outcome: { outcome: 'cancelled' } }
+/** agy runs commands in PowerShell on Windows. */
+const SHELL = process.platform === 'win32' ? 'PowerShell' : 'Bash'
+/** agy writes a finished call's Windows paths as /C:/…. */
+const local = (path: unknown) => str(path).replace(/^\/(?=[A-Za-z]:\/)/, '')
 
 /** An ACP tool call (the first notice merged with its updates) as the engine's block. */
 export function toolUse(call: J): ToolUse {
   const block = (name: string, input: unknown): ToolUse => ({ type: 'tool_use', id: str(call.toolCallId), name, input })
   const title = str(call.title)
   const raw = (call.rawInput ?? {}) as J
-  const paths = [...list(call.locations), ...list(call.content).filter((c) => c.type === 'diff')].map((x) => str(x.path)).filter(Boolean)
+  const paths = [...list(call.locations), ...list(call.content).filter((c) => c.type === 'diff')].map((x) => local(x.path)).filter(Boolean)
   const file = { file_path: [...new Set(paths)].join(', ') || title }
   switch (call.kind) {
-    case 'execute': {
-      const { name, command } = shell(str(raw.command) || title)
-      return block(name, { command })
-    }
+    case 'execute':
+      return block(SHELL, { command: str(raw.CommandLine) || title })
     case 'edit':
     case 'delete':
     case 'move':
@@ -53,10 +54,12 @@ export function toolUse(call: J): ToolUse {
   }
 }
 
-/** How a finished tool call ended. */
+/** How a finished tool call ended. A command that exits with an error is still `completed` for agy. */
 export function toolResult(call: J): ToolResult {
-  const shown = list(call.content).map((c) => (c.type === 'diff' ? `update ${str(c.path)}` : str((c.content as J)?.text)))
-  return { toolUseId: str(call.toolCallId), content: shown.filter(Boolean).join('\n') || str(call.rawOutput), isError: call.status === 'failed' }
+  // A command's output starts with when it ran.
+  const shown = list(call.content).map((c) => (c.type === 'diff' ? `update ${local(c.path)}` : str((c.content as J)?.text).replace(/^Created At: .*\nCompleted At: .*\n/, '')))
+  const exit = num(((call.rawOutput ?? {}) as J).exit_code)
+  return { toolUseId: str(call.toolCallId), content: shown.filter(Boolean).join('\n') || str(call.rawOutput), isError: call.status === 'failed' || exit !== 0 }
 }
 
 /** A form field's choices as [label, value, description]; none means free text. */
@@ -87,18 +90,20 @@ export class AcpProcess extends RpcChild<Ask> implements Agent {
   private preface = ''
 
   constructor(private cfg: AcpConfig, onEvent: (e: ProcessEvent) => void) {
-    // --sandbox: commands run freely inside the task's folder and ask before reaching outside it.
+    // --sandbox: a command can only read, and has no network, unless it asks to run outside the sandbox.
     super(cfg.program, ['acp', '--sandbox'], cfg, onEvent, { jsonrpc: '2.0' })
     const init = { protocolVersion: 1, clientCapabilities: { elicitation: { form: {} } }, clientInfo: { name: 'craft_pilot', title: 'Craft Pilot', version: '1' } }
-    this.call('initialize', init, (r, error) => (error ? this.fail(error) : this.openSession((((r.agentCapabilities ?? {}) as J).sessionCapabilities ?? {}) as J)))
+    this.call('initialize', init, (r, error) => (error ? this.fail(error) : this.openSession(r)))
   }
 
-  private openSession(can: J) {
+  private openSession(init: J) {
     const { cwd, thread, instructions } = this.cfg
     const rules = instructions.trim()
+    // The system prompt is Antigravity's own extension of the protocol.
+    const can = ((((init.agentCapabilities ?? {}) as J)._meta ?? {}) as J).antigravity as { systemPrompt?: { append?: boolean } } | undefined
     let params: J = { cwd, mcpServers: [] }
     if (thread) params = { ...params, sessionId: thread }
-    else if (rules && can.systemPrompt) params = { ...params, systemPrompt: { mode: 'append', content: textBlocks(rules) } }
+    else if (rules && can?.systemPrompt?.append) params = { ...params, _meta: { antigravity: { systemPrompt: { append: rules } } } }
     else this.preface = rules
     this.call(thread ? 'session/resume' : 'session/new', params, (r, error) => {
       const id = thread ?? str(r.sessionId)
@@ -118,6 +123,10 @@ export class AcpProcess extends RpcChild<Ask> implements Agent {
     if (ours) this.msg({ kind: 'user_replay' })
     this.call('session/prompt', { sessionId: this.session, prompt: textBlocks(body) }, (r, error) => {
       this.open--
+      // Each prompt reports what it used; cached input counts as input, as it does for Claude.
+      const usage = (r.usage ?? {}) as J
+      this.tokens.input += num(usage.totalTokens) - num(usage.outputTokens)
+      this.tokens.output += num(usage.outputTokens)
       // Refused because a turn is running: it becomes the next turn.
       if (error && this.open > 0) return void this.late.push(body)
       if (this.open > 0) return
@@ -136,7 +145,7 @@ export class AcpProcess extends RpcChild<Ask> implements Agent {
     this.lastText = null
     if (error) return this.fail(error)
     const failed = stop !== 'end_turn' && stop !== 'cancelled'
-    this.msg({ kind: 'result', result: { subtype: stop, isError: failed, result: failed ? `The turn stopped early: ${stop.replaceAll('_', ' ')}` : said, totalCostUsd: 0, inputTokens: 0, outputTokens: 0, numTurns: this.turns } })
+    this.msg({ kind: 'result', result: { subtype: stop, isError: failed, result: failed ? `The turn stopped early: ${stop.replaceAll('_', ' ')}` : said, totalCostUsd: 0, inputTokens: this.tokens.input, outputTokens: this.tokens.output, numTurns: this.turns } })
   }
 
   /** Requests nobody answered before their turn ended: the protocol wants each closed as cancelled. */
@@ -209,9 +218,10 @@ export class AcpProcess extends RpcChild<Ask> implements Agent {
       case 'session/request_permission': {
         const call = this.onTool((p.toolCall ?? {}) as J, true)
         const { name, input } = toolUse(call)
-        const title = str(call.title)
+        const raw = (call.rawInput ?? {}) as J
         this.asks.set(requestId, { id, options: list(p.options) })
-        return this.msg({ kind: 'permission', request: { requestId, toolName: name, input, description: title && title !== shellCommand(name, input) ? title : null } })
+        // agy asks before every command, also one that stays in its sandbox.
+        return this.msg({ kind: 'permission', request: { requestId, toolName: name, input, description: str(raw.toolSummary) || null, sandboxed: call.kind === 'execute' && raw.BypassSandbox !== true } })
       }
       case 'elicitation/create': {
         const form = Object.entries((((p.requestedSchema ?? {}) as J).properties ?? {}) as Record<string, J>)

@@ -569,11 +569,12 @@ describe('engine with Codex', () => {
 
 describe('engine with Gemini', () => {
   const AGY = path.resolve('tests/fake-agy.mjs')
+  // agy runs commands in the platform's shell.
+  const SH = process.platform === 'win32' ? 'PowerShell' : 'Bash'
   const selected = (log: string, optionId: string) => received(log).some((m) => m.result?.outcome?.optionId === optionId)
   const prompts = (log: string) => received(log).filter((m) => m.method === 'session/prompt').map((m) => m.params!.prompt[0].text as string)
 
   afterEach(() => {
-    delete process.env.FAKE_AGY_NO_STEER
     delete process.env.FAKE_AGY_NO_SYSTEM_PROMPT
   })
 
@@ -595,21 +596,26 @@ describe('engine with Gemini', () => {
     expect(t.agent).toBe('gemini')
     expect(t.result).toMatch(/^Working on: /)
     const sess = e.state.sessions.find((x) => x.id === t.sessionId)!
-    expect(sess).toMatchObject({ agent: 'gemini', status: 'ended', model: 'fake-gemini', costUsd: 0, turns: 1 })
+    // Cached input counts as input: 100 new and 900 cached.
+    expect(sess).toMatchObject({ agent: 'gemini', status: 'ended', model: 'fake-gemini', costUsd: 0, turns: 1, inputTokens: 1000, outputTokens: 20 })
     expect(sess.thread).toMatch(/^sess_/)
     const transcript = e.transcript(sess.id)
-    // The reply arrived in two chunks and is one message; the command came with the call's first update.
+    // The reply arrived in two chunks and is one message.
     expect(transcript.filter((x) => x.text.startsWith('Working on: '))).toHaveLength(2)
-    expect(transcript.some((x) => x.kind === 'tool_use' && x.text === 'Bash: cargo test')).toBe(true)
-    expect(transcript.some((x) => x.kind === 'tool_result' && x.text === 'test result: ok' && !x.isError)).toBe(true)
+    expect(transcript.filter((x) => x.kind === 'tool_use').map((x) => x.text)).toEqual([`${SH}: cargo test`])
+    expect(transcript.some((x) => x.kind === 'tool_result' && x.text.includes('test result: ok') && !x.text.includes('Created At') && !x.isError)).toBe(true)
+    // agy asks before every command; one that stays in its sandbox is allowed without a card.
+    expect(e.state.questions).toHaveLength(0)
+    expect(selected(log, 'allow')).toBe(true)
     // It runs sandboxed in the worktree and gets the same rules as Claude, as its system prompt.
     const lines = received(log)
     expect(lines[0]).toEqual({ argv: ['acp', '--sandbox'] })
     const start = lines.find((m) => m.method === 'session/new')!.params!
-    expect(start).toMatchObject({ cwd: t.worktree, mcpServers: [], systemPrompt: { mode: 'append' } })
-    expect(start.systemPrompt.content[0].text).toContain(t.branch)
+    expect(start).toMatchObject({ cwd: t.worktree, mcpServers: [] })
+    const rules = start._meta.antigravity.systemPrompt.append as string
+    expect(rules).toContain(t.branch)
     expect(prompts(log)).toHaveLength(1)
-    expect(prompts(log)[0]).not.toContain(start.systemPrompt.content[0].text)
+    expect(prompts(log)[0]).not.toContain(rules)
     expect(sess.rulesUsed.some((r) => r.name === 'Git safety')).toBe(true)
   })
 
@@ -618,7 +624,7 @@ describe('engine with Gemini', () => {
     const { e, repoId, log } = await gemini()
     e.command({ type: 'createTask', task: newTask(repoId, 'Plain agent', 'plain work') })
     await waitFor(e, 'completion', (s) => status(s, 'Plain agent') === 'completed')
-    expect(received(log).find((m) => m.method === 'session/new')!.params!.systemPrompt).toBeUndefined()
+    expect(received(log).find((m) => m.method === 'session/new')!.params!._meta).toBeUndefined()
     expect(prompts(log)[0]).toContain(e.state.tasks[0].branch)
     expect(prompts(log)[0]).toContain('plain work')
   })
@@ -628,38 +634,42 @@ describe('engine with Gemini', () => {
     e.command({ type: 'createTask', task: newTask(repoId, 'Needs network', 'ASK first') })
     await waitFor(e, 'approval', (s) => s.questions.some((q) => q.status === 'pending'))
     const q = e.state.questions[0]
-    expect(q).toMatchObject({ kind: 'permission', toolName: 'Bash', input: { command: 'cargo test' } })
-    expect(q.context).toContain('Run the tests outside the sandbox')
+    expect(q).toMatchObject({ kind: 'permission', toolName: SH, input: { command: 'cargo test' } })
+    expect(q.context).toContain('Check the work')
     expect(status(e.state, 'Needs network')).toBe('blocked')
     expect(notices.some((n) => n.startsWith('Gemini needs your input: '))).toBe(true)
     e.command({ type: 'answer', questionId: q.id, answer: { kind: 'allow' } })
     await waitFor(e, 'completion', (s) => status(s, 'Needs network') === 'completed')
-    expect(selected(log, 'yes')).toBe(true)
+    expect(selected(log, 'allow')).toBe(true)
 
     e.command({ type: 'createTask', task: newTask(repoId, 'Refused', 'ASK again') })
     await waitFor(e, 'second approval', (s) => s.questions.some((x) => x.status === 'pending'))
     e.command({ type: 'answer', questionId: e.state.questions[0].id, answer: { kind: 'deny', message: 'Use the cached build' } })
     await waitFor(e, 'completion', (s) => status(s, 'Refused') === 'completed')
-    expect(selected(log, 'no')).toBe(true)
-    // A rejection has no room for a reason, so the developer's words follow as a message.
+    expect(selected(log, 'deny')).toBe(true)
+    // A rejection has no room for a reason and stops the turn, so the developer's words follow as a
+    // message that keeps it going.
     expect(prompts(log)).toContain('Use the cached build')
-    expect(e.transcript(e.state.sessions[0].id).some((x) => x.kind === 'tool_result' && x.isError && x.text === 'Rejected')).toBe(true)
+    const transcript = e.transcript(e.state.sessions[0].id)
+    expect(transcript.some((x) => x.kind === 'tool_result' && x.isError && x.text.includes('user denied permission'))).toBe(true)
+    expect(transcript.some((x) => x.text === 'Also noted: Use the cached build')).toBe(true)
+    // Both prompts report what they used; together they are one turn.
+    expect(e.state.sessions[0]).toMatchObject({ status: 'ended', turns: 1, inputTokens: 2000, outputTokens: 40 })
   })
 
-  it('sends a message the agent refused mid-turn once that turn ends', async () => {
-    process.env.FAKE_AGY_NO_STEER = '1'
+  it('sends a message the agent refused while it waited for an answer once that turn ends', async () => {
     const { e, repoId, log } = await gemini()
-    e.command({ type: 'createTask', task: newTask(repoId, 'No steering', 'ASK then a QUESTION') })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Card open', 'ASK first') })
     await waitFor(e, 'approval', (s) => s.questions.some((q) => q.status === 'pending'))
-    e.command({ type: 'answer', questionId: e.state.questions[0].id, answer: { kind: 'deny', message: 'Use the cached build' } })
-    // The turn goes on to its question; the refused message waits behind it.
-    await waitFor(e, 'question', (s) => s.questions.some((q) => q.kind === 'question' && q.status === 'pending'))
-    e.command({ type: 'answer', questionId: e.state.questions[0].id, answer: { kind: 'choices', answers: [['Need a decision\n\nProceed?', 'No']] } })
-    await waitFor(e, 'completion', (s) => status(s, 'No steering') === 'completed')
-    expect(prompts(log).filter((p) => p === 'Use the cached build')).toHaveLength(2)
-    const transcript = e.transcript(e.state.sessions[0].id)
-    expect(transcript.some((x) => x.text === 'Answer was n')).toBe(true)
-    expect(transcript.some((x) => x.text === 'Working on: Use the cached build')).toBe(true)
+    // "Send now" on a message that waits behind the open card.
+    const sid = e.state.sessions[0].id
+    e.command({ type: 'sendMessage', session: sid, text: 'Also update the notes' })
+    e.command({ type: 'sendQueuedNow', session: sid, id: e.state.queued[sid][0].id })
+    await waitFor(e, 'refusal', () => received(log).filter((m) => m.method === 'session/prompt').length === 2)
+    e.command({ type: 'answer', questionId: e.state.questions[0].id, answer: { kind: 'allow' } })
+    await waitFor(e, 'completion', (s) => status(s, 'Card open') === 'completed')
+    expect(prompts(log).filter((p) => p === 'Also update the notes')).toHaveLength(2)
+    expect(e.transcript(e.state.sessions[0].id).some((x) => x.text === 'Working on: Also update the notes')).toBe(true)
     expect(e.state.sessions[0]).toMatchObject({ status: 'ended', turns: 1 })
   })
 
@@ -703,14 +713,17 @@ describe('engine with Gemini', () => {
     e.command({ type: 'createTask', task: newTask(repoId, 'Commit it', 'COMMIT the work') })
     await waitFor(e, 'completion', (s) => status(s, 'Commit it') === 'completed')
     expect(e.state.questions).toHaveLength(0)
-    expect(selected(log, 'yes')).toBe(true)
-    expect(e.transcript(e.state.sessions[0].id).some((x) => x.kind === 'tool_use' && x.text === `Bash: git commit -m "it's done"`)).toBe(true)
+    // Tried in the sandbox, which keeps git's folder read-only, then allowed outside it by the rules.
+    expect(received(log).filter((m) => m.result?.outcome?.optionId === 'allow')).toHaveLength(2)
+    const transcript = e.transcript(e.state.sessions[0].id)
+    expect(transcript.filter((x) => x.kind === 'tool_use').map((x) => x.text)).toEqual(Array(2).fill(`${SH}: git commit -m "it's done"`))
+    expect(transcript.filter((x) => x.kind === 'tool_result').map((x) => x.isError)).toEqual([true, false])
 
     const off = await gemini({ mergePolicy: 'deny' })
     off.e.command({ type: 'createTask', task: newTask(off.repoId, 'Land it', 'MERGE when green') })
     await waitFor(off.e, 'completion', (s) => status(s, 'Land it') === 'completed')
     expect(off.e.state.questions).toHaveLength(0)
-    expect(selected(off.log, 'no')).toBe(true)
+    expect(selected(off.log, 'deny')).toBe(true)
   })
 
   it('cancels the running turn when its task is paused', async () => {

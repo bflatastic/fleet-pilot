@@ -32,6 +32,8 @@ export interface PermissionRequest {
   toolName: string
   input: unknown
   description: string | null
+  /** The agent's own sandbox holds this command: only a rule against it stands in its way. */
+  sandboxed?: boolean
 }
 
 export type Incoming =
