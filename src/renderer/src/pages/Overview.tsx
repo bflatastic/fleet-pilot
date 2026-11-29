@@ -1,4 +1,4 @@
-import { CircleCheck, CircleX, FolderGit2, GitPullRequest, Inbox, ListTodo, Plus, SquareTerminal } from 'lucide-react'
+import { CalendarDays, CircleCheck, CircleDollarSign, CircleX, FolderGit2, GitPullRequest, Inbox, ListTodo, Plus, SquareTerminal } from 'lucide-react'
 
 import type { AppState } from '../../../shared/api'
 import { summarizeChecks } from '../../../shared/github'
@@ -7,7 +7,7 @@ import { ActivityRow } from './Activity'
 import { CheckIcon } from './Github'
 import { decisionCount } from './Inbox'
 import { Badge, Banner, Card, Dot, EmptyState, PageHeader, Row, SESSION_TONE, Sparkline, Spinner, Stat } from '../components/ui'
-import { ago, bytes, duration, startOfToday } from '../lib/format'
+import { ago, bytes, duration, money, spend, startOfToday } from '../lib/format'
 import { go, openDialog, openGithub, openSession, openTask, send } from '../lib/store'
 
 function greeting() {
@@ -74,13 +74,15 @@ export function OverviewPage({ s }: { s: AppState }) {
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 2xl:grid-cols-6">
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
               <Stat icon={SquareTerminal} label="Active sessions" value={live.length} sub={`of ${s.settings.maxConcurrent} slots`} tone="primary" onClick={() => go('sessions')} />
               <Stat icon={Inbox} label="Needs your input" value={decisions} sub={decisions ? 'open the Inbox' : 'all clear'} tone="warning" onClick={() => go('inbox')} />
               <Stat icon={ListTodo} label="Queued" value={queued} sub={queued ? 'waiting for a free slot' : ''} tone="info" onClick={() => go('tasks')} />
               <Stat icon={CircleCheck} label="Completed today" value={doneToday} tone="success" onClick={() => go('tasks')} />
               <Stat icon={CircleX} label="Failed" value={failed.length} sub={failed.length ? 'retry from Tasks' : ''} tone="error" onClick={() => go('tasks')} />
               <Stat icon={GitPullRequest} label="Open pull requests" value={prs.length} sub={`${s.repos.length} repositories`} tone="neutral" onClick={() => go('github')} />
+              <Stat icon={CircleDollarSign} label="Spent today" value={money(spend(s.sessions, today))} sub={`${s.sessions.filter((x) => x.startedAt >= today).length} sessions started`} tone="neutral" onClick={() => go('sessions')} />
+              <Stat icon={CalendarDays} label="Spent in 7 days" value={money(spend(s.sessions, today - 6 * 86_400_000))} sub="today and the six days before" tone="neutral" onClick={() => go('sessions')} />
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">

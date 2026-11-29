@@ -9,7 +9,7 @@ import { isActive, isTerminal, isWaiting, TASK_STATUS_LABEL } from '../../../sha
 import { PrioritySelect, RepoSelect, WorkflowSelect } from '../components/Dialogs'
 import { Markdown } from '../components/Markdown'
 import { Banner, Card, Chip, DetailHeader, EmptyState, KeyValues, PageHeader, Row, SearchInput, Section, Spinner, SplitView, TASK_TONE, TaskBadge, toneBg } from '../components/ui'
-import { ago, clock, dateTime, duration } from '../lib/format'
+import { ago, clock, dateTime, duration, money, spend } from '../lib/format'
 import { closeDetail, confirmThen, go, openDialog, openGithub, openSession, send, ui, useUi } from '../lib/store'
 
 type Filter = 'all' | 'waiting' | 'active' | 'done' | 'failed'
@@ -127,6 +127,7 @@ function TaskList({ s, filter, search, repo, selected }: { s: AppState; filter: 
                 openDeps > 0 && `waits on ${openDeps} task${openDeps === 1 ? '' : 's'}`,
                 t.assignedSession && 'pinned to a session',
                 ago(t.updatedAt),
+                spend(s.sessions, 0, t.id) > 0 && money(spend(s.sessions, 0, t.id)),
               ].filter(Boolean)
               return (
                 <Row
@@ -270,6 +271,7 @@ function TaskDetail({ s, t }: { s: AppState; t: Task }) {
             ['Repository', repo?.name ?? '—'],
             ['Workflow', t.workflow ? (s.workflows.find((w) => w.key === t.workflow)?.name ?? t.workflow) : 'None'],
             ['Priority', <PrioritySelect key="p" value={t.priority} className="select-xs w-28" onChange={(priority) => send({ type: 'setPriority', id, priority })} />],
+            ['Cost so far', money(spend(s.sessions, 0, id))],
             ...(t.sourceNumber != null && t.source !== 'manual'
               ? [
                   [
