@@ -12,8 +12,8 @@ import path from 'node:path'
 
 import { IMAGE_EXT, MAX_IMAGE_BYTES, imageMime, isAttachment, splitImages, withoutImages, type NewImage } from '../../shared/attachments'
 import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '../../shared/commands'
-import type { Answer, AppState, Changes, ChangeScope, Command, NewTask, SearchHit, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
-import { prKey } from '../../shared/api'
+import type { Answer, AppState, Changes, ChangeScope, Command, NewTask, RepeatedMessage, SearchHit, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
+import { prKey, REPEAT_MINUTES } from '../../shared/api'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
 import { describeWriteOp, parseRepoSlug, hasConflicts, mergePrs, summarizeChecks, writeOpArgs } from '../../shared/github'
 import type {
@@ -362,9 +362,10 @@ export class Engine {
       remote: REMOTE_OFF,
       stalled: [],
       queued: this.store.queued(),
+      repeated: this.store.repeated(),
       githubWrites: [],
     }
-    this.queueSeq = Math.max(0, ...Object.values(this.state.queued).flat().map((m) => m.id))
+    this.queueSeq = Math.max(0, ...[this.state.queued, this.state.repeated].flatMap((x) => Object.values(x).flat()).map((m) => m.id))
     if (recovered.length > 0) {
       const next = settings.resumeOnStart ? 'continuing them now' : 'resume them from Tasks'
       this.log('system', settings.resumeOnStart ? 'info' : 'warning', `${recovered.length} session(s) were interrupted when Craft Pilot last closed; ${next}`)
@@ -703,6 +704,7 @@ export class Engine {
     this.resumeLimited()
     this.schedule()
     this.checkLiveSessions()
+    this.sendRepeated()
     if (this.ticks % 2 === 0) void this.sampleResources()
     if (this.ticks % 30 === 0) this.autoRefreshGithub()
     if (this.ticks % 60 === 1) void this.sampleDisk()
@@ -870,6 +872,17 @@ export class Engine {
         return this.sendMessage(c.session, c.text)
       case 'sendQueuedNow':
         return this.sendQueuedNow(c.session, c.id)
+      case 'repeatMessage': {
+        const every = Math.round(Number(c.everyMinutes))
+        if (!this.session(c.session) || !String(c.text ?? '').trim() || !(every >= REPEAT_MINUTES.min && every <= REPEAT_MINUTES.max)) return
+        return this.setRepeated(c.session, [...(this.state.repeated[c.session] ?? []), { id: ++this.queueSeq, text: c.text, everyMinutes: every, next: now() + every * 60_000 }])
+      }
+      case 'removeRepeated':
+        return this.setRepeated(c.session, (this.state.repeated[c.session] ?? []).filter((m) => m.id !== c.id))
+      case 'renameSession': {
+        const title = String(c.title ?? '').trim().slice(0, 200)
+        return void (title && this.updateSession(c.id, (x) => (x.title = title)))
+      }
       case 'removeQueued':
         return this.setQueue(c.session, (this.state.queued[c.session] ?? []).filter((m) => m.id !== c.id))
       case 'stopSession':
@@ -1776,6 +1789,29 @@ export class Engine {
     this.setQueue(sid, queue.filter((m) => m !== msg))
     if (live) this.deliver(sid, live, msg.text)
     else this.sendMessage(sid, msg.text)
+  }
+
+  private setRepeated(sid: string, list: RepeatedMessage[]) {
+    if (list.length) this.state.repeated[sid] = list
+    else delete this.state.repeated[sid]
+    this.store.saveRepeated(this.state.repeated)
+    this.changed()
+  }
+
+  /** Sends the repeating messages that are due, each to a session that is free: one that works gets it when it is done. */
+  private sendRepeated() {
+    const t = now()
+    for (const [sid, list] of Object.entries(this.state.repeated)) {
+      if (!this.session(sid)) {
+        this.setRepeated(sid, [])
+        continue
+      }
+      const due = list.find((m) => m.next <= t)
+      if (!due || this.live.has(sid)) continue
+      // From now, not from when it was due: a session that was busy for hours does not get a backlog.
+      this.setRepeated(sid, list.map((m) => (m === due ? { ...m, next: t + m.everyMinutes * 60_000 } : m)))
+      this.sendMessage(sid, due.text)
+    }
   }
 
   private setQueue(sid: string, list: QueuedMessage[]) {

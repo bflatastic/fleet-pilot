@@ -139,6 +139,8 @@ export interface AppState {
   stalled: string[]
   /** Messages waiting for a busy session, per session id, oldest first. Kept across restarts. */
   queued: Record<string, QueuedMessage[]>
+  /** Messages that repeat, per session id. Kept across restarts. */
+  repeated: Record<string, RepeatedMessage[]>
   githubWrites: string[]
 }
 
@@ -206,6 +208,18 @@ export interface QueuedMessage {
   at: Millis
 }
 
+/** A message sent to a session again and again: a recurring check, say. */
+export interface RepeatedMessage {
+  id: number
+  text: string
+  everyMinutes: number
+  /** When it is due next. It is sent then, or as soon after as the session is free. */
+  next: Millis
+}
+
+/** How often a message may repeat: from every five minutes to once a week. */
+export const REPEAT_MINUTES = { min: 5, max: 7 * 24 * 60 }
+
 export const prKey = (repoId: Id, number: number) => `${repoId}:${number}`
 
 export interface NewTask {
@@ -252,6 +266,10 @@ export type Command =
   /** Deliver a queued message immediately; Claude folds it into the running turn. */
   | { type: 'sendQueuedNow'; session: string; id: number }
   | { type: 'removeQueued'; session: string; id: number }
+  /** From now on send `text` to the session every so often (the first time one interval from now). */
+  | { type: 'repeatMessage'; session: string; text: string; everyMinutes: number }
+  | { type: 'removeRepeated'; session: string; id: number }
+  | { type: 'renameSession'; id: string; title: string }
   | { type: 'stopSession'; id: string }
   /** Start a session of another agent in this session's folder, told what was said so far. A task goes with it. */
   | { type: 'handOff'; session: string; agent: AgentKind }

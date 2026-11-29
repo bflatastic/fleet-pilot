@@ -464,6 +464,48 @@ describe('attached images', () => {
   })
 })
 
+describe('repeating messages', () => {
+  it('sends a message to a session again when it is due, and stops when told', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-data-'))
+    const e = engine(dir)
+    e.command({ type: 'updateSettings', settings: { claudePath: FAKE, notifications: false, githubRefreshMinutes: 0 } })
+    e.start()
+    e.command({ type: 'startSession', repoId: null, title: 'Watch', prompt: 'first look', workflow: null, useWorktree: false })
+    await waitFor(e, 'first turn', (s) => s.sessions[0]?.status === 'ended')
+    const id = e.state.sessions[0].id
+    const said = (text: string) => e.transcript(id).filter((x) => x.kind === 'user' && x.text === text).length
+
+    e.command({ type: 'repeatMessage', session: id, text: 'check the pull requests', everyMinutes: 120 })
+    const [made] = e.state.repeated[id]
+    expect(made).toMatchObject({ text: 'check the pull requests', everyMinutes: 120 })
+    expect(made.next - Date.now()).toBeGreaterThan(119 * 60_000)
+    // Not sent before it is due.
+    await new Promise((r) => setTimeout(r, 1200))
+    expect(said('check the pull requests')).toBe(0)
+    // Due: it is sent on the next tick, and counted from then for the time after.
+    made.next = Date.now() - 1
+    await waitFor(e, 'the repeat', () => said('check the pull requests') === 1)
+    expect(e.state.repeated[id][0].next - Date.now()).toBeGreaterThan(119 * 60_000)
+    await waitFor(e, 'its turn', (s) => s.sessions[0].status === 'ended')
+
+    // What is asked for outside the limits is not taken, and it is kept across a restart.
+    e.command({ type: 'repeatMessage', session: id, text: 'too often', everyMinutes: 1 })
+    e.command({ type: 'repeatMessage', session: id, text: '  ', everyMinutes: 60 })
+    e.command({ type: 'repeatMessage', session: 'gone', text: 'nobody', everyMinutes: 60 })
+    expect(e.state.repeated[id]).toHaveLength(1)
+    e.stop()
+    engines.splice(0)
+    const again = engine(dir)
+    expect(again.state.repeated[id]).toMatchObject([{ text: 'check the pull requests', everyMinutes: 120 }])
+    again.command({ type: 'removeRepeated', session: id, id: again.state.repeated[id][0].id })
+    expect(again.state.repeated).toEqual({})
+
+    again.command({ type: 'renameSession', id, title: '  PR watch  ' })
+    again.command({ type: 'renameSession', id, title: '   ' })
+    expect(again.state.sessions[0].title).toBe('PR watch')
+  })
+})
+
 describe('session list', () => {
   it('pins and archives a session, and a new message brings an archived one back', async () => {
     const { e, repoId } = await setup({ requireApproval: false })

@@ -30,7 +30,7 @@ import type {
   TranscriptEntry,
   Workflow,
 } from '../../shared/model'
-import type { QueuedMessage } from '../../shared/api'
+import type { QueuedMessage, RepeatedMessage } from '../../shared/api'
 import { DEFAULT_SETTINGS, WORKFLOW_NEW_APP, WORKFLOW_PROJECT } from '../../shared/model'
 import { now } from './core'
 
@@ -624,6 +624,9 @@ export class Store {
   /** Messages queued for busy sessions, so closing the app doesn't lose them. */
   queued = () => this.kv<Record<string, QueuedMessage[]>>('queued', {})
   saveQueued = (x: Record<string, QueuedMessage[]>) => this.setKv('queued', x)
+  /** Messages that repeat, per session. */
+  repeated = () => this.kv<Record<string, RepeatedMessage[]>>('repeated', {})
+  saveRepeated = (x: Record<string, RepeatedMessage[]>) => this.setKv('repeated', x)
   saveSettings(x: Settings) {
     this.run("INSERT INTO kv(key, value) VALUES ('settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(x))
   }

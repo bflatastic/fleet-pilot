@@ -1,9 +1,9 @@
 // Claude Code sessions: live output, conversation history, tool activity and follow-ups.
 
-import { Archive, ArchiveRestore, ArrowRightLeft, ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Pencil, Pin, PinOff, Plus, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowRightLeft, ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Pencil, Pin, PinOff, Plus, Repeat, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
-import type { AppState, QueuedMessage } from '../../../shared/api'
+import type { AppState, QueuedMessage, RepeatedMessage } from '../../../shared/api'
 import { splitImages, withoutImages } from '../../../shared/attachments'
 import type { Session, TranscriptEntry } from '../../../shared/model'
 import { AGENT_LABEL, agentChoices, isLive } from '../../../shared/model'
@@ -208,6 +208,9 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
       >
         <Copy size={14} />
       </button>
+      <button className="btn btn-ghost btn-xs btn-square" title="Rename" aria-label="Rename" onClick={() => openDialog({ kind: 'renameSession', id: x.id, title: x.title })}>
+        <Pencil size={14} />
+      </button>
       {!x.archived && (
         <button className="btn btn-ghost btn-xs btn-square" title={x.pinned ? 'Unpin' : 'Pin to the top of the list'} aria-label={x.pinned ? 'Unpin' : 'Pin to the top of the list'} aria-pressed={x.pinned} onClick={() => send({ type: 'pinSession', id: x.id, on: !x.pinned })}>
           {x.pinned ? <PinOff size={14} /> : <Pin size={14} />}
@@ -316,7 +319,7 @@ function Conversation({ s, x, toolsOnly = false, dense = false }: { s: AppState;
         </div>
       )}
       <Transcript entries={entries} who={AGENT_LABEL[x.agent]} repo={s.repos.find((r) => r.id === x.repoId)?.github ?? null} toolsOnly={toolsOnly} dense={dense} working={x.status === 'working'} waitingOn={[...s.segments].reverse().find((g) => g.sessionId === x.id && g.end == null)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
-      <Composer x={x} queued={s.queued[x.id] ?? []} dense={dense} entries={entries} />
+      <Composer x={x} queued={s.queued[x.id] ?? []} repeated={s.repeated[x.id] ?? NONE} dense={dense} entries={entries} />
     </>
   )
 }
@@ -556,8 +559,13 @@ function Entry({ e, repo, who, found = false, opens = false, took = null }: { e:
 }
 
 /** While Claude is busy, messages queue (sent when the turn ends); "Send now" steers the running turn. */
+/** How often a message can repeat, in minutes, and how that reads. */
+const REPEATS = [30, 60, 120, 360, 720, 1440]
+const span = (minutes: number) => (minutes < 60 ? `${minutes} minutes` : minutes === 60 ? 'hour' : `${minutes / 60} hours`)
+const NONE: RepeatedMessage[] = []
+
 /** `entries`: the conversation, for recalling an earlier prompt with the arrow keys. */
-function Composer({ x, queued, dense, entries }: { x: Session; queued: QueuedMessage[]; dense: boolean; entries: TranscriptEntry[] | null }) {
+function Composer({ x, queued, repeated, dense, entries }: { x: Session; queued: QueuedMessage[]; repeated: RepeatedMessage[]; dense: boolean; entries: TranscriptEntry[] | null }) {
   const [text, setText] = useState('')
   // Which earlier prompt is in the box (counted from the oldest), while the arrow keys walk through them.
   const [recalled, setRecalled] = useState<number | null>(null)
@@ -573,11 +581,13 @@ function Composer({ x, queued, dense, entries }: { x: Session; queued: QueuedMes
   const busy = isLive(x.status)
   const who = AGENT_LABEL[x.agent]
   const ready = text.trim() !== '' || images.images.length > 0
-  const submit = async () => {
+  /** `every`: also send it again every that many minutes from now on. */
+  const submit = async (every = 0) => {
     if (!ready) return
     const message = await images.attachTo(text)
     if (message == null) return
     send({ type: 'sendMessage', session: x.id, text: message })
+    if (every) send({ type: 'repeatMessage', session: x.id, text: message, everyMinutes: every })
     setText('')
   }
   return (
@@ -614,6 +624,20 @@ function Composer({ x, queued, dense, entries }: { x: Session; queued: QueuedMes
           })}
         </div>
       )}
+      {repeated.length > 0 && (
+        <div className="mb-2 space-y-1 border-b hairline pb-2">
+          {repeated.map((m) => (
+            <div key={m.id} className="flex items-center gap-2 rounded-md bg-base-content/4 py-1 pr-1 pl-2.5 text-sm">
+              <Repeat size={13} className="faint shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1 truncate" title={m.text}>{withoutImages(m.text)}</span>
+              <span className="faint shrink-0 text-xs tabular-nums">every {span(m.everyMinutes)} · next {clockSecs(m.next).slice(0, 5)}</span>
+              <button className="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Stop repeating" title="Stop repeating" onClick={() => send({ type: 'removeRepeated', session: x.id, id: m.id })}>
+                <X size={13} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       <PickedImages images={images} className="px-1 pt-1 pb-2" />
       {/* In a pane the box is one line that grows with what is typed, with the buttons beside it. */}
       <div className={dense ? 'flex items-end gap-1' : ''}>
@@ -640,12 +664,33 @@ function Composer({ x, queued, dense, entries }: { x: Session; queued: QueuedMes
         />
         <div className={`flex shrink-0 items-center gap-1 ${dense ? '' : 'pr-1'}`}>
           <AttachButton images={images} />
+          <div className="dropdown dropdown-top">
+            <button type="button" tabIndex={0} className="btn btn-ghost btn-sm btn-square shrink-0" disabled={!ready} title="Send now, and again on a schedule" aria-label="Send now, and again on a schedule">
+              <Repeat size={15} />
+            </button>
+            <ul tabIndex={0} className="dropdown-content menu menu-sm z-10 w-56 rounded-box border hairline bg-base-100 p-1 shadow-xl">
+              <li className="menu-title text-xs">Send now, then again every</li>
+              {REPEATS.map((minutes) => (
+                <li key={minutes}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void submit(minutes)
+                      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+                    }}
+                  >
+                    {span(minutes)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
           {!dense && (
             <span className="faint mr-auto text-xs max-md:invisible">
               <Kbd>Ctrl Enter</Kbd> to {busy ? 'queue' : 'send'}
             </span>
           )}
-          <button className={`btn btn-primary btn-sm ${dense ? 'btn-square' : ''}`} disabled={!ready} title={`${busy ? 'Queue' : 'Send'} (Ctrl Enter)`} onClick={submit}>
+          <button className={`btn btn-primary btn-sm ${dense ? 'btn-square' : ''}`} disabled={!ready} title={`${busy ? 'Queue' : 'Send'} (Ctrl Enter)`} onClick={() => void submit()}>
             {busy ? <Clock size={14} /> : <Send size={14} />} {!dense && (busy ? 'Queue' : 'Send')}
           </button>
         </div>
