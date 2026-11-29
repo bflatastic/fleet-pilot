@@ -49,6 +49,13 @@ export function bytes(b: number): string {
   return b >= gb ? `${(b / gb).toFixed(1)} GB` : `${Math.round(b / 1024 ** 2)} MB`
 }
 
+/**
+ * What sessions cost, optionally only those started since `since` or belonging to one task. A
+ * session's cost counts where it started, also when it was continued later.
+ */
+export const spend = (sessions: { costUsd: number; startedAt: number; taskId: number | null }[], since = 0, taskId?: number) =>
+  sessions.reduce((sum, x) => (x.startedAt >= since && (taskId == null || x.taskId === taskId) ? sum + x.costUsd : sum), 0)
+
 export const money = (usd: number) => (usd > 0 && usd < 0.01 ? '<$0.01' : `$${usd.toFixed(2)}`)
 
 export function tokens(n: number): string {

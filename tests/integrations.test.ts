@@ -13,6 +13,7 @@ import { allowPrefixes, commandParts, isRulePrefix } from '../src/shared/command
 import { mergePrs, parseRepoSlug, type PullRequest } from '../src/shared/github'
 import { parseInline, parseMarkdown } from '../src/shared/markdown'
 import { interrupts } from '../src/shared/model'
+import { spend } from '../src/renderer/src/lib/format'
 import { isTransient } from '../src/main/engine/github'
 import { tempRepo } from './helpers'
 
@@ -254,5 +255,15 @@ describe('markdown', () => {
   it('copes with a message cut off inside a code block', () => {
     expect(parseMarkdown('Run:\n```\nnpm test')).toEqual([{ t: 'p', inline: ['Run:'] }, { t: 'code', lang: '', text: 'npm test' }])
     expect(parseMarkdown('')).toEqual([])
+  })
+})
+
+describe('spend', () => {
+  it('adds up sessions by start time and by task', () => {
+    const sessions = [{ costUsd: 1.5, startedAt: 100, taskId: 1 }, { costUsd: 2, startedAt: 200, taskId: 1 }, { costUsd: 4, startedAt: 300, taskId: null }]
+    expect(spend(sessions)).toBe(7.5)
+    expect(spend(sessions, 200)).toBe(6)
+    expect(spend(sessions, 0, 1)).toBe(3.5)
+    expect(spend(sessions, 0, 9)).toBe(0)
   })
 })

@@ -9,7 +9,7 @@ import { isLive } from '../../../shared/model'
 import { QuestionCard } from './Inbox'
 import { Markdown } from '../components/Markdown'
 import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Prose, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
-import { bytes, clockSecs, duration, money, shortModel, startOfToday, tokens } from '../lib/format'
+import { bytes, clockSecs, duration, money, shortModel, spend, startOfToday, tokens } from '../lib/format'
 import { closeDetail, openDialog, openRule, openTask, send, toast, ui, useUi, type SessionsView } from '../lib/store'
 import { SessionTimeline } from './Timeline'
 
@@ -24,7 +24,7 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
   const [liveOnly, setLiveOnly] = useState(false)
   const [search, setSearch] = useState('')
   const live = s.sessions.filter((x) => isLive(x.status)).length
-  const spend = s.sessions.filter((x) => x.startedAt >= startOfToday()).reduce((a, x) => a + x.costUsd, 0)
+  const spentToday = spend(s.sessions, startOfToday())
   const session = s.sessions.find((x) => x.id === selected)
   const q = search.toLowerCase()
   const list = s.sessions
@@ -35,7 +35,7 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
     <>
       <PageHeader
         title="Sessions"
-        subtitle={`${live} running · ${money(spend)} spent today`}
+        subtitle={`${live} running · ${money(spentToday)} spent today`}
         actions={
           <>
             {viewToggle}
