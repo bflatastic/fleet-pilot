@@ -172,7 +172,7 @@ export function SettingsPage({ s }: { s: AppState }) {
           </Group>
 
           <Group title="Tasks & pull requests">
-            <SettingRow title="Pull request merges" description="Whether agents may run `gh pr merge`. Every agent merge is logged and notified; pushes to the default branch stay blocked either way.">
+            <SettingRow title="Pull request merges" description="Whether agents may run `gh pr merge`. When they merge on their own they may also close a pull request (say, one that another PR carried). Every agent merge is logged and notified; pushes to the default branch stay blocked either way.">
               <select className="select select-sm w-72" aria-label="Pull request merges" value={v.mergePolicy} onChange={(e) => save({ mergePolicy: e.target.value as MergePolicy })}>
                 {(Object.keys(MERGE_POLICY_LABEL) as MergePolicy[]).map((k) => <option key={k} value={k}>{MERGE_POLICY_LABEL[k]}</option>)}
               </select>

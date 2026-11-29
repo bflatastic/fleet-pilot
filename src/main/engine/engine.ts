@@ -110,8 +110,9 @@ export function gitGuard(merge: MergePolicy, auto = false): string {
   const deny = [...both(GUARD_DENY), ...exact(PUSH_DENY)]
   const ask = [...both(auto ? GUARD_ASK_PUSH : [...GUARD_ASK_PUSH, ...GUARD_ASK_LOCAL]), ...exact(PUSH_ASK)]
   const allow = exact(PUSH_ALLOW)
-  // An explicit rule, or auto mode's classifier blocks merges into a shared repository.
-  if (merge === 'allow') allow.push(...both(['gh pr merge']))
+  // Explicit rules, or auto mode's classifier blocks merging into a shared repository, and closing
+  // a pull request that another one carried.
+  if (merge === 'allow') allow.push(...both(['gh pr merge', 'gh pr close']))
   if (merge === 'ask') ask.push(...both(['gh pr merge']))
   if (merge === 'deny') deny.push(...both(['gh pr merge']))
   return JSON.stringify({ permissions: { allow, deny, ask } })

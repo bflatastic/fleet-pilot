@@ -83,7 +83,8 @@ Every session gets a `--settings` file:
   scratch worktree stopped the agent until someone answered. In auto mode Claude Code's classifier
   reviews these instead (it checks for uncommitted work before commands that would discard it).
 - **merge policy** (Settings → Pull request merges) for `gh pr merge`:
-  - *Allow* (the default): agents land their own PRs. This is an explicit allow rule, because
+  - *Allow* (the default): agents land their own PRs, and may close one (`gh pr close`) that
+    another PR carried. This is an explicit allow rule, because
     without one auto mode's classifier blocks merges into a shared repository. Verified against the
     CLI: the rule covers `gh pr merge … | tail` and `cd x && gh pr merge …`, but not a command
     that contains `$(…)`, which the classifier still reviews;
