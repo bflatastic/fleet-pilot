@@ -14,6 +14,7 @@ import { treeStat, type ProcInfo } from '../src/main/engine/monitor'
 import { Store } from '../src/main/engine/store'
 import { allowPrefixes, commandParts, isRulePrefix } from '../src/shared/commands'
 import { mergePrs, parseRepoSlug, type PullRequest } from '../src/shared/github'
+import { imageMime, isAttachment, splitImages, withImages, withoutImages } from '../src/shared/attachments'
 import { parseInline, parseMarkdown } from '../src/shared/markdown'
 import { interrupts, isLimited, planLabel, usageLevel, usageWindows } from '../src/shared/model'
 import { closeOnePane, openInNewPane, sessionPanes, showInPane } from '../src/shared/panes'
@@ -422,6 +423,25 @@ describe('store', () => {
   })
 })
 
+describe('attached images', () => {
+  const [a, b] = [`${'0a'.repeat(16)}.png`, `${'f1'.repeat(16)}.jpg`]
+  it('names images after the text and reads them back', () => {
+    const message = withImages(' compare these ', [a, b])
+    expect(message).toBe(`compare these\n\n![image](attachment:${a})\n![image](attachment:${b})`)
+    expect(splitImages(message)).toEqual({ text: 'compare these\n\n[Image #1]\n[Image #2]', images: [a, b] })
+    expect(withoutImages(message)).toBe('compare these')
+    expect(withImages('', [a])).toBe(`![image](attachment:${a})`)
+    // Without images a message is left exactly as it is.
+    expect(withImages('plain', [])).toBe('plain')
+    expect(splitImages('  spaced  ')).toEqual({ text: '  spaced  ', images: [] })
+  })
+  it('knows a stored image by its name', () => {
+    expect([a, b].map(isAttachment)).toEqual([true, true])
+    expect(['../x.png', 'x.png', `${a}/../y`, `${'0a'.repeat(16)}.svg`].map(isAttachment)).toEqual([false, false, false, false])
+    expect([a, b].map(imageMime)).toEqual(['image/png', 'image/jpeg'])
+  })
+})
+
 describe('markdown', () => {
   it('reads inline formatting and leaves the rest as text', () => {
     expect(parseInline('**Still to do:** close #2129 (`gh pr close 2129`), see https://example.com/pr/1.')).toEqual([
@@ -436,6 +456,10 @@ describe('markdown', () => {
     // Not formatting: arithmetic, snake_case, a lone star, code with stars inside, and a script link.
     for (const plain of ['2 * 3 * 4', 'snake_case_name and __init__', 'a * b', '[x](javascript:alert(1))']) expect(parseInline(plain)).toEqual([plain])
     expect(parseInline('`**not bold**`')).toEqual([{ t: 'code', text: '**not bold**' }])
+    // An attached image is the only image shown; one from anywhere else stays text.
+    const name = `${'ab'.repeat(16)}.png`
+    expect(parseInline(`see ![image](attachment:${name})`)).toEqual(['see ', { t: 'image', name }])
+    for (const plain of ['![x](attachment:../secret.png)', '![x](file:///C:/secret.png)']) expect(parseInline(plain)).toEqual([plain])
   })
   it('links issue and pull request references when it knows the repository', () => {
     const issues = 'https://github.com/acme/editor/issues/'

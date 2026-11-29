@@ -10,6 +10,7 @@ import { AGENT_LABEL, agentChoices, isTerminal } from '../../../shared/model'
 import { agoIso, priorityLabel } from '../lib/format'
 import { closeDialog, go, send, useUi, type Dialog, type RepoSource } from '../lib/store'
 import { REMOTE } from '../lib/web-api'
+import { ImageTray, useImages } from './Attachments'
 import { Badge, Banner, Chip, Kbd, SearchInput, Segmented, Spinner, Toggle } from './ui'
 
 function Modal({ title, children, footer, width = 'w-[560px]' }: { title: string; children: ReactNode; footer: ReactNode; width?: string }) {
@@ -118,10 +119,13 @@ function NewTask({ s, repoId, ...preset }: { s: AppState; repoId?: Id | null; wo
   const [priority, setPriority] = useState(1)
   const [approved, setApproved] = useState(false)
   const [dependsOn, setDependsOn] = useState<Id[]>([])
+  const images = useImages()
   const valid = title.trim() && repo != null
-  const submit = () => {
+  const submit = async () => {
     if (!valid) return
-    send({ type: 'createTask', task: { title, description, repoId: repo, workflow, priority, source: 'manual', sourceNumber: null, sourceUrl: null, approved, dependsOn, agent } })
+    const instructions = await images.attachTo(description)
+    if (instructions == null) return
+    send({ type: 'createTask', task: { title, description: instructions, repoId: repo, workflow, priority, source: 'manual', sourceNumber: null, sourceUrl: null, approved, dependsOn, agent } })
     closeDialog()
   }
   const candidates = s.tasks.filter((t) => !isTerminal(t.status)).slice(-12)
@@ -143,7 +147,8 @@ function NewTask({ s, repoId, ...preset }: { s: AppState; repoId?: Id | null; wo
       </div>
       <AgentField s={s} value={agent} onChange={setAgent} />
       <Field label="Instructions">
-        <textarea className="textarea textarea-sm h-36 w-full" placeholder="Context, acceptance criteria, links… (Markdown)" value={description} onChange={(e) => setDescription(e.target.value)} />
+        <textarea className="textarea textarea-sm h-36 w-full" placeholder="Context, acceptance criteria, links… (Markdown)" value={description} onChange={(e) => setDescription(e.target.value)} {...images.box} />
+        <ImageTray images={images} />
       </Field>
       {candidates.length > 0 && (
         <Field label="Runs after">
@@ -174,13 +179,17 @@ function NewSession({ s, repoId }: { s: AppState; repoId?: Id | null }) {
   const [workflow, setWorkflow] = useState<string | null>(null)
   const [useWorktree, setUseWorktree] = useState(true)
   const [agent, setAgent] = useState(s.settings.agent)
-  const submit = () => {
-    if (!prompt.trim()) return
-    send({ type: 'startSession', repoId: repo, title, prompt, workflow, useWorktree, agent })
+  const images = useImages()
+  const ready = prompt.trim() !== '' || images.images.length > 0
+  const submit = async () => {
+    if (!ready) return
+    const first = await images.attachTo(prompt)
+    if (first == null) return
+    send({ type: 'startSession', repoId: repo, title, prompt: first, workflow, useWorktree, agent })
     closeDialog()
   }
   return (
-    <Modal title="New session" footer={<Footer confirm="Start session" disabled={!prompt.trim()} onConfirm={submit} />}>
+    <Modal title="New session" footer={<Footer confirm="Start session" disabled={!ready} onConfirm={submit} />}>
       <div className="grid gap-3 md:grid-cols-2">
         <Field label="Repository">
           <RepoSelect s={s} value={repo} onChange={setRepo} none="No repository (home folder)" />
@@ -201,7 +210,9 @@ function NewSession({ s, repoId }: { s: AppState; repoId?: Id | null }) {
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && e.ctrlKey && submit()}
+          {...images.box}
         />
+        <ImageTray images={images} />
       </Field>
       {repo != null && (
         <div>
@@ -256,9 +267,12 @@ function AddRepo({ s, projectId, ...preset }: { s: AppState; projectId: Id | nul
   const [source, setSource] = useState<RepoSource>(preset.source ?? 'github')
   const [app, setApp] = useState({ name: '', description: '', github: s.env.gh?.ok === true })
   const appReady = /[a-z0-9]/i.test(app.name) && app.description.trim().length > 0
-  const createApp = () => {
+  const images = useImages()
+  const createApp = async () => {
     if (!appReady) return
-    send({ type: 'createApp', ...app, projectId })
+    const description = await images.attachTo(app.description)
+    if (description == null) return
+    send({ type: 'createApp', ...app, description, projectId })
     go('repos')
     closeDialog()
   }
@@ -348,18 +362,20 @@ function AddRepo({ s, projectId, ...preset }: { s: AppState; projectId: Id | nul
       {/* Choosing a folder needs the computer's own file dialog. */}
       <Segmented value={source} onChange={setSource} options={[['github', 'From GitHub'], ...(REMOTE ? [] : ([['local', 'Local folder']] as [RepoSource, string][])), ['new', 'New app']]} />
       {source === 'new' ? (
-        <div className="flex h-[372px] flex-col gap-4">
+        <div className="flex h-[420px] flex-col gap-4">
           <Field label="Name" hint="Also the folder and repository name, in lower case with dashes.">
             <input autoFocus className="input input-sm w-full" placeholder="Recipe Box" value={app.name} onChange={(e) => setApp({ ...app, name: e.target.value })} />
           </Field>
           <Field label="What should it be?">
             <textarea
-              className="textarea textarea-sm h-40 w-full"
+              className="textarea textarea-sm h-36 w-full"
               placeholder="What the app does, who it is for, the platform or stack if you care, and what the first version must be able to do. (Markdown)"
               value={app.description}
               onChange={(e) => setApp({ ...app, description: e.target.value })}
               onKeyDown={(e) => e.key === 'Enter' && e.ctrlKey && createApp()}
+              {...images.box}
             />
+            <ImageTray images={images} />
           </Field>
           <div>
             <label className="flex cursor-pointer items-center gap-3 text-sm">
@@ -373,14 +389,14 @@ function AddRepo({ s, projectId, ...preset }: { s: AppState; projectId: Id | nul
           </div>
         </div>
       ) : source === 'local' ? (
-        <div className="flex h-[372px] flex-col items-center justify-center gap-4 text-center">
+        <div className="flex h-[420px] flex-col items-center justify-center gap-4 text-center">
           <p className="muted max-w-sm text-sm">Use a Git checkout that is already on this computer. Nothing is copied or moved; agents work in separate worktrees beside it.</p>
           <button className="btn btn-primary btn-sm" autoFocus onClick={() => void useFolder()}>
             <FolderOpen size={15} /> Choose folder…
           </button>
         </div>
       ) : (
-        <div className="flex h-[372px] flex-col gap-3">
+        <div className="flex h-[420px] flex-col gap-3">
           <div
             onKeyDown={(e) => {
               if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

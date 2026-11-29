@@ -11,6 +11,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 
 import type { AppState, Command } from '../shared/api'
+import { MAX_IMAGE_BYTES, imageMime, type NewImage } from '../shared/attachments'
 import type { RemoteRepo } from '../shared/github'
 import type { TranscriptEntry } from '../shared/model'
 
@@ -20,6 +21,9 @@ export interface RemoteHost {
   command(c: Command): void
   transcript(sessionId: string): TranscriptEntry[]
   githubRepos(): Promise<RemoteRepo[]>
+  /** Stores an attached image and returns its name; `attachment` is where a stored one is kept. */
+  attach(image: NewImage): string
+  attachment(name: string): string | null
   /** Phone notifications: the key to subscribe with, and adding or forgetting a subscription. */
   pushKey(): string
   pushSubscribe(subscription: unknown, on?: boolean): void
@@ -36,6 +40,8 @@ const TYPES: Record<string, string> = {
   '.webmanifest': 'application/manifest+json',
 }
 const MAX_BODY = 1_000_000
+// An image travels as base64 in JSON: a third larger than its bytes.
+const MAX_IMAGE_BODY = Math.ceil(MAX_IMAGE_BYTES * 1.4)
 
 /**
  * Only our own page may talk to the server. The address must be this computer or its tailnet name
@@ -144,11 +150,11 @@ export function createRemote(host: RemoteHost, dir: string) {
   const text = (req: http.IncomingMessage, res: http.ServerResponse, status: number, body: string) => reply(req, res, status, 'text/plain; charset=utf-8', body)
   const json = (req: http.IncomingMessage, res: http.ServerResponse, value: unknown) => reply(req, res, 200, TYPES['.json'], JSON.stringify(value))
 
-  async function body(req: http.IncomingMessage) {
+  async function body(req: http.IncomingMessage, max = MAX_BODY) {
     const chunks: Buffer[] = []
     let size = 0
     for await (const c of req as AsyncIterable<Buffer>) {
-      if ((size += c.length) > MAX_BODY) throw new Error('Request too large')
+      if ((size += c.length) > max) throw new Error('Request too large')
       chunks.push(c)
     }
     return Buffer.concat(chunks).toString('utf8')
@@ -178,6 +184,7 @@ export function createRemote(host: RemoteHost, dir: string) {
       host.command(cmd)
       return void res.writeHead(204).end()
     }
+    if (method === 'POST' && url.pathname === '/api/attach') return json(req, res, { name: host.attach(JSON.parse(await body(req, MAX_IMAGE_BODY)) as NewImage) })
     if (method === 'POST' && url.pathname === '/api/push') {
       const { subscription, on } = JSON.parse(await body(req)) as { subscription?: unknown; on?: boolean }
       host.pushSubscribe(subscription, on !== false)
@@ -188,6 +195,13 @@ export function createRemote(host: RemoteHost, dir: string) {
     if (url.pathname === '/events') return events(req, res)
     if (url.pathname === '/api/transcript') return json(req, res, host.transcript(url.searchParams.get('id') ?? ''))
     if (url.pathname === '/api/githubRepos') return json(req, res, await host.githubRepos())
+    if (url.pathname.startsWith('/attachments/')) {
+      const name = url.pathname.slice('/attachments/'.length)
+      const stored = host.attachment(name)
+      const image = stored ? await fs.readFile(stored).catch(() => null) : null
+      // A stored image never changes, so the phone keeps it.
+      return image ? reply(req, res, 200, imageMime(name), image, { 'cache-control': 'private, max-age=31536000, immutable' }) : text(req, res, 404, 'Not found')
+    }
 
     const file = path.resolve(root, `.${decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname)}`)
     const type = TYPES[path.extname(file)]

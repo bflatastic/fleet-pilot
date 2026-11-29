@@ -4,10 +4,12 @@ import { ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, Folder
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState, QueuedMessage } from '../../../shared/api'
+import { splitImages } from '../../../shared/attachments'
 import type { Session, TranscriptEntry } from '../../../shared/model'
 import { AGENT_LABEL, isLive } from '../../../shared/model'
 import { MAX_PANES, sessionPanes } from '../../../shared/panes'
 import { QuestionCard } from './Inbox'
+import { AttachButton, AttachedImage, PickedImages, useImages } from '../components/Attachments'
 import { Markdown } from '../components/Markdown'
 import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Prose, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
 import { bytes, clockSecs, duration, money, shortModel, spend, startOfToday, tokens, used } from '../lib/format'
@@ -392,16 +394,25 @@ function ToolGroup({ entries, active }: { entries: TranscriptEntry[]; active: bo
 /** `who` names the agent on its messages; tool entries don't show it. */
 function Entry({ e, repo, who }: { e: TranscriptEntry; repo?: string | null; who?: string }) {
   switch (e.kind) {
-    case 'user':
+    case 'user': {
+      const { text, images } = splitImages(e.text, () => '')
       return (
         <div className="rounded-box border border-primary/25 bg-primary/8 p-3">
           <div className="mb-1 flex items-center gap-2 text-xs">
             <span className="font-semibold text-primary">You</span>
             <span className="faint">{clockSecs(e.at)}</span>
           </div>
-          <Prose>{e.text.slice(0, 4000)}</Prose>
+          {text && <Prose>{text.slice(0, 4000)}</Prose>}
+          {images.length > 0 && (
+            <div className={`flex flex-wrap gap-2 ${text ? 'mt-2' : ''}`}>
+              {images.map((name) => (
+                <AttachedImage key={name} name={name} />
+              ))}
+            </div>
+          )}
         </div>
       )
+    }
     case 'assistant':
       return (
         <div className="py-1">
@@ -445,11 +456,15 @@ function Entry({ e, repo, who }: { e: TranscriptEntry; repo?: string | null; who
 /** While Claude is busy, messages queue (sent when the turn ends); "Send now" steers the running turn. */
 function Composer({ x, queued, dense }: { x: Session; queued: QueuedMessage[]; dense: boolean }) {
   const [text, setText] = useState('')
+  const images = useImages()
   const busy = isLive(x.status)
   const who = AGENT_LABEL[x.agent]
-  const submit = () => {
-    if (!text.trim()) return
-    send({ type: 'sendMessage', session: x.id, text: text.trim() })
+  const ready = text.trim() !== '' || images.images.length > 0
+  const submit = async () => {
+    if (!ready) return
+    const message = await images.attachTo(text)
+    if (message == null) return
+    send({ type: 'sendMessage', session: x.id, text: message })
     setText('')
   }
   return (
@@ -457,10 +472,13 @@ function Composer({ x, queued, dense }: { x: Session; queued: QueuedMessage[]; d
       {queued.length > 0 && (
         <div className="mb-2 space-y-1 border-b hairline pb-2">
           <div className="faint px-1 text-xs">Queued · sent when {who} finishes this turn</div>
-          {queued.map((m) => (
+          {queued.map((m) => {
+            const { text: words, images: attached } = splitImages(m.text, () => '')
+            return (
             <div key={m.id} className="flex items-center gap-2 rounded-md bg-base-content/4 py-1 pr-1 pl-2.5 text-sm">
               <Clock size={13} className="faint shrink-0" aria-hidden />
-              <span className="min-w-0 flex-1 truncate" title={m.text}>{m.text}</span>
+              <span className="min-w-0 flex-1 truncate" title={words}>{words}</span>
+              {attached.length > 0 && <span className="faint shrink-0 text-xs">{attached.length === 1 ? '1 image' : `${attached.length} images`}</span>}
               <button className="btn btn-ghost btn-xs shrink-0" title={`Send to ${who} now; it picks the message up at its next step`} onClick={() => send({ type: 'sendQueuedNow', session: x.id, id: m.id })}>
                 <Send size={12} /> Send now
               </button>
@@ -468,12 +486,15 @@ function Composer({ x, queued, dense }: { x: Session; queued: QueuedMessage[]; d
                 <X size={13} />
               </button>
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
-      {/* In a pane the box is one line that grows with what is typed, with the button beside it. */}
+      <PickedImages images={images} className="px-1 pt-1 pb-2" />
+      {/* In a pane the box is one line that grows with what is typed, with the buttons beside it. */}
       <div className={dense ? 'flex items-end gap-1' : ''}>
         <textarea
+          {...images.box}
           className={`min-w-0 resize-none bg-transparent px-2 py-1 text-sm outline-none placeholder:text-faint ${dense ? 'max-h-32 flex-1 [field-sizing:content]' : 'w-full'}`}
           rows={dense ? 1 : 3}
           aria-label={`Message to ${x.title}`}
@@ -483,17 +504,18 @@ function Composer({ x, queued, dense }: { x: Session; queued: QueuedMessage[]; d
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
               e.preventDefault()
-              submit()
+              void submit()
             }
           }}
         />
-        <div className={dense ? 'shrink-0' : 'flex items-center justify-between px-1'}>
+        <div className={`flex shrink-0 items-center gap-1 ${dense ? '' : 'pr-1'}`}>
+          <AttachButton images={images} />
           {!dense && (
-            <span className="faint text-xs max-md:invisible">
+            <span className="faint mr-auto text-xs max-md:invisible">
               <Kbd>Ctrl Enter</Kbd> to {busy ? 'queue' : 'send'}
             </span>
           )}
-          <button className={`btn btn-primary btn-sm ${dense ? 'btn-square' : ''}`} disabled={!text.trim()} title={`${busy ? 'Queue' : 'Send'} (Ctrl Enter)`} onClick={submit}>
+          <button className={`btn btn-primary btn-sm ${dense ? 'btn-square' : ''}`} disabled={!ready} title={`${busy ? 'Queue' : 'Send'} (Ctrl Enter)`} onClick={submit}>
             {busy ? <Clock size={14} /> : <Send size={14} />} {!dense && (busy ? 'Queue' : 'Send')}
           </button>
         </div>

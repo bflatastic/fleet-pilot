@@ -1,7 +1,7 @@
 // Codex CLI integration: `codex app-server` (JSON-RPC over stdio), translated into the events the
 // engine already handles for Claude Code (see claude.ts). See docs/CODEX_INTEGRATION.md.
 
-import { num, str, type Agent, type Block, type ChildOptions, type J, type ProcessEvent, type ToolResult } from './claude'
+import { num, str, type Agent, type Block, type ChildOptions, type ImageFile, type J, type ProcessEvent, type ToolResult } from './claude'
 import { RpcChild } from './rpc'
 
 export interface CodexConfig extends ChildOptions {
@@ -16,7 +16,7 @@ const USER_INPUT = 'item/tool/requestUserInput'
 /** Streamed text nobody reads here; each finished item arrives whole. Command output stays on as a sign of life. */
 const NOT_NEEDED = ['item/agentMessage/delta', 'item/plan/delta', 'item/reasoning/summaryTextDelta', 'item/reasoning/textDelta']
 
-const textInput = (text: string) => [{ type: 'text', text, text_elements: [] }]
+const textInput = (text: string, images: ImageFile[] = []) => [{ type: 'text', text, text_elements: [] }, ...images.map((i) => ({ type: 'localImage', path: i.path }))]
 /** Told to a new thread, so Codex doesn't try each such command sandboxed first and fail. */
 const SANDBOX_NOTE =
   "Your sandbox cannot write to git's own folder (the index and commits live there) or reach the network. For git commands that change the repository (add, commit, push) and for gh commands, request approval straight away instead of trying them sandboxed first: Craft Pilot approves the routine ones by itself."
@@ -97,7 +97,7 @@ export class CodexProcess extends RpcChild<Ask> implements Agent {
   private turn: string | null = null
   /** A turn/start or turn/steer is on its way; later messages wait so they stay in order. */
   private sending = false
-  private outbox: string[] = []
+  private outbox: { text: string; images?: ImageFile[] }[] = []
   /** Running tool calls: an approval request names the item it is about. */
   private started = new Map<string, Extract<Block, { type: 'tool_use' }>>()
   private lastText: string | null = null
@@ -222,8 +222,8 @@ export class CodexProcess extends RpcChild<Ask> implements Agent {
   private flush() {
     const threadId = this.thread
     if (this.sending || !threadId || !this.outbox.length) return
-    const text = this.outbox.shift()!
-    const input = textInput(text)
+    const message = this.outbox.shift()!
+    const input = textInput(message.text, message.images)
     this.sending = true
     if (this.turn) {
       this.call('turn/steer', { threadId, input, expectedTurnId: this.turn }, (_r, error) => {
@@ -231,7 +231,7 @@ export class CodexProcess extends RpcChild<Ask> implements Agent {
         if (error) {
           // The turn ended in the meantime: the message starts the next one.
           this.turn = null
-          this.outbox.unshift(text)
+          this.outbox.unshift(message)
         } else this.msg({ kind: 'user_replay' })
         this.flush()
       })
@@ -246,8 +246,8 @@ export class CodexProcess extends RpcChild<Ask> implements Agent {
     }
   }
 
-  user(text: string) {
-    this.outbox.push(text)
+  user(text: string, images?: ImageFile[]) {
+    this.outbox.push({ text, images })
     this.flush()
   }
 

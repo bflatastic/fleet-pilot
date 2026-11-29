@@ -58,6 +58,12 @@ function webApi(): Api {
     onState: (cb) => listen<Partial<AppState>>('state', (part) => cb((state = { ...state, ...part }))),
     transcript: (id) => get(`/api/transcript?id=${encodeURIComponent(id)}`),
     onTranscript: (cb) => listen('transcript', cb),
+    attach: async (image) => {
+      const r = await fetch('/api/attach', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(image) })
+      if (!r.ok) throw new Error(await r.text())
+      return ((await r.json()) as { name: string }).name
+    },
+    attachmentUrl: (name) => `/attachments/${name}`,
     githubRepos: () => get('/api/githubRepos'),
     // Folders and files live on the computer; the UI hides what needs them when REMOTE.
     pickFolder: async () => null,

@@ -155,8 +155,22 @@ export function parseLine(line: string): Incoming {
   }
 }
 
+/** An image that goes with a message: a file Craft Pilot keeps (see shared/attachments.ts). */
+export interface ImageFile {
+  path: string
+  mime: string
+}
+export const base64 = (file: string) => fs.readFileSync(file).toString('base64')
+
 const line = (v: unknown) => JSON.stringify(v)
-export const userMessage = (text: string) => line({ type: 'user', message: { role: 'user', content: text } })
+export const userMessage = (text: string, images: ImageFile[] = []) =>
+  line({
+    type: 'user',
+    message: {
+      role: 'user',
+      content: images.length ? [...images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: base64(i.path) } })), { type: 'text', text }] : text,
+    },
+  })
 export const initialize = (id: string) => line({ type: 'control_request', request_id: id, request: { subtype: 'initialize' } })
 export const interrupt = (id: string) => line({ type: 'control_request', request_id: id, request: { subtype: 'interrupt' } })
 export const allow = (id: string, updatedInput: unknown) =>
@@ -253,7 +267,7 @@ export interface Agent {
   readonly failedToStart: boolean
   readonly stdinIsOpen: boolean
   /** A message from the developer: starts a turn, or joins the one that is running. */
-  user(text: string): void
+  user(text: string, images?: ImageFile[]): void
   /** Stops the running turn. */
   interrupt(): void
   /** Answers to a `permission` request, by its `requestId`. */
@@ -367,8 +381,8 @@ export class ClaudeProcess extends AgentChild implements Agent {
     }
   }
 
-  user(text: string) {
-    this.send(userMessage(text))
+  user(text: string, images?: ImageFile[]) {
+    this.send(userMessage(text, images))
   }
   interrupt() {
     this.send(interrupt('stop'))

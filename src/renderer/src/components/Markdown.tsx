@@ -4,6 +4,7 @@
 import { memo, type ReactNode } from 'react'
 
 import { parseMarkdown, type Block, type Inline } from '../../../shared/markdown'
+import { AttachedImage } from './Attachments'
 import { Code } from './ui'
 
 const inline = (nodes: Inline[]): ReactNode =>
@@ -20,6 +21,8 @@ const inline = (nodes: Inline[]): ReactNode =>
       </strong>
     ) : n.t === 'italic' ? (
       <em key={i}>{inline(n.children)}</em>
+    ) : n.t === 'image' ? (
+      <AttachedImage key={i} name={n.name} />
     ) : (
       // Links open in the default browser (or a new tab on a phone), never inside the app.
       <a
