@@ -102,7 +102,13 @@ Every session gets a `--settings` file:
   their forks as push destinations for pull request branches; `allow` describes task-branch work,
   pull request upkeep (merging only under the allow policy) and contributor-branch fixes, with the
   limits Claude Code's own `auto-mode critique` asked for. `claude --settings <file> auto-mode config`
-  shows the result.
+  shows the result. Upkeep covers the pull requests the developer's own message links to, in
+  whichever repository, and approving a covered pull request's workflow runs that wait for a
+  maintainer (not when it changes files under `.github/`): a review session that did that for a
+  first-time contributor was blocked as an unwanted action. Not verified against the classifier,
+  since that would take a real approval.
+- A blocked command with a loop or a condition gets no "Always allow": no prefix rule covers one,
+  and `gh api` is never offered as a rule.
 - **deny** pushes to `main`/`master`, wherever `main` appears in the push (`origin cp/x main`,
   `cp/x:main`, `…:refs/heads/main`). Agents work on task branches only.
 - **ask** for force pushes and remote branch deletions anywhere in the command (`--force`, `-f`, `+ref`,
