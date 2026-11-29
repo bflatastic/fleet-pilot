@@ -10,7 +10,7 @@ import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import zlib from 'node:zlib'
 
-import type { AppState, Command, TerminalEvent, TerminalInfo, TerminalPlace } from '../shared/api'
+import type { AppState, Changes, ChangeScope, Command, TerminalEvent, TerminalInfo, TerminalPlace } from '../shared/api'
 import { MAX_IMAGE_BYTES, imageMime, type NewImage } from '../shared/attachments'
 import type { RemoteRepo } from '../shared/github'
 import type { TranscriptEntry } from '../shared/model'
@@ -21,6 +21,7 @@ export interface RemoteHost {
   command(c: Command): void
   transcript(sessionId: string): TranscriptEntry[]
   githubRepos(): Promise<RemoteRepo[]>
+  changes(session: string, scope: ChangeScope): Promise<Changes>
   /** Session terminals, when the `remoteTerminal` setting lets a phone use them. */
   openTerminal(session: string, place: TerminalPlace, cols: number, rows: number): TerminalInfo
   terminals: { write(id: string, data: unknown): void; resize(id: string, cols: unknown, rows: unknown): void; close(id: string): void }
@@ -211,6 +212,7 @@ export function createRemote(host: RemoteHost, dir: string) {
     if (url.pathname === '/events') return events(req, res)
     if (url.pathname === '/api/transcript') return json(req, res, host.transcript(url.searchParams.get('id') ?? ''))
     if (url.pathname === '/api/githubRepos') return json(req, res, await host.githubRepos())
+    if (url.pathname === '/api/changes') return json(req, res, await host.changes(url.searchParams.get('session') ?? '', url.searchParams.get('scope') === 'uncommitted' ? 'uncommitted' : 'all'))
     if (url.pathname.startsWith('/attachments/')) {
       const name = url.pathname.slice('/attachments/'.length)
       const stored = host.attachment(name)

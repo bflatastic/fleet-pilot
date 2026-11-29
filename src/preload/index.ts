@@ -21,6 +21,7 @@ const api: Api = {
   onTranscript: (cb) => subscribe<TranscriptEntry>('transcript', cb),
   attach: (image) => ipcRenderer.invoke('attach', image),
   attachmentUrl: (name) => `attachment:${name}`,
+  changes: (session, scope) => ipcRenderer.invoke('changes', session, scope),
   terminal: {
     open: (session, place, cols, rows) => ipcRenderer.invoke('terminal:open', session, place, cols, rows),
     write: (id, data) => ipcRenderer.send('terminal:write', id, data),

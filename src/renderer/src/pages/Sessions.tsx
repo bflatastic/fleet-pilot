@@ -10,6 +10,7 @@ import { AGENT_LABEL, isLive } from '../../../shared/model'
 import { MAX_PANES, sessionPanes } from '../../../shared/panes'
 import { QuestionCard } from './Inbox'
 import { AttachButton, AttachedImage, PickedImages, useImages } from '../components/Attachments'
+import { SessionChanges } from '../components/Changes'
 import { Markdown } from '../components/Markdown'
 import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Prose, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
 import { bytes, clockSecs, duration, money, shortModel, spend, startOfToday, tokens, used } from '../lib/format'
@@ -177,7 +178,7 @@ function useTranscript(sessionId: string) {
 // The terminal screen is a large library: it loads when the tab is first opened.
 const SessionTerminal = lazy(() => import('../components/Terminal'))
 
-type Tab = 'conversation' | 'tools' | 'instructions' | 'terminal'
+type Tab = 'conversation' | 'changes' | 'tools' | 'instructions' | 'terminal'
 
 function SessionDetail({ s, x }: { s: AppState; x: Session }) {
   const [tab, setTab] = useState<Tab>('conversation')
@@ -205,7 +206,10 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
         </span>
       </DetailHeader>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Segmented<Tab> value={tab} onChange={setTab} options={[['conversation', 'Conversation'], ['tools', 'Tool activity'], ['instructions', 'Instructions'], ['terminal', 'Terminal']]} />
+        {/* Five tabs are wider than a phone: the row scrolls sideways there. */}
+        <div className="scroll-thin max-w-full overflow-x-auto">
+          <Segmented<Tab> value={tab} onChange={setTab} options={[['conversation', 'Conversation'], ['changes', 'Changes'], ['tools', 'Tool activity'], ['instructions', 'Instructions'], ['terminal', 'Terminal']]} />
+        </div>
         <span className="flex-1" />
         <button className="desktop-only btn btn-ghost btn-xs btn-square" title={`Open working directory: ${x.cwd}`} aria-label="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
         <button
@@ -232,6 +236,8 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
       )}
       {tab === 'instructions' ? (
         <Instructions s={s} x={x} />
+      ) : tab === 'changes' ? (
+        <SessionChanges x={x} onSent={() => setTab('conversation')} />
       ) : tab !== 'terminal' ? (
         <Conversation s={s} x={x} toolsOnly={tab === 'tools'} />
       ) : REMOTE && !s.settings.remoteTerminal ? (

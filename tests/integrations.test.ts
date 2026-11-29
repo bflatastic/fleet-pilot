@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -15,6 +16,7 @@ import { Store } from '../src/main/engine/store'
 import { allowPrefixes, commandParts, isRulePrefix, looksLikeCommand } from '../src/shared/commands'
 import { mergePrs, parseRepoSlug, type PullRequest } from '../src/shared/github'
 import { imageMime, isAttachment, splitImages, withImages, withoutImages } from '../src/shared/attachments'
+import { parseDiff, reviewMessage } from '../src/shared/diff'
 import { parseInline, parseMarkdown } from '../src/shared/markdown'
 import { interrupts, isLimited, planLabel, usageLevel, usageWindows } from '../src/shared/model'
 import { closeOnePane, openInNewPane, sessionPanes, showInPane } from '../src/shared/panes'
@@ -283,6 +285,48 @@ describe('blocked commands', () => {
   it('accepts only narrow rule prefixes', () => {
     for (const ok of ['gh pr close', 'git fetch', 'cargo publish']) expect([ok, isRulePrefix(ok)]).toEqual([ok, true])
     for (const bad of ['gh', 'node scripts', 'npm run', 'gh pr close 9', 'git push *', 'rm -rf /', '', 3, null]) expect([bad, isRulePrefix(bad)]).toEqual([bad, false])
+  })
+})
+
+describe('changes', () => {
+  it('reads what a checkout changed: since its branch left main, or only what is uncommitted', async () => {
+    const repo = tempRepo()
+    const g = (...a: string[]) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' })
+    g('checkout', '-q', '-b', 'cp/1-work')
+    fs.writeFileSync(path.join(repo, 'README.md'), 'hi\ncommitted line\n')
+    g('commit', '-q', '-am', 'work')
+    fs.writeFileSync(path.join(repo, 'README.md'), 'hi\ncommitted line\nloose line\n')
+    fs.writeFileSync(path.join(repo, 'new file.txt'), 'fresh\n')
+
+    const all = await git.changes(repo, 'main', 'all')
+    expect(all).toMatchObject({ against: 'main', truncated: false })
+    const files = parseDiff(all.diff)
+    // A file git does not track yet is a new file; its name has a space.
+    expect(files.map((f) => [f.path, f.status, f.additions, f.deletions])).toEqual([['README.md', 'modified', 3, 1], ['new file.txt', 'added', 1, 0]])
+    expect(files[0].hunks[0].lines.filter((l) => l.kind === 'add').map((l) => [l.new, l.text])).toEqual([[1, 'hi'], [2, 'committed line'], [3, 'loose line']])
+
+    const loose = await git.changes(repo, 'main', 'uncommitted')
+    expect(loose.against).toBe('the last commit')
+    expect(parseDiff(loose.diff).map((f) => [f.path, f.additions])).toEqual([['README.md', 1], ['new file.txt', 1]])
+    // Without a default branch to compare with, only the uncommitted part can be shown.
+    expect((await git.changes(repo, null, 'all')).against).toBe('the last commit')
+    await expect(git.changes(os.tmpdir(), 'main', 'all')).rejects.toThrow(/not a git repository/)
+  })
+  it('reads renames, deletions and binary files, and words the review message', () => {
+    const diff = [
+      'diff --git a/old name.ts b/new name.ts', 'similarity index 90%', 'rename from old name.ts', 'rename to new name.ts', 'index 1..2 100644', '--- a/old name.ts', '+++ b/new name.ts',
+      '@@ -4,3 +4,3 @@ function x() {', ' keep', '-gone', '+here', '\\ No newline at end of file',
+      'diff --git a/dead.ts b/dead.ts', 'deleted file mode 100644', 'index 1..0', '--- a/dead.ts', '+++ /dev/null', '@@ -1 +0,0 @@', '-bye',
+      'diff --git a/logo.png b/logo.png', 'index 1..2 100644', 'Binary files a/logo.png and b/logo.png differ',
+    ].join('\n')
+    const [renamed, deleted, binary] = parseDiff(diff)
+    expect(renamed).toMatchObject({ path: 'new name.ts', from: 'old name.ts', status: 'renamed', additions: 1, deletions: 1 })
+    expect(renamed.hunks[0].lines).toEqual([{ kind: 'same', text: 'keep', old: 4, new: 4 }, { kind: 'del', text: 'gone', old: 5, new: null }, { kind: 'add', text: 'here', old: null, new: 5 }])
+    expect(deleted).toMatchObject({ path: 'dead.ts', status: 'deleted', deletions: 1 })
+    expect(binary).toMatchObject({ path: 'logo.png', binary: true, hunks: [] })
+    expect(reviewMessage([{ path: 'a.ts', line: 5, quote: '  here', text: ' Use the helper. ' }, { path: 'b.ts', line: 1, quote: '', text: 'Why?' }])).toBe(
+      'Review comments on your changes:\n\n**a.ts:5**\n> here\nUse the helper.\n\n**b.ts:1**\n> (empty line)\nWhy?',
+    )
   })
 })
 

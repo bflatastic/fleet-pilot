@@ -142,6 +142,18 @@ export interface RemoteStatus {
   error: string | null
 }
 
+/** Which changes of a session's folder to show: everything its branch added to the default branch, or only what is not committed yet. */
+export type ChangeScope = 'all' | 'uncommitted'
+
+export interface Changes {
+  /** What the diff is against: the default branch, or "the last commit". */
+  against: string
+  /** git's unified diff (see shared/diff.ts). */
+  diff: string
+  /** The diff was too long and is cut short. */
+  truncated: boolean
+}
+
 /** Where a session's terminal opens: the folder the session works in, or the repository's own checkout. */
 export type TerminalPlace = 'task' | 'project'
 
@@ -245,6 +257,8 @@ export interface Api {
   attach(image: NewImage): Promise<string>
   /** Where the page loads a stored image from. */
   attachmentUrl(name: string): string
+  /** What a session changed in its folder. Rejects when the folder is gone or is not a git repository. */
+  changes(session: string, scope: ChangeScope): Promise<Changes>
   /** A shell in a session's folder (see src/main/engine/terminal.ts). It keeps running when the page closes. */
   terminal: {
     /** Starts the session's terminal in that place, or joins the one already running. */

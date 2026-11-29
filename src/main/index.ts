@@ -4,7 +4,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, Notif
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import type { AppState, Command, TerminalPlace } from '../shared/api'
+import type { AppState, ChangeScope, Command, TerminalPlace } from '../shared/api'
 import type { NewImage } from '../shared/attachments'
 import { Engine, REMOTE_OFF } from './engine/engine'
 import { createRemote, tailnet } from './remote'
@@ -124,6 +124,7 @@ app.whenReady().then(() => {
   ipcMain.handle('state', () => engine?.state)
   ipcMain.handle('transcript', (_e, id: string) => engine?.transcript(id) ?? [])
   ipcMain.handle('githubRepos', () => engine!.githubRepos())
+  ipcMain.handle('changes', (_e, session: string, scope: ChangeScope) => engine!.changes(session, scope))
   ipcMain.handle('terminal:open', (_e, session: string, place: TerminalPlace, cols: number, rows: number) => engine!.openTerminal(session, place, cols, rows))
   ipcMain.on('terminal:write', (_e, id: string, data: string) => engine?.terminals.write(id, data))
   ipcMain.on('terminal:resize', (_e, id: string, cols: number, rows: number) => engine?.terminals.resize(id, cols, rows))

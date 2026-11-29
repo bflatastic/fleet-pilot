@@ -12,7 +12,7 @@ import path from 'node:path'
 
 import { IMAGE_EXT, MAX_IMAGE_BYTES, imageMime, isAttachment, splitImages, withoutImages, type NewImage } from '../../shared/attachments'
 import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '../../shared/commands'
-import type { Answer, AppState, Command, NewTask, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
+import type { Answer, AppState, Changes, ChangeScope, Command, NewTask, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
 import { prKey } from '../../shared/api'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
 import { describeWriteOp, parseRepoSlug, hasConflicts, mergePrs, summarizeChecks, writeOpArgs } from '../../shared/github'
@@ -407,6 +407,13 @@ export class Engine {
 
   transcript(sessionId: string): TranscriptEntry[] {
     return this.transcripts.get(sessionId) ?? this.store.transcript(sessionId, TRANSCRIPT_CAP)
+  }
+
+  /** What a session changed in its folder: against the repository's default branch, or only what is uncommitted. */
+  changes(sessionId: string, scope: ChangeScope): Promise<Changes> {
+    const s = this.session(sessionId)
+    if (!s || !fs.existsSync(s.cwd)) return Promise.reject(new Error(s ? `The folder is gone: ${s.cwd}` : 'That session no longer exists'))
+    return git.changes(s.cwd, this.repo(s.repoId)?.defaultBranch ?? null, scope === 'uncommitted' ? 'uncommitted' : 'all')
   }
 
   /** Shells the developer opened in session folders. */

@@ -61,6 +61,7 @@ describe('phone access: server', () => {
       pushSubscribe: (sub: unknown) => {
         if (!(sub as { endpoint?: string } | null)?.endpoint) throw new Error('Not a push subscription')
       },
+      changes: async (session: string, scope: string) => ({ against: `${session}/${scope}`, diff: '', truncated: false }),
       // Real shells, started in the served folder.
       openTerminal: (session: string, place: string, cols: number, rows: number) => terminals.open(`${session}:${place}`, dir, cols, rows),
       terminals,
@@ -103,6 +104,9 @@ describe('phone access: server', () => {
     expect((await post(origin, { nope: 1 })).status).toBe(400)
     expect(commands).toEqual([{ type: 'setSchedulerPaused', paused: true }])
     expect(await (await fetch(`${origin}/api/transcript?id=s1`)).json()).toEqual([entry])
+    // A session's changes; any scope but "uncommitted" means all of them.
+    expect(await (await fetch(`${origin}/api/changes?session=s1&scope=uncommitted`)).json()).toMatchObject({ against: 's1/uncommitted' })
+    expect(await (await fetch(`${origin}/api/changes?session=s1&scope=x`)).json()).toMatchObject({ against: 's1/all' })
     // Phone notifications: the key to subscribe with, and a refused subscription is an error, not a crash.
     expect(await (await fetch(`${origin}/api/push`)).json()).toEqual({ key: 'the-key' })
     const subscribe = (subscription: unknown) => fetch(`${origin}/api/push`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ subscription }) })

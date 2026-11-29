@@ -84,6 +84,7 @@ function webApi(): Api {
       return ((await r.json()) as { name: string }).name
     },
     attachmentUrl: (name) => `/attachments/${name}`,
+    changes: (session, scope) => get(`/api/changes?session=${encodeURIComponent(session)}&scope=${scope}`),
     terminal: {
       open: async (session, place, cols, rows) => (await (await terminal({ op: 'open', session, place, cols, rows })).json()) as TerminalInfo,
       write: (id, data) => {
