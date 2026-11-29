@@ -8,12 +8,15 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { AppState, NewTask } from '../src/shared/api'
+import { withImages } from '../src/shared/attachments'
 import type { Settings, TaskStatus } from '../src/shared/model'
 import { questionChoices } from '../src/shared/model'
 import { Engine } from '../src/main/engine/engine'
 import { tempRepo } from './helpers'
 
 const FAKE = path.resolve('tests/fake-claude.mjs')
+/** One transparent pixel. */
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
 const engines: Engine[] = []
 const notices: string[] = []
 afterEach(() => {
@@ -424,6 +427,43 @@ describe('engine', () => {
 })
 
 /** One line a fake Codex or Antigravity CLI was sent. */
+describe('attached images', () => {
+  it('stores an image and hands it to Claude as an image, with the message naming its place', async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    const name = e.attach({ mime: 'image/png', data: PNG })
+    expect(name).toMatch(/^[0-9a-f]{32}\.png$/)
+    expect(fs.readFileSync(e.attachment(name)!).toString('base64')).toBe(PNG)
+    // Only the formats the agents read, and no path to anything that is not a stored image.
+    expect(() => e.attach({ mime: 'image/svg+xml', data: PNG })).toThrow(/PNG, JPEG, GIF and WebP/)
+    expect(() => e.attach({ mime: 'image/png', data: '' })).toThrow()
+    expect(e.attachment('../craft-pilot.db')).toBeNull()
+
+    e.command({ type: 'createTask', task: newTask(repoId, 'Match the mock', withImages('make it look like this', [name])) })
+    await waitFor(e, 'completion', (s) => status(s, 'Match the mock') === 'completed')
+    const sid = e.state.tasks[0].sessionId!
+    // The history keeps the message as written; Claude got the image itself.
+    expect(e.transcript(sid)[0].text).toContain(`make it look like this\n\n![image](attachment:${name})`)
+    expect(e.transcript(sid).some((x) => x.text === `Saw image/png, ${Buffer.from(PNG, 'base64').length} bytes`)).toBe(true)
+
+    // A follow-up that is only an image, and one whose image is gone: the words still arrive.
+    e.command({ type: 'sendMessage', session: sid, text: withImages('', [name]) })
+    await waitFor(e, 'follow-up', () => e.transcript(sid).some((x) => x.text === 'Working on: [Image #1]'))
+    await waitFor(e, 'idle', (s) => s.sessions[0].status === 'ended')
+    fs.rmSync(e.attachment(name)!)
+    e.command({ type: 'sendMessage', session: sid, text: withImages('and this', [name]) })
+    await waitFor(e, 'last turn', () => e.transcript(sid).some((x) => x.text === 'Working on: and this'))
+    expect(e.transcript(sid).filter((x) => x.text.startsWith('Saw '))).toHaveLength(2)
+  })
+
+  it('names an ad-hoc session after its words, not its images', async () => {
+    const { e } = await setup({})
+    const name = e.attach({ mime: 'image/png', data: PNG })
+    e.command({ type: 'startSession', repoId: null, title: '', prompt: withImages('', [name]), workflow: null, useWorktree: false })
+    await waitFor(e, 'session', (s) => s.sessions.length === 1)
+    expect(e.state.sessions[0].title).toBe('Image')
+  })
+})
+
 interface Line {
   argv?: string[]
   jsonrpc?: string
@@ -513,6 +553,16 @@ describe('engine with Codex', () => {
     await waitFor(e, 'completion', (s) => status(s, 'Optional') === 'completed')
     expect(e.state.questions[0]).toMatchObject({ kind: 'question', status: 'expired' })
     expect(e.state.sessions[0].status).toBe('ended')
+  })
+
+  it('hands Codex an attached image as a local file', async () => {
+    const { e, repoId, log } = await codex()
+    const name = e.attach({ mime: 'image/png', data: PNG })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Match the mock', withImages('make it look like this', [name])) })
+    await waitFor(e, 'completion', (s) => status(s, 'Match the mock') === 'completed')
+    const [words, image] = received(log).find((m) => m.method === 'turn/start')!.params!.input
+    expect(words.text).toContain('make it look like this\n\n[Image #1]')
+    expect(image).toEqual({ type: 'localImage', path: e.attachment(name) })
   })
 
   it('continues a Codex session in the thread it started', async () => {
@@ -724,6 +774,17 @@ describe('engine with Gemini', () => {
     await waitFor(off.e, 'completion', (s) => status(s, 'Land it') === 'completed')
     expect(off.e.state.questions).toHaveLength(0)
     expect(selected(off.log, 'deny')).toBe(true)
+  })
+
+  it('hands Gemini an attached image as an image block', async () => {
+    const { e, repoId, log } = await gemini()
+    const name = e.attach({ mime: 'image/png', data: PNG })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Match the mock', withImages('make it look like this', [name])) })
+    await waitFor(e, 'completion', (s) => status(s, 'Match the mock') === 'completed')
+    const [image, words] = received(log).find((m) => m.method === 'session/prompt')!.params!.prompt
+    expect(image).toEqual({ type: 'image', mimeType: 'image/png', data: PNG })
+    expect(words.text).toContain('make it look like this\n\n[Image #1]')
+    expect(e.transcript(e.state.sessions[0].id).some((x) => x.text === 'Working on: # Task: Match the mock')).toBe(true)
   })
 
   it('cancels the running turn when its task is paused', async () => {

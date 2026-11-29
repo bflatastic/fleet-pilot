@@ -1,9 +1,11 @@
 // Electron main process: window, IPC bridge to the engine, native dialogs and notifications.
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, Notification, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, Notification, protocol, safeStorage, shell } from 'electron'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import type { AppState, Command } from '../shared/api'
+import type { NewImage } from '../shared/attachments'
 import { Engine, REMOTE_OFF } from './engine/engine'
 import { createRemote, tailnet } from './remote'
 
@@ -118,6 +120,12 @@ app.whenReady().then(() => {
   ipcMain.handle('state', () => engine?.state)
   ipcMain.handle('transcript', (_e, id: string) => engine?.transcript(id) ?? [])
   ipcMain.handle('githubRepos', () => engine!.githubRepos())
+  ipcMain.handle('attach', (_e, image: NewImage) => engine!.attach(image))
+  // The window loads an attached image as `attachment:<name>` (the phone gets it over HTTP).
+  protocol.handle('attachment', (req) => {
+    const file = engine?.attachment(new URL(req.url).pathname)
+    return file ? net.fetch(pathToFileURL(file).href) : new Response(null, { status: 404 })
+  })
   ipcMain.handle('pickFolder', async (_e, title = 'Choose a Git repository') => {
     const r = await dialog.showOpenDialog(win!, { title: String(title), properties: ['openDirectory', 'createDirectory'] })
     return r.canceled ? null : r.filePaths[0]

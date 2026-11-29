@@ -14,6 +14,7 @@
 // token starting with `bad` is refused.
 // LIMIT (without a token) is the account's weekly limit being used up: Claude refuses the turn.
 // With TEXTONLY it says so only in the result, like older CLIs.
+// A message that comes with images is a list of blocks; the reply then says what it saw.
 import readline from 'node:readline'
 
 const args = process.argv.slice(2)
@@ -37,6 +38,8 @@ if (args.includes('--no-session-persistence')) {
 const i = args.findIndex((a) => a === '--session-id' || a === '--resume')
 const session = i >= 0 ? args[i + 1] : ''
 const emit = (v) => process.stdout.write(`${JSON.stringify(v)}\n`)
+/** A message's words: its content is text, or blocks when images come with it. */
+const words = (content) => (typeof content === 'string' ? content : content.filter((b) => b.type === 'text').map((b) => b.text).join(''))
 const rl = readline.createInterface({ input: process.stdin })
 const lines = rl[Symbol.asyncIterator]()
 let cost = 0
@@ -60,8 +63,8 @@ for (let line = await next(); line != null; line = await next()) {
     continue
   }
   if (msg.type !== 'user') continue
-  const text = String(msg.message.content)
-  if (replay) emit({ type: 'user', message: { role: 'user', content: text }, isReplay: true, session_id: session })
+  const text = words(msg.message.content)
+  if (replay) emit({ type: 'user', message: msg.message, isReplay: true, session_id: session })
   emit({ type: 'system', subtype: 'init', session_id: session, model: 'fake-model', cwd: process.cwd() })
   if (text.includes('HANG')) continue
   if (text.includes('BACKGROUND')) {
@@ -85,6 +88,8 @@ for (let line = await next(); line != null; line = await next()) {
     continue
   }
   emit({ type: 'assistant', message: { content: [{ type: 'text', text: `Working on: ${text.split('\n')[0]}` }] }, parent_tool_use_id: null })
+  const seen = typeof msg.message.content === 'string' ? [] : msg.message.content.filter((b) => b.type === 'image')
+  if (seen.length) emit({ type: 'assistant', message: { content: [{ type: 'text', text: `Saw ${seen.map((b) => `${b.source.media_type}, ${Buffer.from(b.source.data, b.source.type).length} bytes`).join('; ')}` }] }, parent_tool_use_id: null })
   if (text.includes('LIMIT') && !token) {
     if (!text.includes('TEXTONLY')) emit(weekly(1, 'rejected'))
     emit({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your weekly limit · resets Mon 12:00am", total_cost_usd: cost, num_turns: 1, session_id: session, usage: {} })
@@ -104,8 +109,8 @@ for (let line = await next(); line != null; line = await next()) {
     for (let l = await next(); l != null; l = await next()) {
       const v = JSON.parse(l)
       if (v.type === 'user') {
-        if (replay) emit({ type: 'user', message: { role: 'user', content: String(v.message.content) }, isReplay: true, session_id: session })
-        emit({ type: 'assistant', message: { content: [{ type: 'text', text: `Also noted: ${v.message.content}` }] }, parent_tool_use_id: null })
+        if (replay) emit({ type: 'user', message: v.message, isReplay: true, session_id: session })
+        emit({ type: 'assistant', message: { content: [{ type: 'text', text: `Also noted: ${words(v.message.content)}` }] }, parent_tool_use_id: null })
         continue
       }
       if (v.type === 'control_response') {

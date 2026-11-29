@@ -2,7 +2,7 @@
 // stdio), translated into the events the engine already handles for Claude Code (see claude.ts).
 // See docs/GEMINI_INTEGRATION.md.
 
-import { num, str, type Agent, type Block, type ChildOptions, type J, type ProcessEvent, type ToolResult } from './claude'
+import { base64, num, str, type Agent, type Block, type ChildOptions, type ImageFile, type J, type ProcessEvent, type ToolResult } from './claude'
 import { RpcChild } from './rpc'
 
 export interface AcpConfig extends ChildOptions {
@@ -74,11 +74,11 @@ function choices(field: J): [string, unknown, string][] {
 export class AcpProcess extends RpcChild<Ask> implements Agent {
   private session: string | null = null
   /** Messages sent before the conversation was open. */
-  private outbox: string[] = []
+  private outbox: { text: string; images?: ImageFile[] }[] = []
   /** Prompts without a response yet: the turn runs until the last one has it. */
   private open = 0
   /** Prompts the agent refused while a turn ran; they go once it ends. */
-  private late: string[] = []
+  private late: J[][] = []
   /** Tool calls in progress, as known so far (a call may start bare and be filled in by updates), and whether the engine has been told. */
   private tools = new Map<string, { call: J; told: boolean }>()
   /** The reply being streamed, and which message it belongs to. */
@@ -111,27 +111,31 @@ export class AcpProcess extends RpcChild<Ask> implements Agent {
       if (!id) return this.fail('The agent did not open a conversation')
       this.session = id
       this.msg({ kind: 'init', sessionId: id, model: str(list(r.configOptions).find((o) => o.category === 'model' || o.id === 'model')?.currentValue) })
-      for (const text of this.outbox.splice(0)) this.prompt(text)
+      for (const m of this.outbox.splice(0)) this.prompt(m.text, true, m.images)
     })
   }
 
   /** `ours`: a message the engine sent and counts; false for one this driver adds to a running turn. */
-  private prompt(text: string, ours = true) {
+  private prompt(text: string, ours = true, images: ImageFile[] = []) {
     const body = [this.preface, text].filter(Boolean).join('\n\n')
     this.preface = ''
+    this.sendPrompt([...images.map((i) => ({ type: 'image', mimeType: i.mime, data: base64(i.path) })), ...textBlocks(body)], ours)
+  }
+
+  private sendPrompt(prompt: J[], ours: boolean) {
     this.open++
     if (ours) this.msg({ kind: 'user_replay' })
-    this.call('session/prompt', { sessionId: this.session, prompt: textBlocks(body) }, (r, error) => {
+    this.call('session/prompt', { sessionId: this.session, prompt }, (r, error) => {
       this.open--
       // Each prompt reports what it used; cached input counts as input, as it does for Claude.
       const usage = (r.usage ?? {}) as J
       this.tokens.input += num(usage.totalTokens) - num(usage.outputTokens)
       this.tokens.output += num(usage.outputTokens)
       // Refused because a turn is running: it becomes the next turn.
-      if (error && this.open > 0) return void this.late.push(body)
+      if (error && this.open > 0) return void this.late.push(prompt)
       if (this.open > 0) return
       const next = error ? undefined : this.late.shift()
-      if (next) return this.prompt(next, false)
+      if (next) return this.sendPrompt(next, false)
       this.endTurn(str(r.stopReason), error)
     })
   }
@@ -255,9 +259,9 @@ export class AcpProcess extends RpcChild<Ask> implements Agent {
     })
   }
 
-  user(text: string) {
-    if (this.session) this.prompt(text)
-    else this.outbox.push(text)
+  user(text: string, images?: ImageFile[]) {
+    if (this.session) this.prompt(text, true, images)
+    else this.outbox.push({ text, images })
   }
 
   interrupt() {

@@ -31,7 +31,9 @@ No separate model API key is needed: the CLI uses whatever authentication Claude
 
 **Host → CLI (stdin)**
 
-- `{"type":"user","message":{"role":"user","content":"..."}}`: a user turn.
+- `{"type":"user","message":{"role":"user","content":"..."}}`: a user turn. With attached images the content is a list of
+  blocks instead: one `{"type":"image","source":{"type":"base64","media_type":…,"data":…}}` per image, then the text
+  (checked on Claude Code 2.1.331).
 - `{"type":"control_request","request_id":"…","request":{"subtype":"initialize"}}`: handshake.
 - `{"type":"control_request","request_id":"…","request":{"subtype":"interrupt"}}`: stop the current turn.
 - `{"type":"control_response","response":{"subtype":"success","request_id":"…","response":{"behavior":"allow","updatedInput":{…}}}}`: approve a tool call.

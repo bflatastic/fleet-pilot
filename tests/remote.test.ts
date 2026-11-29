@@ -28,6 +28,8 @@ describe('phone access: who may connect', () => {
   })
 })
 
+const STORED = `${'5c'.repeat(16)}.png`
+
 describe('phone access: server', () => {
   let remote: ReturnType<typeof createRemote> | null = null
   afterEach(() => remote?.close())
@@ -43,6 +45,12 @@ describe('phone access: server', () => {
       command: (c: Command) => void commands.push(c),
       transcript: (id: string) => (id === 's1' ? [entry] : []),
       githubRepos: async () => [],
+      attach: (image: { mime: string; data: string }) => {
+        if (image.mime !== 'image/png') throw new Error('Not an image')
+        fs.writeFileSync(path.join(dir, '..', STORED), Buffer.from(image.data, 'base64'))
+        return STORED
+      },
+      attachment: (name: string) => (name === STORED ? path.join(dir, '..', STORED) : null),
       pushKey: () => 'the-key',
       pushSubscribe: (sub: unknown) => {
         if (!(sub as { endpoint?: string } | null)?.endpoint) throw new Error('Not a push subscription')
@@ -88,6 +96,21 @@ describe('phone access: server', () => {
     const subscribe = (subscription: unknown) => fetch(`${origin}/api/push`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ subscription }) })
     expect((await subscribe({ endpoint: 'https://web.push.apple.com/x' })).status).toBe(204)
     expect((await subscribe({})).status).toBe(400)
+  })
+
+  it('stores an attached image and serves it back, and nothing under another name', async () => {
+    const { origin } = await start()
+    const attach = (image: unknown) => fetch(`${origin}/api/attach`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(image) })
+    // Larger than a command may be.
+    const data = Buffer.alloc(1_500_000, 7).toString('base64')
+    const stored = await attach({ mime: 'image/png', data })
+    expect(await stored.json()).toEqual({ name: STORED })
+    const image = await fetch(`${origin}/attachments/${STORED}`)
+    expect(image.headers.get('content-type')).toBe('image/png')
+    expect(Buffer.from(await image.arrayBuffer()).toString('base64')).toBe(data)
+    expect((await attach({ mime: 'text/html', data })).status).toBe(400)
+    expect((await fetch(`${origin}/attachments/..%2fcp-remote-secret.json`)).status).toBe(404)
+    expect((await fetch(`${origin}/attachments/missing.png`)).status).toBe(404)
   })
 
   it('streams the whole state first, then only the parts that changed', async () => {

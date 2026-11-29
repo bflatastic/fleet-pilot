@@ -34,7 +34,7 @@ ids, replies, the agent's open requests) is `RpcChild` in `rpc.ts`; ACP messages
 | start | `initialize` (protocol version 1, form elicitation) → `session/new` (`cwd`, no MCP servers, the composed rules as `_meta.antigravity.systemPrompt.append`) |
 | resume | `session/resume` with the session id stored on the session (`Session.thread`); the history is not replayed |
 | `init` event | the session response: session id, and the model from its config options |
-| `user(text)` | `session/prompt`; one sent while a turn runs takes that turn over |
+| `user(text)` | `session/prompt`; one sent while a turn runs takes that turn over. Attached images come before the text as `{type: "image", mimeType, data}` blocks (checked on 1.5.20) |
 | `user_replay` | sent with the prompt: ACP has no acknowledgement of its own |
 | assistant text | `agent_message_chunk` updates, joined into one message per `messageId` |
 | tool call and result | `tool_call` / `tool_call_update`, merged: a call is shown once it runs or asks, and closed when `completed` or `failed` |

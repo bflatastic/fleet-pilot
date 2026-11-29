@@ -13,6 +13,7 @@ src/
     api.ts         The main ↔ renderer contract: AppState, Command, Api
     github.ts      gh JSON types, check summaries, write-operation arguments
     rules.ts       Rule composition (global → repo → workflow) and {{templating}}
+    attachments.ts Images on a message: how a message names them, and reading them back out
   main/            Electron main process
     index.ts       Window, IPC handlers, native dialogs and notifications
     engine/
@@ -30,10 +31,17 @@ src/
   renderer/        React UI
     src/lib/       store.ts (state + UI state), format.ts, pages.ts
     src/components ui.tsx (design system), TitleBar (frameless window chrome), CommandPalette,
-                   Dialogs, Toasts
+                   Dialogs, Toasts, Attachments (picking images and showing them)
     src/pages/     One file per page
 tests/             Vitest: core logic, integrations, end-to-end engine with a fake CLI
 ```
+
+**Attached images.** An image the developer adds to a message is stored once, as a file in
+`<data>/attachments`, and the message names it in Markdown (`![image](attachment:<file>)`). Task
+instructions, queued messages and the conversation history are plain text, so they carry their
+images without a schema of their own. `Engine.say` turns the names back into images on the way to
+the agent, each driver in its CLI's own form, and leaves `[Image #n]` where each one was. The window
+loads a stored image as `attachment:<file>`, the phone as `/attachments/<file>`.
 
 Dependencies point one way: `renderer → shared ← main`. The renderer never touches SQLite or
 child processes; it reads `AppState` and sends `Command`s through `window.api`.

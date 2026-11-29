@@ -29,7 +29,7 @@ the Inbox, queued messages, stall detection and the timeline work unchanged.
 | start | `initialize` → `initialized` → `thread/start` (`cwd`, `approvalPolicy: on-request`, `sandbox: workspace-write`, `developerInstructions` = the composed rules plus a note about the sandbox) |
 | resume | `thread/resume` with the thread id stored on the session (`Session.thread`) |
 | `init` event | the thread response: thread id and model |
-| `user(text)` | `turn/start`; while a turn runs, `turn/steer` (falls back to `turn/start` if the turn just ended) |
+| `user(text)` | `turn/start`; while a turn runs, `turn/steer` (falls back to `turn/start` if the turn just ended). Attached images follow the text as `{type: "localImage", path}` items (checked on 0.172.0) |
 | `user_replay` | the response to `turn/start` / `turn/steer` |
 | tool call and result | `item/started` / `item/completed` for `commandExecution`, `fileChange` (shown as `Edit`), `mcpToolCall`, `webSearch` |
 | assistant text | `item/completed` for `agentMessage` |

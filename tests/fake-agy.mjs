@@ -126,7 +126,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return ok({ protocolVersion: 1, agentInfo: { name: 'Antigravity ACP Server', version: '9.9.9' }, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, close: {}, load: {}, list: {} }, _meta } })
   }
   if (!ready) return id != null && fail(-32600, 'Not initialized')
-  const text = String(params.prompt?.[0]?.text ?? '')
+  // Images come before the words.
+  const text = String(params.prompt?.find?.((b) => b.type === 'text')?.text ?? '')
   switch (method) {
     case 'session/new':
       session = `sess_${process.pid}`

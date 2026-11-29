@@ -1,5 +1,6 @@
 // The contract between the engine (main process) and the UI (renderer).
 
+import type { NewImage } from './attachments'
 import type { Issue, PrDetail, PullRequest, RemoteRepo, WriteOp } from './github'
 import type {
   Activity,
@@ -219,6 +220,10 @@ export interface Api {
   onState(cb: (s: AppState) => void): () => void
   transcript(sessionId: string): Promise<TranscriptEntry[]>
   onTranscript(cb: (e: TranscriptEntry) => void): () => void
+  /** Stores an image to attach and resolves with its name, which the message then carries (see shared/attachments.ts). */
+  attach(image: NewImage): Promise<string>
+  /** Where the page loads a stored image from. */
+  attachmentUrl(name: string): string
   /** Repositories the signed-in `gh` account can reach. Rejects when gh is missing or signed out. */
   githubRepos(): Promise<RemoteRepo[]>
   pickFolder(title?: string): Promise<string | null>

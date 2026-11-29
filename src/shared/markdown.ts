@@ -3,12 +3,16 @@
 // into elements, so nothing from a transcript is ever injected as HTML. Anything it doesn't know
 // stays as text.
 
+import { IMAGE_MARK } from './attachments'
+
 export type Inline =
   | string
   | { t: 'code'; text: string }
   | { t: 'bold'; children: Inline[] }
   | { t: 'italic'; children: Inline[] }
   | { t: 'link'; href: string; children: Inline[] }
+  /** An image the developer attached (see shared/attachments.ts). Other images stay text. */
+  | { t: 'image'; name: string }
 
 export type Block =
   | { t: 'p'; inline: Inline[] }
@@ -22,8 +26,9 @@ export type Block =
 
 // Code first, so nothing inside it is read as formatting. Italic needs a non-space after the
 // star, so `2 * 3 * 4` stays as it is. Underscores are left alone: snake_case is far more common.
-// The last alternative is an issue or pull request reference: `#2722`, not part of a word or path.
-const INLINE = /`([^`\n]+)`|\*\*(?=\S)([^\n]*?\S)\*\*|\*(?=[^\s*])([^*\n]*?[^\s*])\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`)\]]+)|(?<![\w/&#])#(\d{1,7})\b/g
+// The seventh alternative is an issue or pull request reference: `#2722`, not part of a word or
+// path. The last is an attached image.
+const INLINE = new RegExp(`${/`([^`\n]+)`|\*\*(?=\S)([^\n]*?\S)\*\*|\*(?=[^\s*])([^*\n]*?[^\s*])\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`)\]]+)|(?<![\w/&#])#(\d{1,7})\b/.source}|${IMAGE_MARK}`, 'g')
 
 /**
  * `issues`: where `#123` leads, e.g. `https://github.com/owner/name/issues/` (GitHub sends a pull
@@ -40,6 +45,7 @@ export function parseInline(text: string, issues?: string): Inline[] {
     else if (m[3] != null) out.push({ t: 'italic', children: parseInline(m[3], issues) })
     else if (m[4] != null) out.push({ t: 'link', href: m[5]!, children: parseInline(m[4]) })
     else if (m[7] != null) out.push({ t: 'link', href: issues + m[7], children: [m[0]] })
+    else if (m[8] != null) out.push({ t: 'image', name: m[8] })
     else {
       // A bare URL: sentence punctuation after it is not part of the address.
       const url = m[6]!.replace(/[.,;:!?]+$/, '')

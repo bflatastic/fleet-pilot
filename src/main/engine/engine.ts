@@ -5,11 +5,12 @@
 // through this class's async boundaries. A remote worker would be another source of the same
 // ProcessEvents, not a rewrite. See docs/ARCHITECTURE.md.
 
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import { IMAGE_EXT, MAX_IMAGE_BYTES, imageMime, isAttachment, splitImages, withoutImages, type NewImage } from '../../shared/attachments'
 import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '../../shared/commands'
 import type { Answer, AppState, Command, NewTask, QueuedMessage, RemoteStatus, RepoInfo } from '../../shared/api'
 import { prKey } from '../../shared/api'
@@ -402,6 +403,30 @@ export class Engine {
 
   transcript(sessionId: string): TranscriptEntry[] {
     return this.transcripts.get(sessionId) ?? this.store.transcript(sessionId, TRANSCRIPT_CAP)
+  }
+
+  /** Keeps an image the developer attached and returns its name, which the message that uses it carries. */
+  // shortcut: stored images are never deleted; clean up with their session if the folder grows large.
+  attach(image: NewImage): string {
+    const ext = IMAGE_EXT[image?.mime]
+    const bytes = Buffer.from(String(image?.data ?? ''), 'base64')
+    if (!ext || !bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error('Only PNG, JPEG, GIF and WebP images up to 5 MB can be attached')
+    const name = `${randomBytes(16).toString('hex')}.${ext}`
+    fs.mkdirSync(path.join(this.state.dataDir, 'attachments'), { recursive: true })
+    fs.writeFileSync(this.attachment(name)!, bytes)
+    return name
+  }
+
+  /** Where an attached image is kept; null for a name that is not one. */
+  attachment(name: string): string | null {
+    return isAttachment(name) ? path.join(this.state.dataDir, 'attachments', name) : null
+  }
+
+  /** Hands a message to an agent: its text, and the images it names as images. */
+  private say(proc: claude.Agent, message: string) {
+    const { text, images } = splitImages(message)
+    const files = images.map((name) => ({ path: this.attachment(name)!, mime: imageMime(name) }))
+    proc.user(text, files.filter((f) => fs.existsSync(f.path)))
   }
 
   // ----- plumbing ---------------------------------------------------------------------
@@ -1119,7 +1144,7 @@ export class Engine {
       )
     }
     if (proc.failedToStart) throw new Error(`\`${program}\` could not be started. Check the CLI path in Settings.`)
-    proc.user(spec.message)
+    this.say(proc, spec.message)
 
     const t = now()
     const session: Session = existing
@@ -1585,7 +1610,7 @@ export class Engine {
 
   /** Writes a message to a running session. Mid-turn, Claude picks it up at its next step. */
   private deliver(sid: string, live: Live, text: string) {
-    live.proc.user(text)
+    this.say(live.proc, text)
     live.unanswered++
     live.inTurn = true
     this.addEntry(sid, 'user', null, text, false)
@@ -1621,7 +1646,7 @@ export class Engine {
 
   private startAdhocSession(repoId: Id | null, title: string, prompt: string, workflow: string | null, useWorktree: boolean, agent?: AgentKind) {
     if (!prompt.trim()) return
-    const name = title.trim() || truncate(prompt.split('\n')[0], 60)
+    const name = title.trim() || truncate(withoutImages(prompt).split('\n')[0], 60) || 'Image'
     // A worktree-backed ad-hoc session is an approved task, so it gets the same isolation.
     if (useWorktree && repoId != null) {
       const id = this.createTask({ title: name, description: prompt, repoId, workflow, priority: 2, source: 'manual', sourceNumber: null, sourceUrl: null, approved: true, dependsOn: [], agent })
@@ -1703,7 +1728,8 @@ export class Engine {
     this.log('git', 'info', `Creating ${slug} in ${dest}`)
     const runs: git.GitRun[] = []
     try {
-      await git.init(dest, `# ${title}\n\n${description.trim()}\n`, `Start ${title}`, runs)
+      // Attached images are for the agent; the README keeps the words.
+      await git.init(dest, `# ${title}\n\n${withoutImages(description).trim()}\n`, `Start ${title}`, runs)
     } catch (e) {
       this.audit(null, 'app', runs)
       done()

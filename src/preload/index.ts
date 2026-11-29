@@ -19,6 +19,8 @@ const api: Api = {
   },
   transcript: (id) => ipcRenderer.invoke('transcript', id),
   onTranscript: (cb) => subscribe<TranscriptEntry>('transcript', cb),
+  attach: (image) => ipcRenderer.invoke('attach', image),
+  attachmentUrl: (name) => `attachment:${name}`,
   githubRepos: () => ipcRenderer.invoke('githubRepos'),
   pickFolder: (title) => ipcRenderer.invoke('pickFolder', title),
   pickFile: (filters) => ipcRenderer.invoke('pickFile', filters),
