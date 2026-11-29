@@ -4,6 +4,8 @@
 
 ### Unreleased
 
+- Claude's messages, task results, plans and GitHub descriptions render their Markdown (headings,
+  lists, tables, code, links) instead of showing raw asterisks and backticks.
 - A command Claude Code's auto mode blocks becomes an Inbox card: allow and retry, always allow
   that kind of command (listed and removable in Settings), or dismiss.
 - Turning phone access on sets up the Tailscale link by itself (no terminal command) and shows the
