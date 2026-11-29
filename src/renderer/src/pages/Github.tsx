@@ -9,6 +9,7 @@ import { prKey } from '../../../shared/api'
 import type { CheckSummary, Issue, PullRequest } from '../../../shared/github'
 import { checkLabel, checkState, checkUrl, hasConflicts, summarizeChecks } from '../../../shared/github'
 import type { Id } from '../../../shared/model'
+import { AGENT_LABEL } from '../../../shared/model'
 import { RepoSelect } from '../components/Dialogs'
 import { Markdown } from '../components/Markdown'
 import { Avatar, Badge, Banner, Card, DetailHeader, EmptyState, LabelChip, PageHeader, Row, SearchInput, Section, Segmented, Spinner, SplitView, TaskBadge } from '../components/ui'
@@ -246,7 +247,7 @@ function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
             toast('info', `Queued a review of PR #${n}`)
           }}
         >
-          <Play size={14} /> Review with Claude
+          <Play size={14} /> Review with {AGENT_LABEL[s.settings.agent]}
         </button>
         <button className="btn btn-sm" onClick={() => { send({ type: 'importFromGithub', repoId: rid, number: n, isPr: true, workflow: null, startNow: false }); toast('info', `Created a task for PR #${n}`) }}>
           <Plus size={14} /> Create task
@@ -379,7 +380,7 @@ function IssueDetail({ s, rid, issue }: { s: AppState; rid: Id; issue: Issue }) 
             toast('info', `Queued a fix for #${n}`)
           }}
         >
-          <Play size={14} /> Fix with Claude
+          <Play size={14} /> Fix with {AGENT_LABEL[s.settings.agent]}
         </button>
         <button className="btn btn-sm" title="Runs the issue-triage workflow" onClick={() => send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: workflow(s, 'issue-triage'), startNow: true })}>
           <Tag size={14} /> Triage

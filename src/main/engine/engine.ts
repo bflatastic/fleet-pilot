@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, isRulePrefix } from '../../shared/commands'
+import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '../../shared/commands'
 import type { Answer, AppState, Command, NewTask, QueuedMessage, RemoteStatus, RepoInfo } from '../../shared/api'
 import { prKey } from '../../shared/api'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
@@ -18,6 +18,7 @@ import { describeWriteOp, parseRepoSlug, hasConflicts, mergePrs, summarizeChecks
 import type {
   Activity,
   ActivityKind,
+  AgentKind,
   ClaudeAccount,
   EntryKind,
   GitAudit,
@@ -38,8 +39,9 @@ import type {
   TranscriptEntry,
   UsageWindow,
 } from '../../shared/model'
-import { activeAccount, DEFAULT_ACCOUNT, WORKFLOW_NEW_APP, isLimited, usageLabel, usageLevel, isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
+import { activeAccount, AGENT_CLI, AGENT_LABEL, DEFAULT_ACCOUNT, WORKFLOW_NEW_APP, isLimited, usageLabel, usageLevel, isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
 import * as claude from './claude'
+import { CodexProcess } from './codex'
 import {
   applicableRules,
   canTransition,
@@ -160,20 +162,52 @@ export interface GuardOptions {
   repos?: string[]
 }
 
+export type Verdict = 'allow' | 'deny' | 'ask'
+/** `prefix`: how a command starts (`git add`). `pattern`: a whole command, where `*` matches any text. */
+interface Rules {
+  prefix: string[]
+  pattern: string[]
+}
+
+/** The session's command rules. Deny beats ask, and ask beats allow. */
+export function guardRules({ merge, auto = false, extra = [], branch = null }: GuardOptions): Record<Verdict, Rules> {
+  return {
+    deny: { prefix: [...GUARD_DENY, ...(merge === 'deny' ? ['gh pr merge'] : [])], pattern: PUSH_DENY },
+    ask: {
+      prefix: [...GUARD_ASK_PUSH, ...(auto ? [] : GUARD_ASK_LOCAL), ...(merge === 'ask' ? ['gh pr merge'] : [])],
+      // A merge that skips checks or review is never routine, whoever allowed merging.
+      pattern: [...PUSH_ASK, 'gh pr merge * --admin*'],
+    },
+    allow: {
+      // Merging and closing get explicit rules, or auto mode's classifier blocks merging into a shared
+      // repository, and closing a pull request that another one carried.
+      prefix: [...READ_ALLOW, ...WORK_ALLOW, ...extra.filter(isRulePrefix), ...(merge === 'allow' ? ['gh pr merge', 'gh pr close'] : [])],
+      pattern: [...PUSH_ALLOW, ...(branch?.startsWith('cp/') ? PUSH_HEAD : [])],
+    },
+  }
+}
+
 /** The session's `--settings`: permission rules, and what auto mode's classifier should know. */
-export function gitGuard({ merge, auto = false, extra = [], branch = null, repos = [] }: GuardOptions): string {
-  const deny = [...both(GUARD_DENY), ...exact(PUSH_DENY)]
-  const ask = [...both(auto ? GUARD_ASK_PUSH : [...GUARD_ASK_PUSH, ...GUARD_ASK_LOCAL]), ...exact(PUSH_ASK)]
-  // Deny and ask rules win over these.
-  const allow = [...exact([...PUSH_ALLOW, ...(branch?.startsWith('cp/') ? PUSH_HEAD : [])]), ...both([...READ_ALLOW, ...WORK_ALLOW, ...extra.filter(isRulePrefix)])]
-  // Explicit rules, or auto mode's classifier blocks merging into a shared repository, and closing
-  // a pull request that another one carried.
-  if (merge === 'allow') allow.push(...both(['gh pr merge', 'gh pr close']))
-  // A merge that skips checks or review is never routine, whoever allowed merging.
-  ask.push(...exact(['gh pr merge * --admin*']))
-  if (merge === 'ask') ask.push(...both(['gh pr merge']))
-  if (merge === 'deny') deny.push(...both(['gh pr merge']))
-  return JSON.stringify({ permissions: { allow, deny, ask }, ...(auto && { autoMode: autoModeConfig(merge, repos) }) })
+export function gitGuard(o: GuardOptions): string {
+  const r = guardRules(o)
+  const rules = (x: Rules) => [...both(x.prefix), ...exact(x.pattern)]
+  return JSON.stringify({ permissions: { allow: rules(r.allow), deny: rules(r.deny), ask: rules(r.ask) }, ...(o.auto && { autoMode: autoModeConfig(o.merge, o.repos ?? []) }) })
+}
+
+/** Command substitution, the call operator and redirection: what runs is then more than how the command starts. */
+const HIDES_COMMANDS = /`|\$\(|[&<>]/
+const covers = (part: string, r: Rules) =>
+  r.prefix.some((p) => part === p.trim() || part.startsWith(p.endsWith(' ') ? p : `${p} `)) ||
+  r.pattern.some((p) => new RegExp(`^${p.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 's').test(part))
+
+/**
+ * What the rules say about a command an agent asks leave to run (Codex; Claude Code applies its
+ * copy of the rules itself). Allowed only when every part is; whatever no rule covers asks.
+ */
+export function guardVerdict(command: string, rules: Record<Verdict, Rules>): Verdict {
+  const parts = commandParts(command)
+  if (parts.some((p) => covers(p, rules.deny))) return 'deny'
+  return parts.length > 0 && parts.every((p) => !HIDES_COMMANDS.test(p) && !covers(p, rules.ask) && covers(p, rules.allow)) ? 'allow' : 'ask'
 }
 
 // ----- types -----------------------------------------------------------------------------
@@ -181,7 +215,7 @@ export function gitGuard({ merge, auto = false, extra = [], branch = null, repos
 type StopReason = 'user' | 'pause' | 'cancel' | 'timeLimit'
 
 interface Live {
-  proc: claude.ClaudeProcess
+  proc: claude.Agent
   generation: number
   /** Control request id -> question id. */
   pending: Map<string, Id>
@@ -222,6 +256,8 @@ interface LaunchSpec {
   message: string
   workflow: string | null
   branch: string | null
+  /** For a new session that belongs to no task; otherwise the task's or the session's own agent. */
+  agent?: AgentKind
 }
 
 interface Refs {
@@ -295,7 +331,7 @@ export class Engine {
       cloneRoot: cloneRoot(settings),
       cloning: [],
       settings,
-      env: { claude: null, gh: null, git: null },
+      env: { claude: null, codex: null, gh: null, git: null },
       // Accounts stored by an older build lack newer fields; a check cut off by closing the app is over.
       accounts: this.store.kv<ClaudeAccount[]>('accounts', [DEFAULT_ACCOUNT]).map((a) => ({ ...DEFAULT_ACCOUNT, ...a, checking: false })),
       projects: this.store.projects(),
@@ -446,14 +482,18 @@ export class Engine {
   private task = (id: Id | null | undefined) => (id == null ? undefined : this.state.tasks.find((t) => t.id === id))
   private session = (id: string) => this.state.sessions.find((s) => s.id === id)
   private claudeProgram = () => this.state.settings.claudePath.trim() || 'claude'
+  private codexProgram = () => this.state.settings.codexPath.trim() || 'codex'
+  /** A task continued in an existing session runs with that session's agent. */
+  private agentOf = (t: Task): AgentKind => (t.assignedSession ? this.session(t.assignedSession)?.agent : undefined) ?? t.agent
 
   private async checkEnvironment() {
-    const [cl, gh, gv] = await Promise.all([
+    const [cl, cx, gh, gv] = await Promise.all([
       Promise.resolve().then(() => claude.cliVersion(this.claudeProgram())),
+      Promise.resolve().then(() => claude.cliVersion(this.codexProgram(), AGENT_CLI.codex, 'codex')),
       github.authStatus(),
       git.version().then((detail) => ({ ok: true, detail }), (e: Error) => ({ ok: false, detail: e.message })),
     ])
-    this.state.env = { claude: cl, gh, git: gv }
+    this.state.env = { claude: cl, codex: cx, gh, git: gv }
     this.changed()
     if (cl.ok) await this.identify(DEFAULT_ACCOUNT.id)
   }
@@ -687,7 +727,7 @@ export class Engine {
       case 'assignTask':
         return this.assignTask(c.id, c.session)
       case 'startSession':
-        return this.startAdhocSession(c.repoId, c.title, c.prompt, c.workflow, c.useWorktree)
+        return this.startAdhocSession(c.repoId, c.title, c.prompt, c.workflow, c.useWorktree, c.agent)
       case 'sendMessage':
         return this.sendMessage(c.session, c.text)
       case 'sendQueuedNow':
@@ -743,12 +783,12 @@ export class Engine {
   /** Merges a patch, so concurrent edits of different fields never overwrite each other. */
   private updateSettings(patch: Partial<Settings>) {
     const next: Settings = { ...this.state.settings, ...patch }
-    const claudeChanged = next.claudePath !== this.state.settings.claudePath
+    const cliChanged = next.claudePath !== this.state.settings.claudePath || next.codexPath !== this.state.settings.codexPath
     this.store.saveSettings(next)
     this.state.settings = next
     this.state.cloneRoot = cloneRoot(next)
     this.changed()
-    if (claudeChanged) void this.checkEnvironment()
+    if (cliChanged) void this.checkEnvironment()
     this.schedule()
   }
 
@@ -803,7 +843,7 @@ export class Engine {
       id: 0, title, description: n.description, repoId: n.repoId, workflow: n.workflow || null, source: n.source,
       sourceNumber: n.sourceNumber, sourceUrl: n.sourceUrl, priority: clampPriority(n.priority), position: 0, status,
       assignedSession: null, sessionId: null, branch: null, worktree: null, attempts: 0, error: null, result: null,
-      createdAt: t0, updatedAt: t0, startedAt: null, finishedAt: null,
+      createdAt: t0, updatedAt: t0, startedAt: null, finishedAt: null, agent: n.agent ?? this.state.settings.agent,
     })
     this.store.addTaskEvent(task.id, status, status === 'queued' ? 'Created and queued' : 'Created; awaiting approval')
     this.state.tasks.push(task)
@@ -907,11 +947,12 @@ export class Engine {
   /** Starts queued tasks while there are free slots. */
   private schedule() {
     const s = this.state.settings
-    // Nothing new starts on an account Claude is refusing: it would fail at once.
-    if (s.schedulerPaused || isLimited(this.account(), now())) return
+    if (s.schedulerPaused) return
+    // Nothing new starts on an account Claude is refusing: it would fail at once. Other agents' tasks still do.
+    const tasks = isLimited(this.account(), now()) ? this.state.tasks.filter((t) => t.status !== 'queued' || this.agentOf(t) !== 'claude') : this.state.tasks
     for (;;) {
       const busy = new Set(this.live.keys())
-      const next = nextRunnable(this.state.tasks, this.state.deps, this.live.size + this.preparing.size, Math.max(1, s.maxConcurrent), busy)
+      const next = nextRunnable(tasks, this.state.deps, this.live.size + this.preparing.size, Math.max(1, s.maxConcurrent), busy)
       if (!next) break
       this.launchTask(next.id)
     }
@@ -999,7 +1040,7 @@ export class Engine {
       this.launch(spec)
       this.updateTask(id, (t) => (t.sessionId = sessionId))
     } catch (e) {
-      this.failTask(id, `Could not start Claude Code: ${(e as Error).message}`)
+      this.failTask(id, `Could not start ${AGENT_CLI[this.session(sessionId)?.agent ?? this.task(id)?.agent ?? 'claude']}: ${(e as Error).message}`)
     }
   }
 
@@ -1035,44 +1076,54 @@ export class Engine {
       instructions = composed.text
       rulesUsed = composed.used
     }
-    const dir = path.join(this.state.dataDir, 'sessions', spec.sessionId)
-    fs.mkdirSync(dir, { recursive: true })
-    const settingsFile = path.join(dir, 'settings.json')
-    fs.writeFileSync(settingsFile, gitGuard({ merge: s.mergePolicy, auto: s.permissionMode === 'auto', extra: s.extraAllow, branch: spec.branch ?? task?.branch, repos: this.state.repos.flatMap((r) => (r.github ? [r.github] : [])) }))
-    let promptFile: string | undefined
-    if (instructions.trim()) {
-      promptFile = path.join(dir, 'instructions.md')
-      fs.writeFileSync(promptFile, instructions)
-    }
-
     const generation = ++this.generation
     const sid = spec.sessionId
     const account = this.account().id
-    const proc = new claude.ClaudeProcess(
-      {
-        program: this.claudeProgram(),
-        cwd: spec.cwd,
-        mode: spec.resume ? { resume: sid } : { new: sid },
-        model: s.model,
-        permissionMode: s.permissionMode,
-        effort: s.effort,
-        appendSystemPromptFile: promptFile,
-        settingsFile,
-        maxBudgetUsd: s.maxBudgetUsd,
-        env: { ...(s.buildJobs > 0 ? { CARGO_BUILD_JOBS: String(s.buildJobs) } : {}), ...this.accountEnv(account) },
-        lowPriority: s.lowPriorityAgents,
-      },
-      (ev) => this.onProcessEvent(sid, generation, ev),
-    )
-    if (proc.failedToStart) throw new Error(`\`${this.claudeProgram()}\` could not be started. Check the CLI path in Settings.`)
-    proc.send(claude.initialize(`init-${generation}`))
-    proc.send(claude.userMessage(spec.message))
+    const agent: AgentKind = existing?.agent ?? task?.agent ?? spec.agent ?? s.agent
+    const child = { cwd: spec.cwd, lowPriority: s.lowPriorityAgents }
+    const jobs: Record<string, string> = s.buildJobs > 0 ? { CARGO_BUILD_JOBS: String(s.buildJobs) } : {}
+    const onEvent = (ev: claude.ProcessEvent) => this.onProcessEvent(sid, generation, ev)
+    let program: string
+    let proc: claude.Agent
+    if (agent === 'codex') {
+      program = this.codexProgram()
+      // Codex keeps its own record of the conversation, under an id of its own.
+      proc = new CodexProcess({ ...child, program, thread: spec.resume ? (existing?.thread ?? null) : null, instructions, env: jobs }, onEvent)
+    } else {
+      program = this.claudeProgram()
+      const dir = path.join(this.state.dataDir, 'sessions', sid)
+      fs.mkdirSync(dir, { recursive: true })
+      const settingsFile = path.join(dir, 'settings.json')
+      fs.writeFileSync(settingsFile, gitGuard({ merge: s.mergePolicy, auto: s.permissionMode === 'auto', extra: s.extraAllow, branch: spec.branch ?? task?.branch, repos: this.state.repos.flatMap((r) => (r.github ? [r.github] : [])) }))
+      let promptFile: string | undefined
+      if (instructions.trim()) {
+        promptFile = path.join(dir, 'instructions.md')
+        fs.writeFileSync(promptFile, instructions)
+      }
+      proc = new claude.ClaudeProcess(
+        {
+          ...child,
+          program,
+          mode: spec.resume ? { resume: sid } : { new: sid },
+          model: s.model,
+          permissionMode: s.permissionMode,
+          effort: s.effort,
+          appendSystemPromptFile: promptFile,
+          settingsFile,
+          maxBudgetUsd: s.maxBudgetUsd,
+          env: { ...jobs, ...this.accountEnv(account) },
+        },
+        onEvent,
+      )
+    }
+    if (proc.failedToStart) throw new Error(`\`${program}\` could not be started. Check the CLI path in Settings.`)
+    proc.user(spec.message)
 
     const t = now()
     const session: Session = existing
       ? { ...existing, status: 'starting', endedAt: null, error: null, pid: proc.pid, lastActivity: t, taskId: spec.taskId ?? existing.taskId }
       : {
-          id: sid, taskId: spec.taskId, repoId: spec.repoId, title: spec.title, cwd: spec.cwd, model: s.model || 'default', status: 'starting',
+          id: sid, agent, thread: null, taskId: spec.taskId, repoId: spec.repoId, title: spec.title, cwd: spec.cwd, model: agent === 'claude' ? s.model || 'default' : 'default', status: 'starting',
           startedAt: t, endedAt: null, lastActivity: t, costUsd: 0, inputTokens: 0, outputTokens: 0, turns: 0, instructions, rulesUsed, pid: proc.pid, error: null,
         }
     this.live.set(sid, {
@@ -1164,7 +1215,11 @@ export class Engine {
     }
     switch (msg.kind) {
       case 'init':
-        if (msg.model) this.updateSession(sid, (s) => (s.model = msg.model))
+        this.updateSession(sid, (s) => {
+          if (msg.model) s.model = msg.model
+          // An agent that names the conversation itself (Codex): resuming needs that name.
+          if (msg.sessionId && msg.sessionId !== sid) s.thread = msg.sessionId
+        })
         return this.setSegment(sid, 'Thinking', 'running')
       case 'assistant':
         live.inTurn = true
@@ -1190,8 +1245,17 @@ export class Engine {
         return
       case 'permission':
         return this.onPermission(sid, live, msg.request)
+      case 'permission_cleared': {
+        const q = this.state.questions.find((x) => x.id === live.pending.get(msg.requestId))
+        if (!q || !live.pending.delete(msg.requestId)) return
+        this.resolveQuestion(q, 'expired', null, now())
+        this.unblocked(q, live, 'The agent no longer needs an answer')
+        // Its turn may already be over, with only this prompt keeping the process open.
+        if (!live.inTurn) this.finishIfIdle(sid, live)
+        return
+      }
       case 'other_control':
-        live.proc.send(claude.controlError(msg.requestId, `Craft Pilot does not handle \`${msg.subtype}\` requests`))
+        live.proc.refuse(msg.requestId, `Craft Pilot does not handle \`${msg.subtype}\` requests`)
         return
       case 'result':
         return this.onResult(sid, live, msg.result)
@@ -1264,6 +1328,15 @@ export class Engine {
 
   private onPermission(sid: string, live: Live, req: claude.PermissionRequest) {
     const s = this.session(sid)
+    const cmd = claude.shellCommand(req.toolName, req.input)
+    // Codex asks before a command leaves its sandbox (git's own folder and the network are outside
+    // it). The rules Claude Code is handed answer what they cover; the rest is the developer's call.
+    if (s?.agent === 'codex' && cmd) {
+      const { mergePolicy, extraAllow } = this.state.settings
+      const verdict = guardVerdict(cmd, guardRules({ merge: mergePolicy, extra: extraAllow, branch: this.task(s.taskId)?.branch }))
+      if (verdict === 'allow') return live.proc.allow(req.requestId, req.input)
+      if (verdict === 'deny') return live.proc.deny(req.requestId, "Craft Pilot's rules do not allow this command (a push to the default branch, or a merge while merging is turned off). Do not retry it; leave it to the developer.")
+    }
     const kind: QuestionKind = req.toolName === 'AskUserQuestion' ? 'question' : req.toolName === 'ExitPlanMode' ? 'plan' : 'permission'
     const summary = claude.summarizeTool(req.toolName, req.input)
     let context = ''
@@ -1278,7 +1351,7 @@ export class Engine {
       id = this.store.insertQuestion(q)
     } catch {
       // Without a stored question nobody could answer; reject so the session isn't stuck.
-      live.proc.send(claude.deny(req.requestId, 'Craft Pilot could not record this request.'))
+      live.proc.deny(req.requestId, 'Craft Pilot could not record this request.')
       return
     }
     this.state.questions.unshift({ ...q, id })
@@ -1288,7 +1361,15 @@ export class Engine {
     if (s?.taskId != null) this.setTaskStatus(s.taskId, 'blocked', 'Waiting for input')
     const what = kind === 'question' ? 'has a question' : kind === 'plan' ? 'wants a plan approved' : `asks to run ${summary}`
     this.log('question', 'warning', `${s?.title ?? 'A session'} ${what}`, this.sessionRefs(sid))
-    this.notify('Claude needs your input', `${s?.title ?? ''} ${truncate(what, 120)}`)
+    this.notify(`${AGENT_LABEL[s?.agent ?? 'claude']} needs your input`, `${s?.title ?? ''} ${truncate(what, 120)}`)
+  }
+
+  /** A session's last open prompt is gone: it works again. */
+  private unblocked(q: Question, live: Live, note: string) {
+    if (live.pending.size > 0) return
+    this.updateSession(q.sessionId, (s) => (s.status = 'working'))
+    this.setSegment(q.sessionId, 'Continuing', 'running')
+    if (q.taskId != null) this.setTaskStatus(q.taskId, 'running', note)
   }
 
   /**
@@ -1330,27 +1411,21 @@ export class Engine {
     const q = this.state.questions.find((x) => x.id === questionId && x.status === 'pending')
     if (!q) return
     if (q.kind === 'blocked') return this.answerBlocked(q, answer)
-    const line =
-      answer.kind === 'allow' ? claude.allow(q.requestId, q.input)
-      : answer.kind === 'deny' ? claude.deny(q.requestId, answer.message.trim() || 'The developer declined this action.')
-      : claude.allow(q.requestId, claude.withAnswers(q.input, answer.answers))
     const live = this.live.get(q.sessionId)
     const t = now()
     if (!live || !live.pending.delete(q.requestId)) {
       this.resolveQuestion(q, 'expired', null, t)
       return this.log('question', 'warning', 'That session has ended; the answer could not be delivered')
     }
-    live.proc.send(line)
+    if (answer.kind === 'allow') live.proc.allow(q.requestId, q.input)
+    else if (answer.kind === 'deny') live.proc.deny(q.requestId, answer.message.trim() || 'The developer declined this action.')
+    else live.proc.answer(q.requestId, q.input, answer.answers)
     const text =
       answer.kind === 'allow' ? 'Allowed'
       : answer.kind === 'deny' ? (answer.message.trim() ? `Denied: ${answer.message.trim()}` : 'Denied')
       : answer.answers.map(([qq, a]) => `${qq} → ${a}`).join('\n')
     this.resolveQuestion(q, 'answered', text, t)
-    if (live.pending.size === 0) {
-      this.updateSession(q.sessionId, (s) => (s.status = 'working'))
-      this.setSegment(q.sessionId, 'Continuing', 'running')
-      if (q.taskId != null) this.setTaskStatus(q.taskId, 'running', 'Input received')
-    }
+    this.unblocked(q, live, 'Input received')
     this.log('decision', 'info', `${q.kind === 'plan' ? 'Plan' : q.kind === 'question' ? 'Question' : 'Permission'}: ${truncate(text, 140)}`, this.sessionRefs(q.sessionId))
   }
 
@@ -1373,10 +1448,7 @@ export class Engine {
       live.acked = 0
     }
     live.inTurn = false
-    // A queued message goes next. Otherwise EOF lets the CLI exit cleanly once nothing is left: no
-    // message of ours in flight, no open prompt, and no background job whose wake-up turn may still
-    // need to ask. Follow-ups resume the session.
-    if (!this.deliverQueued(sid, live) && live.unanswered === 0 && live.pending.size === 0 && live.background.length === 0) live.proc.closeStdin()
+    this.finishIfIdle(sid, live)
     if (!ours && r.numTurns === 0) return
     live.turnOk = !r.isError
     live.lastResult = r.result
@@ -1396,6 +1468,15 @@ export class Engine {
     const text = r.result?.trim() ? r.result : r.isError ? `Turn ended with an error (${r.subtype})` : 'Turn finished'
     this.addEntry(sid, 'result', null, text, r.isError)
     if (s?.taskId != null && r.result?.trim()) this.updateTask(s.taskId, (t) => (t.result = r.result))
+  }
+
+  /**
+   * Between turns: a queued message goes next. Otherwise EOF lets the CLI exit cleanly once nothing
+   * is left: no message of ours in flight, no open prompt, and no background job whose wake-up turn
+   * may still need to ask. Follow-ups resume the session.
+   */
+  private finishIfIdle(sid: string, live: Live) {
+    if (!this.deliverQueued(sid, live) && live.unanswered === 0 && live.pending.size === 0 && live.background.length === 0) live.proc.closeStdin()
   }
 
   private onExit(sid: string, code: number | null) {
@@ -1425,7 +1506,7 @@ export class Engine {
       error = live.lastResult?.trim() || 'The turn ended with an error'
     } else {
       ;[status, segState, taskStatus] = ['failed', 'failed', 'failed']
-      error = `Claude Code exited before finishing (exit code ${code ?? 'unknown'})${stderr ? `:\n${stderr}` : ''}`
+      error = `${AGENT_CLI[this.session(sid)?.agent ?? 'claude']} exited before finishing (exit code ${code ?? 'unknown'})${stderr ? `:\n${stderr}` : ''}`
     }
     if (live.segment) this.closeSegment(live.segment.id, t, segState)
     if (error) this.addEntry(sid, 'error', null, error, true)
@@ -1467,7 +1548,7 @@ export class Engine {
     const live = this.live.get(sid)
     if (!live) return
     live.stop = reason
-    live.proc.send(claude.interrupt(`stop-${live.generation}`))
+    live.proc.interrupt()
     live.proc.closeStdin()
     const gen = live.generation
     setTimeout(() => {
@@ -1501,7 +1582,7 @@ export class Engine {
 
   /** Writes a message to a running session. Mid-turn, Claude picks it up at its next step. */
   private deliver(sid: string, live: Live, text: string) {
-    live.proc.send(claude.userMessage(text))
+    live.proc.user(text)
     live.unanswered++
     live.inTurn = true
     this.addEntry(sid, 'user', null, text, false)
@@ -1535,12 +1616,12 @@ export class Engine {
     this.changed()
   }
 
-  private startAdhocSession(repoId: Id | null, title: string, prompt: string, workflow: string | null, useWorktree: boolean) {
+  private startAdhocSession(repoId: Id | null, title: string, prompt: string, workflow: string | null, useWorktree: boolean, agent?: AgentKind) {
     if (!prompt.trim()) return
     const name = title.trim() || truncate(prompt.split('\n')[0], 60)
     // A worktree-backed ad-hoc session is an approved task, so it gets the same isolation.
     if (useWorktree && repoId != null) {
-      const id = this.createTask({ title: name, description: prompt, repoId, workflow, priority: 2, source: 'manual', sourceNumber: null, sourceUrl: null, approved: true, dependsOn: [] })
+      const id = this.createTask({ title: name, description: prompt, repoId, workflow, priority: 2, source: 'manual', sourceNumber: null, sourceUrl: null, approved: true, dependsOn: [], agent })
       // Explicit "start now": jump the queue even when all slots are busy.
       if (id != null && this.task(id)?.status === 'queued') this.launchTask(id)
       return
@@ -1548,7 +1629,7 @@ export class Engine {
     try {
       this.launch({
         sessionId: randomUUID(), resume: false, taskId: null, repoId, cwd: this.repo(repoId)?.path ?? (process.env.USERPROFILE || process.env.HOME || '.'),
-        title: name, message: prompt, workflow, branch: null,
+        title: name, message: prompt, workflow, branch: null, agent,
       })
     } catch (e) {
       this.log('error', 'error', `Could not start session: ${(e as Error).message}`)

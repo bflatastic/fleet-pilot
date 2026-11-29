@@ -2,7 +2,9 @@
 // See docs/CLAUDE_CODE_INTEGRATION.md for why this mode is used.
 
 import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import fs from 'node:fs'
 import os from 'node:os'
+import path from 'node:path'
 import readline from 'node:readline'
 
 import { planLabel, type UsageWindow } from '../../shared/model'
@@ -40,6 +42,8 @@ export type Incoming =
   | { kind: 'user_replay' }
   | { kind: 'result'; result: TurnResult }
   | { kind: 'permission'; request: PermissionRequest }
+  /** The agent withdrew a permission request nobody answered. */
+  | { kind: 'permission_cleared'; requestId: string }
   | { kind: 'other_control'; requestId: string; subtype: string }
   /** The current list of background jobs (`run_in_background` commands), by description. */
   | { kind: 'background'; tasks: string[] }
@@ -59,9 +63,9 @@ export interface Usage {
 /** What Claude Code answers once a plan limit is used up ("You've hit your weekly limit · resets Mon 12:00am"). */
 export const LIMIT_TEXT = /\bhit your (\w+ )?limit\b|usage limit reached/i
 
-type J = Record<string, unknown>
-const str = (v: unknown) => (typeof v === 'string' ? v : '')
-const num = (v: unknown) => (typeof v === 'number' ? v : 0)
+export type J = Record<string, unknown>
+export const str = (v: unknown) => (typeof v === 'string' ? v : '')
+export const num = (v: unknown) => (typeof v === 'number' ? v : 0)
 
 /** tool_result content is a string or a list of content blocks. */
 function contentText(v: unknown): string {
@@ -189,9 +193,8 @@ export function shellCommand(name: string, input: unknown): string | null {
 
 // ----- command line -------------------------------------------------------------------------
 
-export interface SpawnConfig {
+export interface SpawnConfig extends ChildOptions {
   program: string
-  cwd: string
   mode: { new: string } | { resume: string }
   model?: string
   permissionMode?: string
@@ -199,9 +202,6 @@ export interface SpawnConfig {
   appendSystemPromptFile?: string
   settingsFile?: string
   maxBudgetUsd?: number
-  env?: Record<string, string>
-  /** Run the CLI and everything it starts (cargo, tests) below normal priority. */
-  lowPriority: boolean
 }
 
 export function buildArgs(cfg: SpawnConfig): string[] {
@@ -217,11 +217,20 @@ export function buildArgs(cfg: SpawnConfig): string[] {
   return a
 }
 
-/** A `.js`/`.mjs` program runs with the current Node/Electron binary (used by tests). */
-function resolveProgram(program: string): { cmd: string; prefix: string[]; env: Record<string, string> } {
-  return /\.(c|m)?js$/i.test(program)
-    ? { cmd: process.execPath, prefix: [program], env: { ELECTRON_RUN_AS_NODE: '1' } }
-    : { cmd: program, prefix: [], env: {} }
+const onPath = (file: string) => (process.env.PATH ?? '').split(path.delimiter).some((dir) => dir && fs.existsSync(path.join(dir, file)))
+/** One argument on a cmd.exe command line; null when it can't be passed that way safely. */
+const shellArg = (a: string) => (/["%\r\n]/.test(a) ? null : /^[\w./:=\\-]+$/.test(a) ? a : `"${a}"`)
+
+/**
+ * What to hand `spawn`/`execFile` to run a CLI. A `.js`/`.mjs` program runs with the current
+ * Node/Electron binary (used by tests). On Windows a CLI installed with npm is a `.cmd` shim, which
+ * only a shell can start.
+ */
+export function resolveProgram(program: string, args: string[]): { cmd: string; args: string[]; env: Record<string, string>; shell: boolean } {
+  if (/\.(c|m)?js$/i.test(program)) return { cmd: process.execPath, args: [program, ...args], env: { ELECTRON_RUN_AS_NODE: '1' }, shell: false }
+  const shim = process.platform === 'win32' && (/\.(cmd|bat)$/i.test(program) || (!path.extname(program) && !onPath(`${program}.exe`) && onPath(`${program}.cmd`)))
+  const line = shim ? [program, ...args].map(shellArg) : []
+  return shim && !line.includes(null) ? { cmd: line.join(' '), args: [], env: {}, shell: true } : { cmd: program, args, env: {}, shell: false }
 }
 
 // ----- process ------------------------------------------------------------------------------
@@ -232,22 +241,56 @@ export type ProcessEvent =
   | { kind: 'stderr'; line: string }
   | { kind: 'exited'; code: number | null }
 
-/** One Claude Code child process. Events arrive in order and always end with `exited`. */
-export class ClaudeProcess {
+/**
+ * What the engine needs from a running agent, whichever CLI it is. Each driver translates its CLI's
+ * own protocol into `ProcessEvent`s and these calls.
+ */
+export interface Agent {
+  readonly pid: number | null
+  /** True if the process failed to start (e.g. CLI not found). */
+  readonly failedToStart: boolean
+  readonly stdinIsOpen: boolean
+  /** A message from the developer: starts a turn, or joins the one that is running. */
+  user(text: string): void
+  /** Stops the running turn. */
+  interrupt(): void
+  /** Answers to a `permission` request, by its `requestId`. */
+  allow(requestId: string, input: unknown): void
+  answer(requestId: string, input: unknown, answers: [string, string][]): void
+  deny(requestId: string, message: string): void
+  /** Answers a request the engine has no handling for (`other_control`). */
+  refuse(requestId: string, error: string): void
+  /** EOF: lets the CLI finish its turn and exit. */
+  closeStdin(): void
+  /** Kills the process and everything it started. */
+  kill(): void
+}
+
+export interface ChildOptions {
+  cwd: string
+  env?: Record<string, string>
+  /** Run the CLI and everything it starts (cargo, tests) below normal priority. */
+  lowPriority: boolean
+}
+
+/** One agent CLI child process, talking in lines. Events arrive in order and always end with `exited`. */
+export abstract class AgentChild {
   private child: ChildProcess
   private stdinOpen = true
+  private exited = false
   readonly pid: number | null
 
-  constructor(cfg: SpawnConfig, onEvent: (e: ProcessEvent) => void) {
-    const { cmd, prefix, env } = resolveProgram(cfg.program)
-    this.child = spawn(cmd, [...prefix, ...buildArgs(cfg)], {
-      cwd: cfg.cwd,
-      env: { ...process.env, ...env, ...cfg.env },
+  constructor(program: string, args: string[], opts: ChildOptions, protected emit: (e: ProcessEvent) => void) {
+    const run = resolveProgram(program, args)
+    this.child = spawn(run.cmd, run.args, {
+      cwd: opts.cwd,
+      env: { ...process.env, ...run.env, ...opts.env },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
+      shell: run.shell,
     })
     this.pid = this.child.pid ?? null
-    if (this.pid && cfg.lowPriority) {
+    if (this.pid && opts.lowPriority) {
       // On Windows the priority class is inherited by everything the agent runs.
       try {
         os.setPriority(this.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)
@@ -255,37 +298,31 @@ export class ClaudeProcess {
         // Not fatal: the agent just runs at normal priority.
       }
     }
-    let exited = false
     const exit = (code: number | null) => {
-      if (!exited) {
-        exited = true
-        onEvent({ kind: 'exited', code })
+      if (!this.exited) {
+        this.exited = true
+        emit({ kind: 'exited', code })
       }
     }
     this.child.on('error', (e) => {
-      onEvent({ kind: 'stderr', line: e.message })
+      emit({ kind: 'stderr', line: e.message })
       exit(null)
     })
     this.child.stdin!.on('error', () => (this.stdinOpen = false))
-    readline.createInterface({ input: this.child.stdout! }).on('line', (l) => {
-      if (!l.trim()) return
-      try {
-        onEvent({ kind: 'message', msg: parseLine(l) })
-      } catch {
-        onEvent({ kind: 'unparsed', line: l })
-      }
-    })
-    readline.createInterface({ input: this.child.stderr! }).on('line', (l) => l.trim() && onEvent({ kind: 'stderr', line: l }))
+    readline.createInterface({ input: this.child.stdout! }).on('line', (l) => l.trim() && this.onLine(l))
+    readline.createInterface({ input: this.child.stderr! }).on('line', (l) => l.trim() && emit({ kind: 'stderr', line: l }))
     // 'close' fires after stdout/stderr are drained, so `exited` really is last.
     this.child.on('close', (code) => exit(code))
   }
 
-  /** True if the process failed to start (e.g. CLI not found). */
+  /** One non-empty stdout line. */
+  protected abstract onLine(line: string): void
+
   get failedToStart() {
     return this.pid == null
   }
 
-  send(l: string): boolean {
+  protected send(l: string): boolean {
     if (!this.stdinOpen) return false
     this.child.stdin!.write(`${l}\n`)
     return true
@@ -295,7 +332,6 @@ export class ClaudeProcess {
     return this.stdinOpen
   }
 
-  /** EOF: lets the CLI finish its turn and exit. */
   closeStdin() {
     if (this.stdinOpen) {
       this.stdinOpen = false
@@ -303,10 +339,9 @@ export class ClaudeProcess {
     }
   }
 
-  /** Kills the process and everything it started. */
   kill() {
     this.closeStdin()
-    if (this.pid == null) return
+    if (this.pid == null || this.exited) return
     if (process.platform === 'win32') {
       spawn('taskkill', ['/PID', String(this.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
     } else {
@@ -315,12 +350,47 @@ export class ClaudeProcess {
   }
 }
 
+/** One Claude Code child process. */
+export class ClaudeProcess extends AgentChild implements Agent {
+  constructor(cfg: SpawnConfig, onEvent: (e: ProcessEvent) => void) {
+    super(cfg.program, buildArgs(cfg), cfg, onEvent)
+    this.send(initialize('init'))
+  }
+
+  protected onLine(l: string) {
+    try {
+      this.emit({ kind: 'message', msg: parseLine(l) })
+    } catch {
+      this.emit({ kind: 'unparsed', line: l })
+    }
+  }
+
+  user(text: string) {
+    this.send(userMessage(text))
+  }
+  interrupt() {
+    this.send(interrupt('stop'))
+  }
+  allow(requestId: string, input: unknown) {
+    this.send(allow(requestId, input))
+  }
+  answer(requestId: string, input: unknown, answers: [string, string][]) {
+    this.send(allow(requestId, withAnswers(input, answers)))
+  }
+  deny(requestId: string, message: string) {
+    this.send(deny(requestId, message))
+  }
+  refuse(requestId: string, error: string) {
+    this.send(controlError(requestId, error))
+  }
+}
+
 /** Who is signed in and on which plan (`claude auth status`); null when signed out or the CLI can't say. */
 export function signedIn(program: string, extraEnv: Record<string, string> = {}): Promise<{ plan: string | null; email: string | null } | null> {
-  const { cmd, prefix, env } = resolveProgram(program)
+  const run = resolveProgram(program, ['auth', 'status'])
   return new Promise((resolve) =>
     // The exit code is 1 when signed out; the JSON on stdout says so too.
-    execFile(cmd, [...prefix, 'auth', 'status'], { windowsHide: true, timeout: 20_000, env: { ...process.env, ...env, ...extraEnv } }, (_err, stdout) => {
+    execFile(run.cmd, run.args, { windowsHide: true, timeout: 20_000, shell: run.shell, env: { ...process.env, ...run.env, ...extraEnv } }, (_err, stdout) => {
       try {
         const v = JSON.parse(String(stdout)) as J
         resolve(v.loggedIn === true ? { plan: planLabel(str(v.subscriptionType), str(v.planTier)), email: str(v.email) || null } : null)
@@ -336,10 +406,9 @@ export function signedIn(program: string, extraEnv: Record<string, string> = {})
  * of the session history. Rejects when Claude Code reports nothing (not signed in, bad token).
  */
 export function probeUsage(program: string, cwd: string, extraEnv: Record<string, string> = {}): Promise<Usage> {
-  const { cmd, prefix, env } = resolveProgram(program)
-  const args = [...prefix, '-p', 'Reply with the single word ok.', '--model', 'haiku', '--output-format', 'stream-json', '--verbose', '--tools', '', '--no-session-persistence']
+  const run = resolveProgram(program, ['-p', 'Reply with the single word ok.', '--model', 'haiku', '--output-format', 'stream-json', '--verbose', '--tools', '', '--no-session-persistence'])
   return new Promise((resolve, reject) => {
-    const child = execFile(cmd, args, { cwd, windowsHide: true, timeout: 120_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...env, ...extraEnv } }, (err, stdout, stderr) => {
+    const child = execFile(run.cmd, run.args, { cwd, windowsHide: true, timeout: 120_000, maxBuffer: 16 * 1024 * 1024, shell: run.shell, env: { ...process.env, ...run.env, ...extraEnv } }, (err, stdout, stderr) => {
       const reports: Usage[] = []
       for (const l of String(stdout).split('\n')) {
         try {
@@ -358,10 +427,10 @@ export function probeUsage(program: string, cwd: string, extraEnv: Record<string
   })
 }
 
-/** `claude --version` for the environment check. */
-export function cliVersion(program: string): { ok: boolean; detail: string } {
-  const { cmd, prefix, env } = resolveProgram(program)
-  const r = spawnSync(cmd, [...prefix, '--version'], { encoding: 'utf8', windowsHide: true, env: { ...process.env, ...env }, timeout: 20_000 })
-  if (r.error) return { ok: false, detail: `Claude Code CLI not found (${r.error.message}). Install it and make sure \`claude\` is on PATH.` }
+/** `<cli> --version` for the environment check. `name` is what the CLI is called; `bin` its usual command. */
+export function cliVersion(program: string, name = 'Claude Code CLI', bin = 'claude'): { ok: boolean; detail: string } {
+  const run = resolveProgram(program, ['--version'])
+  const r = spawnSync(run.cmd, run.args, { encoding: 'utf8', windowsHide: true, shell: run.shell, env: { ...process.env, ...run.env }, timeout: 20_000 })
+  if (r.error) return { ok: false, detail: `${name} not found (${r.error.message}). Install it and make sure \`${bin}\` is on PATH.` }
   return r.status === 0 ? { ok: true, detail: r.stdout.trim() } : { ok: false, detail: (r.stderr || r.stdout).trim() }
 }

@@ -5,12 +5,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 
 import type { AppState, QueuedMessage } from '../../../shared/api'
 import type { Session, TranscriptEntry } from '../../../shared/model'
-import { isLive } from '../../../shared/model'
+import { AGENT_LABEL, isLive } from '../../../shared/model'
 import { MAX_PANES, sessionPanes } from '../../../shared/panes'
 import { QuestionCard } from './Inbox'
 import { Markdown } from '../components/Markdown'
 import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Prose, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
-import { bytes, clockSecs, duration, money, shortModel, spend, startOfToday, tokens } from '../lib/format'
+import { bytes, clockSecs, duration, money, shortModel, spend, startOfToday, tokens, used } from '../lib/format'
 import { closeDetail, closePane, openBeside, openDialog, openRule, openSession, openTask, send, showSession, toast, ui, useUi, type SessionsView } from '../lib/store'
 import { useMedia } from '../lib/web-api'
 import { SessionTimeline } from './Timeline'
@@ -93,7 +93,7 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-medium">{x.title}</div>
                       <div className="faint truncate text-xs">
-                        {s.repos.find((r) => r.id === x.repoId)?.name ?? 'No repository'} · {shortModel(x.model)} · {duration((x.endedAt ?? Date.now()) - x.startedAt)} · {money(x.costUsd)}
+                        {s.repos.find((r) => r.id === x.repoId)?.name ?? 'No repository'} · {shortModel(x.model)} · {duration((x.endedAt ?? Date.now()) - x.startedAt)} · {used(x)}
                       </div>
                     </div>
                     {wide && selected != null && !open && (
@@ -181,7 +181,8 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
             shortModel(x.model),
             duration((x.endedAt ?? Date.now()) - x.startedAt),
             `${x.turns} turns`,
-            money(x.costUsd),
+            // Only Claude Code reports what a session cost.
+            ...(x.agent === 'claude' ? [money(x.costUsd)] : []),
             `${tokens(x.inputTokens)} in`,
             `${tokens(x.outputTokens)} out`,
             ...(res ? [`CPU ${Math.round(res.cpu / s.resources.cores)}%`, bytes(res.memory)] : []),
@@ -194,9 +195,9 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
         <button className="desktop-only btn btn-ghost btn-xs btn-square" title={`Open working directory: ${x.cwd}`} aria-label="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
         <button
           className="btn btn-ghost btn-xs btn-square"
-          title="Copy the Claude Code session id (for claude --resume)"
+          title={x.agent === 'codex' ? 'Copy the Codex thread id (for codex resume)' : 'Copy the Claude Code session id (for claude --resume)'}
           onClick={() => {
-            window.api.copy(x.id)
+            window.api.copy(x.thread ?? x.id)
             toast('info', 'Session id copied')
           }}
         >
@@ -233,7 +234,7 @@ function Conversation({ s, x, toolsOnly = false, dense = false }: { s: AppState;
           ))}
         </div>
       )}
-      <Transcript entries={entries} repo={s.repos.find((r) => r.id === x.repoId)?.github ?? null} toolsOnly={toolsOnly} dense={dense} working={x.status === 'working'} waitingOn={[...s.segments].reverse().find((g) => g.sessionId === x.id && g.end == null)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
+      <Transcript entries={entries} who={AGENT_LABEL[x.agent]} repo={s.repos.find((r) => r.id === x.repoId)?.github ?? null} toolsOnly={toolsOnly} dense={dense} working={x.status === 'working'} waitingOn={[...s.segments].reverse().find((g) => g.sessionId === x.id && g.end == null)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
       <Composer x={x} queued={s.queued[x.id] ?? []} dense={dense} />
     </>
   )
@@ -247,7 +248,7 @@ function SessionPane({ s, x, active, className }: { s: AppState; x: Session; act
     <section className={`surface flex min-h-0 min-w-0 flex-col p-3 animate-in ${active ? 'outline-1 -outline-offset-1 outline-primary/60' : ''} ${className}`} onPointerDownCapture={() => active || showSession(x.id)}>
       <div className="mb-2 flex items-center gap-1.5">
         <Dot tone={stalled ? 'warning' : SESSION_TONE[x.status]} pulse={x.status === 'working' && !stalled} />
-        <h2 className="ml-1 min-w-0 flex-1 truncate text-sm font-semibold" title={`${x.title} · ${shortModel(x.model)} · ${x.turns} turns · ${money(x.costUsd)}`}>
+        <h2 className="ml-1 min-w-0 flex-1 truncate text-sm font-semibold" title={`${x.title} · ${shortModel(x.model)} · ${x.turns} turns · ${used(x)}`}>
           {x.title}
         </h2>
         {x.taskId != null && <button className="btn btn-ghost btn-xs" onClick={() => openTask(x.taskId!)}>#{x.taskId}</button>}
@@ -274,8 +275,8 @@ function SessionPane({ s, x, active, className }: { s: AppState; x: Session; act
 }
 
 /** `waitingOn`: a background job Claude is waiting for (say, CI), shown instead of "working". */
-/** `repo`: the session's GitHub repository, so `#123` in Claude's messages links to it. */
-function Transcript({ entries, repo, toolsOnly, dense, working, waitingOn }: { entries: TranscriptEntry[] | null; repo: string | null; toolsOnly: boolean; dense: boolean; working: boolean; waitingOn: string | null }) {
+/** `repo`: the session's GitHub repository, so `#123` in the agent's messages links to it. `who`: the agent's name. */
+function Transcript({ entries, who, repo, toolsOnly, dense, working, waitingOn }: { entries: TranscriptEntry[] | null; who: string; repo: string | null; toolsOnly: boolean; dense: boolean; working: boolean; waitingOn: string | null }) {
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const list = entries?.filter((e) => !toolsOnly || e.kind === 'tool_use' || e.kind === 'tool_result') ?? []
@@ -303,11 +304,11 @@ function Transcript({ entries, repo, toolsOnly, dense, working, waitingOn }: { e
       {toolsOnly
         ? list.map((e) => <Entry key={e.id} e={e} />)
         : groupTools(list).map((g, i, all) =>
-            Array.isArray(g) ? <ToolGroup key={g[0]!.id} entries={g} active={working && i === all.length - 1} /> : <Entry key={g.id} e={g} repo={repo} />,
+            Array.isArray(g) ? <ToolGroup key={g[0]!.id} entries={g} active={working && i === all.length - 1} /> : <Entry key={g.id} e={g} repo={repo} who={who} />,
           )}
       {working && entries && (
         <div className="faint flex items-center gap-2 py-1 text-xs">
-          <span className="loading loading-dots loading-xs" /> {waitingOn ? `Waiting on ${waitingOn}…` : 'Claude is working…'}
+          <span className="loading loading-dots loading-xs" /> {waitingOn ? `Waiting on ${waitingOn}…` : `${who} is working…`}
         </div>
       )}
     </div>
@@ -381,7 +382,8 @@ function ToolGroup({ entries, active }: { entries: TranscriptEntry[]; active: bo
   )
 }
 
-function Entry({ e, repo }: { e: TranscriptEntry; repo?: string | null }) {
+/** `who` names the agent on its messages; tool entries don't show it. */
+function Entry({ e, repo, who }: { e: TranscriptEntry; repo?: string | null; who?: string }) {
   switch (e.kind) {
     case 'user':
       return (
@@ -397,7 +399,7 @@ function Entry({ e, repo }: { e: TranscriptEntry; repo?: string | null }) {
       return (
         <div className="py-1">
           <div className="mb-1 flex items-center gap-2 text-xs">
-            <span className="font-semibold">Claude</span>
+            <span className="font-semibold">{who}</span>
             <span className="faint">{clockSecs(e.at)}</span>
           </div>
           <Markdown repo={repo}>{e.text}</Markdown>
@@ -437,6 +439,7 @@ function Entry({ e, repo }: { e: TranscriptEntry; repo?: string | null }) {
 function Composer({ x, queued, dense }: { x: Session; queued: QueuedMessage[]; dense: boolean }) {
   const [text, setText] = useState('')
   const busy = isLive(x.status)
+  const who = AGENT_LABEL[x.agent]
   const submit = () => {
     if (!text.trim()) return
     send({ type: 'sendMessage', session: x.id, text: text.trim() })
@@ -446,12 +449,12 @@ function Composer({ x, queued, dense }: { x: Session; queued: QueuedMessage[]; d
     <div className="mt-3 rounded-box border hairline bg-base-200 p-2 focus-within:border-primary/50">
       {queued.length > 0 && (
         <div className="mb-2 space-y-1 border-b hairline pb-2">
-          <div className="faint px-1 text-xs">Queued · sent when Claude finishes this turn</div>
+          <div className="faint px-1 text-xs">Queued · sent when {who} finishes this turn</div>
           {queued.map((m) => (
             <div key={m.id} className="flex items-center gap-2 rounded-md bg-base-content/4 py-1 pr-1 pl-2.5 text-sm">
               <Clock size={13} className="faint shrink-0" aria-hidden />
               <span className="min-w-0 flex-1 truncate" title={m.text}>{m.text}</span>
-              <button className="btn btn-ghost btn-xs shrink-0" title="Send to Claude now; it picks the message up at its next step" onClick={() => send({ type: 'sendQueuedNow', session: x.id, id: m.id })}>
+              <button className="btn btn-ghost btn-xs shrink-0" title={`Send to ${who} now; it picks the message up at its next step`} onClick={() => send({ type: 'sendQueuedNow', session: x.id, id: m.id })}>
                 <Send size={12} /> Send now
               </button>
               <button className="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Remove from queue" title="Remove from queue" onClick={() => send({ type: 'removeQueued', session: x.id, id: m.id })}>
@@ -467,7 +470,7 @@ function Composer({ x, queued, dense }: { x: Session; queued: QueuedMessage[]; d
           className={`min-w-0 resize-none bg-transparent px-2 py-1 text-sm outline-none placeholder:text-faint ${dense ? 'max-h-32 flex-1 [field-sizing:content]' : 'w-full'}`}
           rows={dense ? 1 : 3}
           aria-label={`Message to ${x.title}`}
-          placeholder={dense ? (busy ? 'Queue a message…' : 'Send a follow-up…') : busy ? 'Queue a message; it is sent when Claude finishes this turn…' : 'Send a follow-up; the conversation resumes in its folder…'}
+          placeholder={dense ? (busy ? 'Queue a message…' : 'Send a follow-up…') : busy ? `Queue a message; it is sent when ${who} finishes this turn…` : 'Send a follow-up; the conversation resumes in its folder…'}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {

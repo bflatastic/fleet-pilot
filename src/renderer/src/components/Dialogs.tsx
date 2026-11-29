@@ -5,8 +5,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import type { AppState, Loadable } from '../../../shared/api'
 import { MERGE_METHOD_LABEL, parseRepoSlug, type MergeMethod, type RemoteRepo } from '../../../shared/github'
-import type { Id } from '../../../shared/model'
-import { isTerminal } from '../../../shared/model'
+import type { AgentKind, Id } from '../../../shared/model'
+import { AGENT_LABEL, AGENT_OPTIONS, isTerminal } from '../../../shared/model'
 import { agoIso, priorityLabel } from '../lib/format'
 import { closeDialog, go, send, useUi, type Dialog, type RepoSource } from '../lib/store'
 import { REMOTE } from '../lib/web-api'
@@ -96,7 +96,20 @@ export function PrioritySelect({ value, onChange, className = 'w-full' }: { valu
   )
 }
 
+/** Which agent does the work. Shown once there is a choice: the Codex CLI is installed. */
+function AgentField({ s, value, onChange }: { s: AppState; value: AgentKind; onChange: (v: AgentKind) => void }) {
+  if (!s.env.codex?.ok) return null
+  return (
+    <Field label="Agent">
+      <div className="flex">
+        <Segmented value={value} options={AGENT_OPTIONS} onChange={onChange} />
+      </div>
+    </Field>
+  )
+}
+
 function NewTask({ s, repoId, ...preset }: { s: AppState; repoId?: Id | null; workflow?: string; title?: string }) {
+  const [agent, setAgent] = useState(s.settings.agent)
   const [title, setTitle] = useState(preset.title ?? '')
   const [description, setDescription] = useState('')
   const [repo, setRepo] = useState<Id | null>(repoId ?? (s.repos.length === 1 ? s.repos[0].id : null))
@@ -107,14 +120,14 @@ function NewTask({ s, repoId, ...preset }: { s: AppState; repoId?: Id | null; wo
   const valid = title.trim() && repo != null
   const submit = () => {
     if (!valid) return
-    send({ type: 'createTask', task: { title, description, repoId: repo, workflow, priority, source: 'manual', sourceNumber: null, sourceUrl: null, approved, dependsOn } })
+    send({ type: 'createTask', task: { title, description, repoId: repo, workflow, priority, source: 'manual', sourceNumber: null, sourceUrl: null, approved, dependsOn, agent } })
     closeDialog()
   }
   const candidates = s.tasks.filter((t) => !isTerminal(t.status)).slice(-12)
   return (
     <Modal title="New task" footer={<Footer confirm="Create task" disabled={!valid} onConfirm={submit} />}>
       <Field label="Title">
-        <input autoFocus className="input input-sm w-full" placeholder="What should Claude do?" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
+        <input autoFocus className="input input-sm w-full" placeholder={`What should ${AGENT_LABEL[agent]} do?`} value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
       </Field>
       <div className="grid gap-3 md:grid-cols-[2fr_1.5fr_1fr]">
         <Field label="Repository">
@@ -127,6 +140,7 @@ function NewTask({ s, repoId, ...preset }: { s: AppState; repoId?: Id | null; wo
           <PrioritySelect value={priority} onChange={setPriority} />
         </Field>
       </div>
+      <AgentField s={s} value={agent} onChange={setAgent} />
       <Field label="Instructions">
         <textarea className="textarea textarea-sm h-36 w-full" placeholder="Context, acceptance criteria, links… (Markdown)" value={description} onChange={(e) => setDescription(e.target.value)} />
       </Field>
@@ -158,9 +172,10 @@ function NewSession({ s, repoId }: { s: AppState; repoId?: Id | null }) {
   const [prompt, setPrompt] = useState('')
   const [workflow, setWorkflow] = useState<string | null>(null)
   const [useWorktree, setUseWorktree] = useState(true)
+  const [agent, setAgent] = useState(s.settings.agent)
   const submit = () => {
     if (!prompt.trim()) return
-    send({ type: 'startSession', repoId: repo, title, prompt, workflow, useWorktree })
+    send({ type: 'startSession', repoId: repo, title, prompt, workflow, useWorktree, agent })
     closeDialog()
   }
   return (
@@ -173,6 +188,7 @@ function NewSession({ s, repoId }: { s: AppState; repoId?: Id | null }) {
           <WorkflowSelect s={s} value={workflow} onChange={setWorkflow} />
         </Field>
       </div>
+      <AgentField s={s} value={agent} onChange={setAgent} />
       <Field label="Title (optional)">
         <input className="input input-sm w-full" value={title} onChange={(e) => setTitle(e.target.value)} />
       </Field>
@@ -180,7 +196,7 @@ function NewSession({ s, repoId }: { s: AppState; repoId?: Id | null }) {
         <textarea
           autoFocus
           className="textarea textarea-sm h-32 w-full"
-          placeholder="Ask Claude anything…  (Ctrl Enter to start)"
+          placeholder={`Ask ${AGENT_LABEL[agent]} anything…  (Ctrl Enter to start)`}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && e.ctrlKey && submit()}

@@ -275,7 +275,7 @@ export function QuestionCard({ s, q, compact = false }: { s: AppState; q: Questi
           <p className="font-medium break-words">{questionSummary(q)}</p>
           {isMerge && <p className="text-sm text-warning">This merges a pull request on GitHub.</p>}
           <Code maxHeight={220}>{q.context}</Code>
-          <input className="input input-sm w-full" placeholder="Optional guidance for Claude (sent if you deny)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <input className="input input-sm w-full" placeholder="Optional guidance for the agent (sent if you deny)" value={note} onChange={(e) => setNote(e.target.value)} />
           <div className="flex gap-2">
             <button className="btn btn-primary btn-sm" onClick={() => answer({ type: 'answer', questionId: q.id, answer: { kind: 'allow' } })}>
               <Check size={14} /> Allow

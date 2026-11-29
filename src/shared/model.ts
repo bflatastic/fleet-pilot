@@ -23,6 +23,13 @@ export const isWaiting = (s: TaskStatus) => s === 'draft' || s === 'queued' || s
 
 export type TaskSource = 'manual' | 'issue' | 'pr'
 
+/** The coding agents Craft Pilot can drive, by what their sessions are called. */
+export const AGENT_LABEL = { claude: 'Claude', codex: 'Codex' } as const
+export type AgentKind = keyof typeof AGENT_LABEL
+export const AGENT_OPTIONS = Object.entries(AGENT_LABEL) as [AgentKind, string][]
+/** Their command-line tools. */
+export const AGENT_CLI: Record<AgentKind, string> = { claude: 'Claude Code', codex: 'Codex CLI' }
+
 export const SESSION_STATUS_LABEL = {
   starting: 'Starting',
   working: 'Working',
@@ -76,6 +83,8 @@ export interface Task {
   description: string
   repoId: Id | null
   workflow: string | null
+  /** The agent that works on it. A task continued in an existing session uses that session's agent. */
+  agent: AgentKind
   source: TaskSource
   sourceNumber: number | null
   sourceUrl: string | null
@@ -115,6 +124,9 @@ export interface RuleRef {
 export interface Session {
   /** Also the Claude Code session id, so `--resume` works. */
   id: string
+  agent: AgentKind
+  /** The agent's own id for the conversation, when it isn't `id` (a Codex thread). Resuming needs it. */
+  thread: string | null
   taskId: Id | null
   repoId: Id | null
   title: string
@@ -200,7 +212,7 @@ export function questionChoices(q: Pick<Question, 'input'>): Choice[] {
 
 /** One-line description of a question for lists and notifications. */
 export function questionSummary(q: Pick<Question, 'kind' | 'input' | 'toolName'>): string {
-  if (q.kind === 'question') return questionChoices(q)[0]?.question || 'Claude has a question'
+  if (q.kind === 'question') return questionChoices(q)[0]?.question || 'The agent has a question'
   if (q.kind === 'plan') return 'Approve the proposed plan'
   const input = (q.input ?? {}) as Record<string, unknown>
   const detail = ['command', 'file_path', 'url', 'pattern'].map((k) => input[k]).find((v) => typeof v === 'string') as string | undefined
@@ -330,6 +342,10 @@ export function usageWindows(a: Pick<ClaudeAccount, 'windows'>, nowMs: Millis): 
 export interface Settings {
   /** Empty = `claude` on PATH. A `.js`/`.mjs` path runs with Node (used by tests). */
   claudePath: string
+  /** Empty = `codex` on PATH. */
+  codexPath: string
+  /** The agent new tasks and sessions use unless another is picked. */
+  agent: AgentKind
   /** The Claude account new sessions run under (see ClaudeAccount). */
   account: string
   /** When the active account reaches its limit, carry on under another one that has room. */
@@ -364,6 +380,8 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   claudePath: '',
+  codexPath: '',
+  agent: 'claude',
   account: DEFAULT_ACCOUNT.id,
   autoSwitchAccount: false,
   maxConcurrent: 2,

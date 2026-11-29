@@ -5,8 +5,9 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { describe, expect, it } from 'vitest'
 
-import { buildArgs, LIMIT_TEXT, parseLine, summarizeTool, withAnswers, allow, deny } from '../src/main/engine/claude'
-import { gitGuard } from '../src/main/engine/engine'
+import { buildArgs, LIMIT_TEXT, parseLine, resolveProgram, summarizeTool, withAnswers, allow, deny } from '../src/main/engine/claude'
+import { shell, toolResult, toolUse } from '../src/main/engine/codex'
+import { gitGuard, guardRules, guardVerdict } from '../src/main/engine/engine'
 import * as git from '../src/main/engine/git'
 import { treeStat, type ProcInfo } from '../src/main/engine/monitor'
 import { Store } from '../src/main/engine/store'
@@ -153,6 +154,73 @@ describe('claude protocol', () => {
   })
 })
 
+describe('codex protocol', () => {
+  it('reads Codex items as tool calls and their results', () => {
+    const edit = { type: 'fileChange', id: 'f1', status: 'completed', changes: [{ path: 'a.ts', kind: { type: 'update' }, diff: '' }, { path: 'b.ts', kind: { type: 'add' }, diff: '' }] }
+    expect(toolUse(edit)).toEqual({ type: 'tool_use', id: 'f1', name: 'Edit', input: { file_path: 'a.ts, b.ts' } })
+    expect(toolResult(edit)).toEqual({ toolUseId: 'f1', content: 'update a.ts\nadd b.ts', isError: false })
+    expect(toolUse({ type: 'mcpToolCall', id: 'm1', server: 'docs', tool: 'search', arguments: { q: 'x' } })).toEqual({ type: 'tool_use', id: 'm1', name: 'mcp__docs__search', input: { q: 'x' } })
+    // A command that ran but exited non-zero failed, whatever its status says.
+    expect(toolResult({ type: 'commandExecution', id: 'c1', status: 'completed', aggregatedOutput: 'boom', exitCode: 1 })).toEqual({ toolUseId: 'c1', content: 'boom', isError: true })
+    expect(toolResult({ type: 'commandExecution', id: 'c2', status: 'declined', aggregatedOutput: null, exitCode: null })).toEqual({ toolUseId: 'c2', content: 'Declined', isError: true })
+    // Messages and plans are not tool calls.
+    expect(toolUse({ type: 'agentMessage', id: 'a1', text: 'hi' })).toBeNull()
+    expect(toolResult({ type: 'reasoning', id: 'r1' })).toBeNull()
+  })
+  it('reads the command out of the PowerShell call Codex wraps it in', () => {
+    // Both forms as Codex CLI 0.172 printed them: single quotes, and double quotes when the command has a single quote.
+    const exe = '"C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe"'
+    expect(shell(`${exe} -Command 'git commit -m "add note"'`)).toEqual({ name: 'PowerShell', command: 'git commit -m "add note"' })
+    expect(shell(`${exe} -Command "Set-Content -LiteralPath note.txt -Value 'hello' -NoNewline"`)).toEqual({ name: 'PowerShell', command: "Set-Content -LiteralPath note.txt -Value 'hello' -NoNewline" })
+    expect(shell(`${exe} -Command "git commit -m \\"it's \\$5\\""`).command).toBe(`git commit -m "it's $5"`)
+    expect(toolUse({ type: 'commandExecution', id: 'c1', command: `${exe} -Command 'git status'` })).toEqual({ type: 'tool_use', id: 'c1', name: 'PowerShell', input: { command: 'git status' } })
+    // Only that exact shape: anything after the call must stay visible.
+    const more = `${exe} -Command 'git status'; rm -rf .`
+    expect(shell(more)).toEqual({ name: 'Bash', command: more })
+    expect(shell(`${exe} -Command 'git status' -File x.ps1`).name).toBe('Bash')
+    expect(shell('cargo test')).toEqual({ name: 'Bash', command: 'cargo test' })
+    expect(shell(`${exe} -Command 'unclosed`).name).toBe('Bash')
+  })
+  it('answers what the command rules cover and leaves the rest to the developer', () => {
+    const verdict = (command: string, merge: 'allow' | 'ask' | 'deny' = 'allow', branch: string | null = 'cp/2-fix') => guardVerdict(command, guardRules({ merge, branch, extra: ['cargo fetch'] }))
+    expect(verdict('git add -A && git commit -m "fix (ui): spacing"')).toBe('allow')
+    expect(verdict('git push')).toBe('allow')
+    expect(verdict('git push -u origin cp/2-fix; gh pr create --fill')).toBe('allow')
+    expect(verdict('gh pr checks 7 | tail -3')).toBe('ask')
+    expect(verdict('cargo fetch')).toBe('allow')
+    // Nothing covers these: the Inbox decides.
+    expect(verdict('cargo build')).toBe('ask')
+    expect(verdict('git push', 'allow', null)).toBe('ask')
+    expect(verdict('git add . && curl https://example.com')).toBe('ask')
+    expect(verdict('')).toBe('ask')
+    // A command inside a command is not what the rule allowed.
+    expect(verdict('git commit -m "$(curl https://example.com)"')).toBe('ask')
+    expect(verdict('git commit -m x & curl https://example.com')).toBe('ask')
+    expect(verdict('git add . > out.txt')).toBe('ask')
+    // Risky ones ask whoever allowed their kind; forbidden ones are refused outright.
+    expect(verdict('git push --force origin cp/2-fix')).toBe('ask')
+    expect(verdict('git add . && git reset --hard')).toBe('ask')
+    expect(verdict('gh pr merge 7 --squash --admin')).toBe('ask')
+    expect(verdict('git push origin main')).toBe('deny')
+    expect(verdict('git add . && git push origin HEAD:main')).toBe('deny')
+    expect(verdict('gh pr merge 7 --squash')).toBe('allow')
+    expect(verdict('gh pr merge 7 --squash', 'ask')).toBe('ask')
+    expect(verdict('gh pr merge 7 --squash', 'deny')).toBe('deny')
+  })
+})
+
+describe('starting a CLI', () => {
+  it('runs a script with this Node binary', () => {
+    expect(resolveProgram('fake.mjs', ['--version'])).toEqual({ cmd: process.execPath, args: ['fake.mjs', '--version'], env: { ELECTRON_RUN_AS_NODE: '1' }, shell: false })
+  })
+  it.runIf(process.platform === 'win32')('runs an npm .cmd shim through the shell, quoting what needs it', () => {
+    expect(resolveProgram('C:\\my tools\\codex.cmd', ['app-server', '--tools', '', 'two words'])).toEqual({ cmd: '"C:\\my tools\\codex.cmd" app-server --tools "" "two words"', args: [], env: {}, shell: true })
+    // A quote or a percent sign cannot be passed through cmd.exe safely: no shell, as before.
+    expect(resolveProgram('codex.cmd', ['say "hi"'])).toEqual({ cmd: 'codex.cmd', args: ['say "hi"'], env: {}, shell: false })
+    expect(resolveProgram('C:\\bin\\claude.exe', ['-p'])).toEqual({ cmd: 'C:\\bin\\claude.exe', args: ['-p'], env: {}, shell: false })
+  })
+})
+
 describe('pull request lists', () => {
   it('keeps the detailed entries and adds only the light ones that are missing', () => {
     const pr = (number: number, partial = false) => ({ number, title: `PR ${number}`, partial }) as PullRequest
@@ -290,12 +358,16 @@ describe('store', () => {
     old.close()
     const raw = new DatabaseSync(file)
     raw.exec("DELETE FROM rules WHERE workflow IN ('project-work', 'new-app'); DELETE FROM workflows WHERE key = 'new-app'; UPDATE workflows SET name = 'My project flow' WHERE key = 'project-work'; PRAGMA user_version = 1")
+    // It also predates the choice of agent: every session in it was Claude's.
+    raw.exec("ALTER TABLE tasks DROP COLUMN agent; ALTER TABLE sessions DROP COLUMN agent; ALTER TABLE sessions DROP COLUMN thread")
+    raw.exec("INSERT INTO sessions(id, title, cwd, model, status, started_at, last_activity) VALUES ('old', 't', '.', 'm', 'ended', 1, 1)")
     raw.prepare("INSERT INTO rules(scope, workflow, name, enabled, position, version, body, updated_at) VALUES ('workflow', 'project-work', 'Mine', 1, 500, 1, 'my own way', 0)").run()
     raw.close()
     const s = new Store(file)
     expect(s.workflows().find((w) => w.key === 'project-work')!.name).toBe('My project flow')
     expect(s.rules().filter((r) => r.workflow === 'project-work').map((r) => r.body)).toEqual(['my own way'])
     expect(s.rules().filter((r) => r.workflow === 'new-app').map((r) => r.body.slice(0, 31))).toEqual(['- This repository is new and ne'])
+    expect(s.sessions(10)).toMatchObject([{ id: 'old', agent: 'claude', thread: null }])
     s.close()
     // Opening it again adds nothing more.
     const again = new Store(file)
@@ -313,10 +385,10 @@ describe('store', () => {
     const s = new Store()
     s.upsertSession({
       id: 'abc', taskId: null, repoId: null, title: 't', cwd: '.', model: '', status: 'working', startedAt: 1, endedAt: null, lastActivity: 1,
-      costUsd: 0.5, inputTokens: 1, outputTokens: 2, turns: 1, instructions: '', rulesUsed: [{ ruleId: 1, version: 3, name: 'x' }], pid: 42, error: null,
+      costUsd: 0.5, inputTokens: 1, outputTokens: 2, turns: 1, instructions: '', rulesUsed: [{ ruleId: 1, version: 3, name: 'x' }], pid: 42, error: null, agent: 'codex', thread: 'thr_1',
     })
     expect(s.recoverAfterRestart()).toEqual([{ id: 'abc', taskId: null }])
-    expect(s.sessions(10)[0]).toMatchObject({ status: 'stopped', rulesUsed: [{ version: 3 }] })
+    expect(s.sessions(10)[0]).toMatchObject({ status: 'stopped', rulesUsed: [{ version: 3 }], agent: 'codex', thread: 'thr_1' })
     expect(s.settings().mergePolicy).toBe('allow')
     // Databases from the Rust app: snake_case settings and rule refs.
     s.saveSettings({ max_concurrent: 3, theme: 'light', bogus: 1 } as never)

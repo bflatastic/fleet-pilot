@@ -20,6 +20,8 @@ export function EnvironmentBanners({ s }: { s: AppState }) {
   const items = [
     limitBanner(s),
     s.env.claude?.ok === false && <Banner key="c" tone="error">Claude Code CLI unavailable: {s.env.claude.detail}</Banner>,
+    // Codex is optional: its absence only matters once new work is set to start with it.
+    s.settings.agent === 'codex' && s.env.codex?.ok === false && <Banner key="x" tone="warning" action={<button className="btn btn-xs btn-ghost" onClick={() => go('settings')}>Settings</button>}>New work starts with Codex, but its CLI is unavailable: {s.env.codex.detail}</Banner>,
     s.env.gh?.ok === false && <Banner key="g" tone="warning">GitHub CLI not ready ({s.env.gh.detail}). Run `gh auth login` to see issues and pull requests.</Banner>,
     s.env.git?.ok === false && <Banner key="t" tone="error">Git unavailable: {s.env.git.detail}</Banner>,
     s.settings.schedulerPaused && (
