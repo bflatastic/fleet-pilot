@@ -96,6 +96,12 @@ const PUSH_ASK = ['git push * --force*', 'git push * -f', 'git push * -f *', 'gi
  */
 const PUSH_ALLOW = ['', '-u ', '--set-upstream '].flatMap((f) => [`git push ${f}origin cp/*`, `git push ${f}origin *:cp/*`, `git push ${f}origin *:refs/heads/cp/*`])
 
+/**
+ * Read-only commands agents chain after a write (`gh pr merge …; gh pr view …`). A chained command
+ * only skips auto mode's classifier when every part of it is allowed, so these are allowed outright.
+ */
+const READ_ALLOW = ['gh pr view', 'gh pr list', 'gh pr checks', 'gh pr diff', 'gh pr status', 'gh issue view', 'gh issue list', 'gh run view', 'gh run list', 'git fetch']
+
 const both = (cmds: string[]) => cmds.flatMap((c) => [`Bash(${c}:*)`, `PowerShell(${c}:*)`])
 const exact = (cmds: string[]) => cmds.flatMap((c) => [`Bash(${c})`, `PowerShell(${c})`])
 
@@ -109,7 +115,7 @@ const cloneRoot = (s: Settings) => s.cloneRoot.trim() || path.join(os.homedir(),
 export function gitGuard(merge: MergePolicy, auto = false): string {
   const deny = [...both(GUARD_DENY), ...exact(PUSH_DENY)]
   const ask = [...both(auto ? GUARD_ASK_PUSH : [...GUARD_ASK_PUSH, ...GUARD_ASK_LOCAL]), ...exact(PUSH_ASK)]
-  const allow = exact(PUSH_ALLOW)
+  const allow = [...exact(PUSH_ALLOW), ...both(READ_ALLOW)]
   // Explicit rules, or auto mode's classifier blocks merging into a shared repository, and closing
   // a pull request that another one carried.
   if (merge === 'allow') allow.push(...both(['gh pr merge', 'gh pr close']))

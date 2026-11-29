@@ -51,6 +51,8 @@ describe('claude protocol', () => {
     expect(rules('deny').deny).toContain('PowerShell(gh pr merge:*)')
     expect(rules('allow').deny).toContain('Bash(git push origin main:*)')
     // "Agents merge on their own" needs an allow rule: without one, auto mode's classifier blocks the merge.
+    // Read-only commands are allowed under every policy, so a chain like `gh pr merge …; gh pr view …` is covered whole.
+    for (const p of ['allow', 'ask', 'deny'] as const) expect(rules(p).allow).toEqual(expect.arrayContaining(['Bash(gh pr view:*)', 'PowerShell(gh pr checks:*)', 'Bash(git fetch:*)']))
     for (const landing of ['Bash(gh pr merge:*)', 'Bash(gh pr close:*)']) {
       expect(rules('allow').allow).toContain(landing)
       for (const p of ['ask', 'deny'] as const) expect(rules(p).allow).not.toContain(landing)
