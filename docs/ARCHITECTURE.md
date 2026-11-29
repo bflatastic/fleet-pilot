@@ -14,6 +14,7 @@ src/
     github.ts      gh JSON types, check summaries, write-operation arguments
     rules.ts       Rule composition (global → repo → workflow) and {{templating}}
     attachments.ts Images on a message: how a message names them, and reading them back out
+    diff.ts        git's unified diff as files, hunks and numbered lines; the review message
   main/            Electron main process
     index.ts       Window, IPC handlers, native dialogs and notifications
     engine/
@@ -33,7 +34,8 @@ src/
     src/lib/       store.ts (state + UI state), format.ts, pages.ts
     src/components ui.tsx (design system), TitleBar (frameless window chrome), CommandPalette,
                    Dialogs, Toasts, Attachments (picking images and showing them),
-                   Terminal (a session's shell on screen; loaded on demand)
+                   Terminal (a session's shell on screen; loaded on demand),
+                   Changes (a session's diff, with line comments for the agent)
     src/pages/     One file per page
 tests/             Vitest: core logic, integrations, end-to-end engine with a fake CLI
 ```
@@ -44,6 +46,22 @@ instructions, queued messages and the conversation history are plain text, so th
 images without a schema of their own. `Engine.say` turns the names back into images on the way to
 the agent, each driver in its CLI's own form, and leaves `[Image #n]` where each one was. The window
 loads a stored image as `attachment:<file>`, the phone as `/attachments/<file>`.
+
+**Reviewing a session.** The Changes tab asks the engine for the diff of the session's folder
+(`git.changes`): everything since its branch left the default branch, or only what is uncommitted,
+with untracked files as new files. The page parses it (`shared/diff.ts`). A comment on a line stays
+in the page until the developer sends them all, as one ordinary message to the agent.
+
+**Finding things.** The command palette also searches what was said in any conversation
+(`Engine.search`, a `LIKE` over the developer's and the agents' messages) and opens the session at
+that message.
+
+**Disk space.** Agents' builds fill the worktree drive. The engine measures it once a minute
+(`AppState.disk`) and the UI warns below 10 GB. `Engine.freeSpace` deletes build output from the
+worktrees of tasks no agent is working in: folders named like build output (`target`,
+`node_modules`, …) that git ignores, found with `git ls-files --ignored`. Tracked files, new files
+and other ignored ones such as `.env` stay, and the developer's own checkouts are never touched. It
+runs on request, or by itself below the `freeSpaceBelowGb` setting.
 
 **Session terminals.** The Terminal tab of a session is a real shell on the computer
 (`engine/terminal.ts`, a pseudo-terminal from node-pty) in the session's folder or the repository's

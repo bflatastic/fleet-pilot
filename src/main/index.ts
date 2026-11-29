@@ -21,6 +21,14 @@ let remote: ReturnType<typeof createRemote> | null = null
 let remoteOn = false
 const REMOTE_PORT = Number(process.env.CRAFT_PILOT_PORT) || 4747
 
+/**
+ * Sends to the window while there is one. The engine still reports for a moment after the window
+ * closed (a measurement or a git command that was under way), and sending to a closed window throws.
+ */
+function toWindow(channel: string, payload: unknown) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
+}
+
 /** Starts or stops phone access to follow the setting. */
 async function syncRemote(on: boolean) {
   if (on === remoteOn || !engine || !remote) return
@@ -92,17 +100,17 @@ app.whenReady().then(() => {
   try {
     engine = new Engine(dataDir(), {
       onChange: (state) => {
-        win?.webContents.send('state', state)
+        toWindow('state', state)
         remote?.push()
         void syncRemote(state.settings.remoteAccess)
         if (nativeTheme.themeSource !== state.settings.theme) applyTheme(state.settings.theme)
       },
       onTranscript: (entry) => {
-        win?.webContents.send('transcript', entry)
+        toWindow('transcript', entry)
         remote?.transcript(entry)
       },
       onTerminal: (event) => {
-        win?.webContents.send('terminal', event)
+        toWindow('terminal', event)
         remote?.terminal(event)
       },
       notify: (title, body) => {

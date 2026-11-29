@@ -390,7 +390,12 @@ export class Engine {
   }
 
   /** Stops timers and kills running agents (their conversations stay resumable). */
+  private stopped = false
+
   stop() {
+    // Work that was under way still finishes, but has nobody left to tell.
+    this.stopped = true
+    if (this.emitTimer) clearTimeout(this.emitTimer)
     this.timers.forEach(clearInterval)
     const live = [...this.live.values()]
     // Clearing first drops the exit events that follow, so nothing touches the closed store.
@@ -468,7 +473,7 @@ export class Engine {
 
   /** Publishes state to the UI, coalescing bursts of changes. */
   private changed() {
-    if (this.emitTimer) return
+    if (this.emitTimer || this.stopped) return
     this.emitTimer = setTimeout(() => {
       this.emitTimer = null
       this.hooks.onChange(this.state)
