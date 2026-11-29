@@ -125,6 +125,9 @@ export function InboxPage({ s }: { s: AppState }) {
   )
 }
 
+/** The buttons that answer a card: side by side, and on a phone one under the other at a size a thumb hits. */
+const ANSWERS = 'flex flex-wrap gap-2 max-md:flex-col max-md:*:h-11 max-md:*:w-full'
+
 /**
  * A command Claude Code's auto mode refused. Claude carried on without it, so nothing is waiting:
  * allowing it sends Claude back to run it.
@@ -143,7 +146,7 @@ function BlockedAction({ s, q }: { s: AppState; q: Question }) {
           Always allow lets agents run {rules.map((r, i) => <span key={r}>{i > 0 && ', '}<code className="font-mono">{r} …</code></span>)} without this check from now on. Pushes to main stay blocked, and you can remove it in Settings.
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className={ANSWERS}>
         <button className="btn btn-primary btn-sm" title="Tell Claude to run it now" onClick={() => answer({ kind: 'allow' })}>
           <Check size={14} /> Allow and retry
         </button>
@@ -227,7 +230,7 @@ export function QuestionCard({ s, q, compact = false }: { s: AppState; q: Questi
               />
             </div>
           ))}
-          <div className="flex gap-2">
+          <div className={ANSWERS}>
             <button
               className="btn btn-primary btn-sm"
               disabled={!complete}
@@ -257,7 +260,7 @@ export function QuestionCard({ s, q, compact = false }: { s: AppState; q: Questi
             <Markdown repo={repo?.github}>{q.context}</Markdown>
           </div>
           <textarea className="textarea textarea-sm h-16 w-full" placeholder="Feedback if you want changes…" value={note} onChange={(e) => setNote(e.target.value)} />
-          <div className="flex gap-2">
+          <div className={ANSWERS}>
             <button className="btn btn-primary btn-sm" onClick={() => answer({ type: 'answer', questionId: q.id, answer: { kind: 'allow' } })}>
               <Check size={14} /> Approve plan
             </button>
@@ -276,7 +279,7 @@ export function QuestionCard({ s, q, compact = false }: { s: AppState; q: Questi
           {isMerge && <p className="text-sm text-warning">This merges a pull request on GitHub.</p>}
           <Code maxHeight={220}>{q.context}</Code>
           <input className="input input-sm w-full" placeholder="Optional guidance for the agent (sent if you deny)" value={note} onChange={(e) => setNote(e.target.value)} />
-          <div className="flex gap-2">
+          <div className={ANSWERS}>
             <button className="btn btn-primary btn-sm" onClick={() => answer({ type: 'answer', questionId: q.id, answer: { kind: 'allow' } })}>
               <Check size={14} /> Allow
             </button>
