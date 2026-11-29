@@ -316,13 +316,13 @@ function TaskDetail({ s, t }: { s: AppState; t: Task }) {
 
       {!editing && t.description.trim() && (
         <Section label={t.source === 'manual' ? 'Instructions' : 'Description'}>
-          <Markdown>{t.description}</Markdown>
+          <Markdown repo={repo?.github}>{t.description}</Markdown>
         </Section>
       )}
       {t.result && (
         <Section label="Claude's summary">
           <Card>
-            <Markdown>{t.result}</Markdown>
+            <Markdown repo={repo?.github}>{t.result}</Markdown>
           </Card>
         </Section>
       )}
