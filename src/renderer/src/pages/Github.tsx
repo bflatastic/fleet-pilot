@@ -10,7 +10,8 @@ import type { CheckSummary, Issue, PullRequest } from '../../../shared/github'
 import { checkLabel, checkState, checkUrl, hasConflicts, summarizeChecks } from '../../../shared/github'
 import type { Id } from '../../../shared/model'
 import { RepoSelect } from '../components/Dialogs'
-import { Avatar, Badge, Banner, Card, DetailHeader, EmptyState, LabelChip, PageHeader, Prose, Row, SearchInput, Section, Segmented, Spinner, SplitView, TaskBadge } from '../components/ui'
+import { Markdown } from '../components/Markdown'
+import { Avatar, Badge, Banner, Card, DetailHeader, EmptyState, LabelChip, PageHeader, Row, SearchInput, Section, Segmented, Spinner, SplitView, TaskBadge } from '../components/ui'
 import { ago, agoIso } from '../lib/format'
 import { closeDetail, go, openDialog, openGithub, openTask, send, toast, ui, useUi } from '../lib/store'
 
@@ -187,7 +188,7 @@ function AgentWork({ s, rid, n, title }: { s: AppState; rid: Id; n: number; titl
               </button>
               <span className="faint ml-auto text-xs">{ago(t.updatedAt)}</span>
             </div>
-            {t.result && <Prose className="mt-3">{t.result}</Prose>}
+            {t.result && <Markdown className="mt-3">{t.result}</Markdown>}
             {!t.result && t.error && <div className="mt-3"><Banner tone="error">{t.error.slice(0, 300)}</Banner></div>}
           </Card>
         ))}
@@ -314,7 +315,7 @@ function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
                       <span className="font-medium">{r.author?.login ?? 'someone'}</span>
                       <span className="faint text-xs">{r.state.toLowerCase().replace(/_/g, ' ')}</span>
                     </div>
-                    {r.body.trim() && <Prose className="mt-1 ml-7">{r.body.slice(0, 1200)}</Prose>}
+                    {r.body.trim() && <Markdown className="mt-1 ml-7">{r.body.slice(0, 1200)}</Markdown>}
                   </div>
                 ))}
               </div>
@@ -333,7 +334,7 @@ function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
       )}
       {pr.body.trim() && (
         <Section label="Description">
-          <Prose>{pr.body}</Prose>
+          <Markdown>{pr.body}</Markdown>
         </Section>
       )}
     </div>
@@ -395,7 +396,7 @@ function IssueDetail({ s, rid, issue }: { s: AppState; rid: Id; issue: Issue }) 
           ))}
         </Section>
       )}
-      <Section label="Description">{issue.body.trim() ? <Prose>{issue.body}</Prose> : <p className="faint text-sm">No description.</p>}</Section>
+      <Section label="Description">{issue.body.trim() ? <Markdown>{issue.body}</Markdown> : <p className="faint text-sm">No description.</p>}</Section>
     </div>
   )
 }

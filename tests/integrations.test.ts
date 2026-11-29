@@ -11,6 +11,7 @@ import { treeStat, type ProcInfo } from '../src/main/engine/monitor'
 import { Store } from '../src/main/engine/store'
 import { allowPrefixes, commandParts, isRulePrefix } from '../src/shared/commands'
 import { parseRepoSlug } from '../src/shared/github'
+import { parseInline, parseMarkdown } from '../src/shared/markdown'
 import { isTransient } from '../src/main/engine/github'
 import { tempRepo } from './helpers'
 
@@ -198,5 +199,42 @@ describe('store', () => {
     expect('bogus' in s.settings()).toBe(false)
     s.saveSettings({ ...s.settings(), maxConcurrent: 4 })
     expect(s.settings().maxConcurrent).toBe(4)
+  })
+})
+
+describe('markdown', () => {
+  it('reads inline formatting and leaves the rest as text', () => {
+    expect(parseInline('**Still to do:** close #2129 (`gh pr close 2129`), see https://example.com/pr/1.')).toEqual([
+      { t: 'bold', children: ['Still to do:'] },
+      ' close #2129 (',
+      { t: 'code', text: 'gh pr close 2129' },
+      '), see ',
+      { t: 'link', href: 'https://example.com/pr/1', children: ['https://example.com/pr/1'] },
+      '.',
+    ])
+    expect(parseInline('a [docs](https://example.com/a_b) and *one* thing')).toEqual(['a ', { t: 'link', href: 'https://example.com/a_b', children: ['docs'] }, ' and ', { t: 'italic', children: ['one'] }, ' thing'])
+    // Not formatting: arithmetic, snake_case, a lone star, code with stars inside, and a script link.
+    for (const plain of ['2 * 3 * 4', 'snake_case_name and __init__', 'a * b', '[x](javascript:alert(1))']) expect(parseInline(plain)).toEqual([plain])
+    expect(parseInline('`**not bold**`')).toEqual([{ t: 'code', text: '**not bold**' }])
+  })
+  it('reads headings, lists, code, tables, quotes and rules', () => {
+    const blocks = parseMarkdown(['## Result', '', 'All merged.', 'Second line.', '', '1. First', '   - nested **item**', '     continued', '2. Second', '', '```ts', 'const a = **1**', '```', '', '| PR | State |', '|----|:-----:|', '| #1 | `ok` |', '', '> note', '> more', '', '---', 'tail'].join('\n'))
+    expect(blocks.map((b) => b.t)).toEqual(['h', 'p', 'list', 'code', 'table', 'quote', 'hr', 'p'])
+    expect(blocks[1]).toEqual({ t: 'p', inline: ['All merged.\nSecond line.'] })
+    expect(blocks[2]).toEqual({
+      t: 'list',
+      items: [
+        { depth: 0, marker: '1.', inline: ['First'] },
+        { depth: 1, marker: '-', inline: ['nested ', { t: 'bold', children: ['item'] }, '\ncontinued'] },
+        { depth: 0, marker: '2.', inline: ['Second'] },
+      ],
+    })
+    expect(blocks[3]).toEqual({ t: 'code', lang: 'ts', text: 'const a = **1**' })
+    expect(blocks[4]).toEqual({ t: 'table', head: [['PR'], ['State']], rows: [[['#1'], [{ t: 'code', text: 'ok' }]]] })
+    expect(blocks[5]).toEqual({ t: 'quote', inline: ['note\nmore'] })
+  })
+  it('copes with a message cut off inside a code block', () => {
+    expect(parseMarkdown('Run:\n```\nnpm test')).toEqual([{ t: 'p', inline: ['Run:'] }, { t: 'code', lang: '', text: 'npm test' }])
+    expect(parseMarkdown('')).toEqual([])
   })
 })

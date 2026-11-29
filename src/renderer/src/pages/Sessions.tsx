@@ -7,6 +7,7 @@ import type { AppState, QueuedMessage } from '../../../shared/api'
 import type { Session, TranscriptEntry } from '../../../shared/model'
 import { isLive } from '../../../shared/model'
 import { QuestionCard } from './Inbox'
+import { Markdown } from '../components/Markdown'
 import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Prose, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
 import { bytes, clockSecs, duration, money, shortModel, startOfToday, tokens } from '../lib/format'
 import { closeDetail, openDialog, openRule, openTask, send, toast, ui, useUi, type SessionsView } from '../lib/store'
@@ -312,7 +313,7 @@ function Entry({ e }: { e: TranscriptEntry }) {
             <span className="font-semibold">Claude</span>
             <span className="faint">{clockSecs(e.at)}</span>
           </div>
-          <Prose>{e.text}</Prose>
+          <Markdown>{e.text}</Markdown>
         </div>
       )
     case 'tool_use':

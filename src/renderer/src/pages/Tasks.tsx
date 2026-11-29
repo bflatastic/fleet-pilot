@@ -7,7 +7,8 @@ import type { AppState } from '../../../shared/api'
 import type { Id, Task, TaskStatus } from '../../../shared/model'
 import { isActive, isTerminal, isWaiting, TASK_STATUS_LABEL } from '../../../shared/model'
 import { PrioritySelect, RepoSelect, WorkflowSelect } from '../components/Dialogs'
-import { Banner, Card, Chip, DetailHeader, EmptyState, KeyValues, PageHeader, Prose, Row, SearchInput, Section, Spinner, SplitView, TASK_TONE, TaskBadge, toneBg } from '../components/ui'
+import { Markdown } from '../components/Markdown'
+import { Banner, Card, Chip, DetailHeader, EmptyState, KeyValues, PageHeader, Row, SearchInput, Section, Spinner, SplitView, TASK_TONE, TaskBadge, toneBg } from '../components/ui'
 import { ago, clock, dateTime, duration } from '../lib/format'
 import { closeDetail, confirmThen, go, openDialog, openGithub, openSession, send, ui, useUi } from '../lib/store'
 
@@ -313,13 +314,13 @@ function TaskDetail({ s, t }: { s: AppState; t: Task }) {
 
       {!editing && t.description.trim() && (
         <Section label={t.source === 'manual' ? 'Instructions' : 'Description'}>
-          <Prose>{t.description}</Prose>
+          <Markdown>{t.description}</Markdown>
         </Section>
       )}
       {t.result && (
         <Section label="Claude's summary">
           <Card>
-            <Prose>{t.result}</Prose>
+            <Markdown>{t.result}</Markdown>
           </Card>
         </Section>
       )}
