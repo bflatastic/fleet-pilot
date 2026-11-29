@@ -4,6 +4,9 @@
 
 ### Unreleased
 
+- Agents are no longer stopped at everyday steps in auto mode: committing, pushing the task branch
+  and pull request commands are allowed outright, and Claude Code's check is told which repositories
+  and steps are expected (its `autoMode` settings). A merge with `--admin` asks first.
 - Phone notifications: a phone running Craft Pilot from its Home Screen can switch on notifications
   (Settings → This device) and is told when Claude needs you, a task finishes or an action is blocked.
 - Settings shows which build is running: version, commit and build time.

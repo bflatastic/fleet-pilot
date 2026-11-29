@@ -82,6 +82,19 @@ Every session gets a `--settings` file:
   tool result says so; the engine turns that into a `blocked` question in the Inbox. Nothing waits on
   it: allowing sends Claude a message to run the command, and a finished session resumes with the
   new rule.
+- **allow** the everyday work of a task: `git add`, `git commit`, `gh pr create/comment/review/edit/ready`,
+  `gh issue comment`, and, when the session works on a task branch (`cp/…`), pushing the current
+  branch (`git push`, `git push [-u] origin HEAD`). Auto mode's classifier refused
+  `git add … && git commit … && git push -u origin HEAD` for a CI lock file; with every part
+  allowed it is never asked (verified against the CLI: the chain prompted with the old rules and ran
+  with these).
+- **ask** before `gh pr merge … --admin`, whatever the merge policy.
+- **`autoMode`** (auto mode only): prose the classifier reads as rules, merged with its defaults
+  (`"$defaults"`). `environment` names the registered GitHub repositories as the developer's own and
+  their forks as push destinations for pull request branches; `allow` describes task-branch work,
+  pull request upkeep (merging only under the allow policy) and contributor-branch fixes, with the
+  limits Claude Code's own `auto-mode critique` asked for. `claude --settings <file> auto-mode config`
+  shows the result.
 - **deny** pushes to `main`/`master`, wherever `main` appears in the push (`origin cp/x main`,
   `cp/x:main`, `…:refs/heads/main`). Agents work on task branches only.
 - **ask** for force pushes and remote branch deletions anywhere in the command (`--force`, `-f`, `+ref`,

@@ -264,7 +264,7 @@ describe('engine', () => {
     const { allow, deny, ask } = JSON.parse(fs.readFileSync(path.join(e.state.dataDir, 'sessions', e.state.sessions[0].id, 'settings.json'), 'utf8')).permissions
     // Allowed outright, so auto mode's classifier does not block it.
     expect(allow).toContain('Bash(gh pr merge:*)')
-    expect([...deny, ...ask].join()).not.toContain('gh pr merge')
+    expect([...deny, ...ask]).not.toContain('Bash(gh pr merge:*)')
     expect(deny).toContain('Bash(git push origin main:*)')
     // Sessions run in auto mode by default: local git commands don't wait in the Inbox.
     expect(ask).not.toContain('Bash(git merge:*)')

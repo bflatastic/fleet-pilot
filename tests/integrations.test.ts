@@ -49,7 +49,7 @@ describe('claude protocol', () => {
     expect(summarizeTool('Bash', { command: 'cargo test\nmore' })).toBe('Bash: cargo test')
   })
   it('generates the git guard from the merge policy', () => {
-    const rules = (policy: 'allow' | 'ask' | 'deny') => JSON.parse(gitGuard(policy)).permissions
+    const rules = (policy: 'allow' | 'ask' | 'deny') => JSON.parse(gitGuard({ merge: policy })).permissions
     expect([...rules('allow').deny, ...rules('allow').ask]).not.toContain('Bash(gh pr merge:*)')
     expect(rules('ask').ask).toContain('Bash(gh pr merge:*)')
     expect(rules('deny').deny).toContain('PowerShell(gh pr merge:*)')
@@ -63,7 +63,7 @@ describe('claude protocol', () => {
     }
   })
   it('leaves local git operations to Claude Code in auto mode, but still asks before force pushes', () => {
-    const rules = (auto: boolean) => JSON.parse(gitGuard('allow', auto)).permissions as Record<string, string[]>
+    const rules = (auto: boolean) => JSON.parse(gitGuard({ merge: 'allow', auto })).permissions as Record<string, string[]>
     for (const local of ['Bash(git merge:*)', 'Bash(git reset --hard:*)', 'PowerShell(git rebase:*)']) {
       expect(rules(false).ask).toContain(local)
       expect(rules(true).ask).not.toContain(local)
@@ -72,7 +72,7 @@ describe('claude protocol', () => {
     expect(rules(true).deny).toEqual(rules(false).deny)
   })
   it('allows task branch pushes and still blocks main, force pushes and deletions', () => {
-    const { allow, deny, ask } = JSON.parse(gitGuard('allow')).permissions as Record<string, string[]>
+    const { allow, deny, ask } = JSON.parse(gitGuard({ merge: 'allow', branch: 'cp/2-fix' })).permissions as Record<string, string[]>
     // Claude Code's matching, as verified against the CLI: `*` matches any text including spaces,
     // a trailing `:*` is a prefix match, and deny beats ask beats allow.
     const re = (rule: string) => {
@@ -95,6 +95,35 @@ describe('claude protocol', () => {
     expect([...allow, ...deny, ...ask].filter((r) => r.endsWith(':*)') && r.includes('*', 0) && r.slice(0, -3).includes('*'))).toEqual([])
     // Pushes elsewhere are left to the permission mode (auto mode's own check decides).
     expect(decide('git push origin feature/x')).toBe('default')
+
+    // The everyday chain of a task runs whole: every part is allowed, so the classifier is never asked.
+    for (const cmd of ['git add .github/workflows/actions.lock', 'git commit -q -m "ci: refresh"', 'git push -u origin HEAD 2>&1', 'git push origin HEAD', 'git push', 'git push 2>&1', 'gh pr create --fill', 'gh pr comment 7 --body ok', 'gh pr merge 7 --merge'])
+      expect([cmd, decide(cmd)]).toEqual([cmd, 'allow'])
+    // Still not routine: pushing HEAD somewhere else, onto main, or forcing; and a merge that skips checks.
+    expect(decide('git push origin HEAD:main')).toBe('deny')
+    expect(decide('git push -u origin HEAD --force')).toBe('ask')
+    expect(decide('git push upstream HEAD')).toBe('default')
+    expect(decide('gh pr merge 7 --merge --admin')).toBe('ask')
+  })
+  it('only lets a task branch be pushed as HEAD', () => {
+    const allow = (branch: string | null) => (JSON.parse(gitGuard({ merge: 'allow', branch })).permissions.allow as string[]).includes('Bash(git push origin HEAD)')
+    expect(allow('cp/6-keep-ci-green')).toBe(true)
+    // A session in the developer's own checkout may be on main.
+    expect(allow('main')).toBe(false)
+    expect(allow(null)).toBe(false)
+  })
+  it('tells auto mode which repositories and steps are expected', () => {
+    const guard = (merge: 'allow' | 'ask', auto: boolean) => JSON.parse(gitGuard({ merge, auto, repos: ['acme/editor', 'acme/libs'] })) as { autoMode?: { environment: string[]; allow: string[] } }
+    const { environment, allow } = guard('allow', true).autoMode!
+    // Claude Code's own rules stay in force; ours are added to them.
+    expect(environment[0]).toBe('$defaults')
+    expect(allow[0]).toBe('$defaults')
+    expect(environment.join(' ')).toContain('github.com/acme/editor, github.com/acme/libs')
+    expect(allow.join(' ')).toContain('Merging a pull request the task covers')
+    expect(allow.join(' ')).toContain('Never with --admin')
+    // Merging is only described as expected when the merge policy allows it; other modes get no block.
+    expect(guard('ask', true).autoMode!.allow.join(' ')).not.toContain('Merging a pull request')
+    expect(guard('allow', false).autoMode).toBeUndefined()
   })
 })
 
