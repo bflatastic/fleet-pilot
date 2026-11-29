@@ -190,7 +190,7 @@ describe('store', () => {
       id: 'abc', taskId: null, repoId: null, title: 't', cwd: '.', model: '', status: 'working', startedAt: 1, endedAt: null, lastActivity: 1,
       costUsd: 0.5, inputTokens: 1, outputTokens: 2, turns: 1, instructions: '', rulesUsed: [{ ruleId: 1, version: 3, name: 'x' }], pid: 42, error: null,
     })
-    expect(s.recoverAfterRestart()).toBe(1)
+    expect(s.recoverAfterRestart()).toEqual([{ id: 'abc', taskId: null }])
     expect(s.sessions(10)[0]).toMatchObject({ status: 'stopped', rulesUsed: [{ version: 3 }] })
     expect(s.settings().mergePolicy).toBe('allow')
     // Databases from the Rust app: snake_case settings and rule refs.

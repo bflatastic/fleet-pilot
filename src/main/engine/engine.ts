@@ -189,6 +189,8 @@ export class Engine {
   private preparing = new Set<Id>()
   /** Tasks to continue in their previous Claude session next launch. */
   private resumeNext = new Set<Id>()
+  /** What was running when the app last closed. */
+  private interrupted: { tasks: Id[]; sessions: string[] }
   private queueSeq = 0
   private prevErrors = new Map<Id, string>()
   private transcripts = new Map<string, TranscriptEntry[]>()
@@ -208,7 +210,8 @@ export class Engine {
     this.store = new Store(path.join(dataDir, 'craft-pilot.db'))
     const recovered = this.store.recoverAfterRestart()
     const tasks = this.store.tasks()
-    // Tasks mid-flight when the app closed wait for the developer to resume them.
+    // Tasks mid-flight when the app closed are paused; `start` continues them (see resumeOnStart).
+    this.interrupted = { tasks: tasks.filter((t) => isActive(t.status)).map((t) => t.id), sessions: recovered.filter((r) => r.taskId == null).map((r) => r.id) }
     for (const t of tasks.filter((t) => isActive(t.status))) {
       t.status = 'paused'
       t.updatedAt = now()
@@ -241,11 +244,13 @@ export class Engine {
       resources: { available: false, cpu: 0, memUsed: 0, memTotal: 0, cores: 1, history: [], perSession: {} },
       remote: REMOTE_OFF,
       stalled: [],
-      queued: {},
+      queued: this.store.queued(),
       githubWrites: [],
     }
-    if (recovered > 0) {
-      this.log('system', 'warning', `${recovered} session(s) were interrupted when Craft Pilot last closed; resume them from Tasks`)
+    this.queueSeq = Math.max(0, ...Object.values(this.state.queued).flat().map((m) => m.id))
+    if (recovered.length > 0) {
+      const next = settings.resumeOnStart ? 'continuing them now' : 'resume them from Tasks'
+      this.log('system', settings.resumeOnStart ? 'info' : 'warning', `${recovered.length} session(s) were interrupted when Craft Pilot last closed; ${next}`)
     }
   }
 
@@ -254,7 +259,19 @@ export class Engine {
     void this.checkEnvironment()
     for (const r of this.state.repos) this.inspectRepo(r.id)
     this.refreshGithub(null)
+    if (this.state.settings.resumeOnStart) this.resumeInterrupted()
     this.changed()
+  }
+
+  /**
+   * Closing the app (an update, a reboot) should not cost the work in flight. Tasks go back in the
+   * queue and continue their Claude conversation; sessions without a task are told to carry on.
+   */
+  private resumeInterrupted() {
+    const { tasks, sessions } = this.interrupted
+    this.interrupted = { tasks: [], sessions: [] }
+    for (const id of tasks) this.resumeTask(id)
+    for (const sid of sessions) this.sendMessage(sid, 'Craft Pilot was restarted while you were working. Continue from where you left off.')
   }
 
   /** Stops timers and kills running agents (their conversations stay resumable). */
@@ -1243,6 +1260,7 @@ export class Engine {
   private setQueue(sid: string, list: QueuedMessage[]) {
     if (list.length) this.state.queued[sid] = list
     else delete this.state.queued[sid]
+    this.store.saveQueued(this.state.queued)
     this.changed()
   }
 

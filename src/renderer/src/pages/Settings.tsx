@@ -233,6 +233,9 @@ export function SettingsPage({ s }: { s: AppState }) {
             <SettingRow title="Run agents at low priority" description="Agents and the builds they start run below normal priority, so the desktop stays responsive.">
               <Toggle label="Run agents at low priority" checked={v.lowPriorityAgents}onChange={(lowPriorityAgents) => save({ lowPriorityAgents })} />
             </SettingRow>
+            <SettingRow title="Continue after a restart" description="When Craft Pilot starts, tasks and sessions that closing it cut off carry on by themselves. Off: they wait, paused, until you resume them.">
+              <Toggle label="Continue after a restart" checked={v.resumeOnStart} onChange={(resumeOnStart) => save({ resumeOnStart })} />
+            </SettingRow>
             <SettingRow title="Stall warning after" description="Warn when a working session produces no output for this long. 0 disables.">
               {range('stallMinutes', 'Stall warning after', 0, 60, 1, (n) => (n ? `${n} min` : 'Off'))}
             </SettingRow>
