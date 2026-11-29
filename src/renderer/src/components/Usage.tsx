@@ -1,19 +1,30 @@
 // Claude plan and usage against its limits, as Claude Code reports them with every turn: a meter
-// for the sidebar and the full card for Overview.
+// for the sidebar, the full card for Overview, and the banner that offers another account.
 
 import type { CSSProperties } from 'react'
 
-import { usageWindows, type ClaudeAccount, type UsageWindow } from '../../../shared/model'
+import type { AppState } from '../../../shared/api'
+import { activeAccount, isLimited, usageLevel, usageWindows, type ClaudeAccount, type UsageWindow } from '../../../shared/model'
 import { ago, upcoming } from '../lib/format'
-import { Badge, Card } from './ui'
+import { send } from '../lib/store'
+import { Badge, Banner, Card } from './ui'
 
 type UsageTone = 'primary' | 'warning' | 'error'
 const usageTone = (used: number): UsageTone => (used >= 0.9 ? 'error' : used >= 0.75 ? 'warning' : 'primary')
 const PROGRESS: Record<UsageTone, string> = { primary: 'progress-primary', warning: 'progress-warning', error: 'progress-error' }
 const RING: Record<UsageTone, string> = { primary: 'text-primary', warning: 'text-warning', error: 'text-error' }
 const percent = (w: UsageWindow) => Math.min(100, Math.round(w.used * 100))
-const resets = (w: UsageWindow) => (w.resetsAt ? `Resets ${upcoming(w.resetsAt)}` : '')
+const resets = (at: number | null) => (at ? `Resets ${upcoming(at)}` : '')
 const NONE = 'Usage shows after the next Claude turn.'
+
+/** "Weekly 69% · 5-hour session 12%", or that there is nothing to say yet. */
+export const usageSummary = (a: ClaudeAccount) =>
+  usageWindows(a, Date.now())
+    .map(([, label, w]) => `${label} ${percent(w)}%`)
+    .join(' · ') || 'Usage not known yet'
+
+/** With several accounts the one in use is named. */
+const accountLabel = (a: ClaudeAccount, named: boolean) => (named ? [a.name, a.plan].filter(Boolean).join(' · ') : a.plan)
 
 function Bar({ label, w }: { label: string; w: UsageWindow }) {
   const pct = percent(w)
@@ -24,20 +35,29 @@ function Bar({ label, w }: { label: string; w: UsageWindow }) {
         <span className="font-medium tabular-nums">{pct}%</span>
       </div>
       <progress className={`progress my-1 block h-1 w-full ${PROGRESS[usageTone(w.used)]}`} value={pct} max={100} aria-label={`${label} usage`} />
-      <div className="faint truncate text-[11px] leading-4">{resets(w)}</div>
+      <div className="faint truncate text-[11px] leading-4">{resets(w.resetsAt)}</div>
     </div>
   )
 }
 
-/** Sidebar: the account's windows as thin bars; collapsed, a ring for the fullest one. */
-export function UsageMeter({ account, collapsed, onClick }: { account: ClaudeAccount; collapsed: boolean; onClick: () => void }) {
+function Bars({ account }: { account: ClaudeAccount }) {
   const windows = usageWindows(account, Date.now())
-  const title = `Claude${account.plan ? ` ${account.plan}` : ''}`
+  return (
+    <>
+      {isLimited(account, Date.now()) && <div className="text-[11px] leading-4 font-medium text-error">Limit reached. Work waits for the reset.</div>}
+      {windows.length ? windows.map(([name, label, w]) => <Bar key={name} label={label} w={w} />) : <div className="faint text-[11px] leading-4">{NONE}</div>}
+    </>
+  )
+}
+
+/** Sidebar: the account's windows as thin bars; collapsed, a ring for the fullest one. */
+export function UsageMeter({ account, named, collapsed, onClick }: { account: ClaudeAccount; named: boolean; collapsed: boolean; onClick: () => void }) {
   if (collapsed) {
-    const top = windows.reduce<(typeof windows)[number] | null>((a, b) => (a && a[2].used >= b[2].used ? a : b), null)
+    const top = usageWindows(account, Date.now()).reduce<[string, string, UsageWindow] | null>((a, b) => (a && a[2].used >= b[2].used ? a : b), null)
     const pct = top ? percent(top[2]) : 0
+    const title = `Claude ${accountLabel(account, named) ?? ''}`.trim()
     return (
-      <button className="grid h-8 w-full place-items-center rounded-lg hover:bg-base-content/5" title={top ? `${title}: ${top[1]} ${pct}% used. ${resets(top[2])}` : `${title}. ${NONE}`} onClick={onClick}>
+      <button className="grid h-8 w-full place-items-center rounded-lg hover:bg-base-content/5" title={top ? `${title}: ${top[1]} ${pct}% used. ${resets(top[2].resetsAt)}` : `${title}. ${NONE}`} onClick={onClick}>
         <span
           role="progressbar"
           aria-valuenow={pct}
@@ -49,26 +69,51 @@ export function UsageMeter({ account, collapsed, onClick }: { account: ClaudeAcc
     )
   }
   return (
-    <button className="block w-full space-y-1.5 rounded-lg border border-base-content/8 bg-base-content/3 px-3 py-2 text-left hover:border-base-content/16" onClick={onClick}>
+    <button className="block w-full space-y-1.5 rounded-lg border border-base-content/8 bg-base-content/3 px-3 py-2 text-left hover:border-base-content/16" title="Claude accounts and limits" onClick={onClick}>
       <div className="flex items-baseline justify-between gap-2 text-xs leading-4 font-medium">
         <span>Claude</span>
-        <span className="faint truncate">{account.plan}</span>
+        <span className="faint min-w-0 truncate">{accountLabel(account, named)}</span>
       </div>
-      {windows.length ? windows.map(([name, label, w]) => <Bar key={name} label={label} w={w} />) : <div className="faint text-[11px] leading-4">{NONE}</div>}
+      <Bars account={account} />
     </button>
   )
 }
 
-export function UsageCard({ account }: { account: ClaudeAccount }) {
-  const windows = usageWindows(account, Date.now())
+export function UsageCard({ account, named }: { account: ClaudeAccount; named: boolean }) {
+  const label = accountLabel(account, named)
   return (
-    <Card title="Claude usage" action={account.plan && <Badge tone="primary">{account.plan}</Badge>}>
+    <Card title="Claude usage" action={label && <Badge tone="primary">{label}</Badge>}>
       <div className="space-y-3">
-        {windows.map(([name, label, w]) => (
-          <Bar key={name} label={label} w={w} />
-        ))}
-        <p className="faint truncate text-xs">{[account.email, windows.length ? account.usageAt && `updated ${ago(account.usageAt)}` : NONE].filter(Boolean).join(' · ')}</p>
+        <Bars account={account} />
+        <p className="faint truncate text-xs">{[account.email, account.usageAt && `updated ${ago(account.usageAt)}`].filter(Boolean).join(' · ')}</p>
       </div>
     </Card>
+  )
+}
+
+/** A banner when the account in use is at or near its limit, offering one that has room; otherwise null. */
+export function limitBanner(s: AppState) {
+  const now = Date.now()
+  const a = activeAccount(s)
+  const limited = isLimited(a, now)
+  const close = usageWindows(a, now).find(([, , w]) => usageLevel(w.used) > 0)
+  if (!limited && !close) return null
+  const other = s.accounts.find((x) => x.id !== a.id && !isLimited(x, now))
+  return (
+    <Banner
+      key="limit"
+      tone={limited ? 'error' : 'warning'}
+      action={
+        other && (
+          <button className="btn btn-xs btn-ghost" onClick={() => send({ type: 'switchAccount', id: other.id })}>
+            Switch to {other.name}
+          </button>
+        )
+      }
+    >
+      {limited
+        ? `${a.name} has reached its Claude limit. Work waits until ${upcoming(a.limitedUntil!)} and then carries on by itself.`
+        : `${close![1]} usage is at ${percent(close![2])}% on ${a.name}. ${resets(close![2].resetsAt)}.`}
+    </Banner>
   )
 }

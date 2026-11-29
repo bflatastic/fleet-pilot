@@ -14,7 +14,11 @@ import { tempRepo } from './helpers'
 
 const FAKE = path.resolve('tests/fake-claude.mjs')
 const engines: Engine[] = []
-afterEach(() => engines.splice(0).forEach((e) => e.stop()))
+const notices: string[] = []
+afterEach(() => {
+  engines.splice(0).forEach((e) => e.stop())
+  notices.length = 0
+})
 
 async function waitFor(e: Engine, what: string, cond: (s: AppState) => boolean) {
   const start = Date.now()
@@ -26,7 +30,7 @@ async function waitFor(e: Engine, what: string, cond: (s: AppState) => boolean) 
 }
 
 function engine(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-data-'))) {
-  const e = new Engine(dir, { onChange() {}, onTranscript() {}, notify() {} })
+  const e = new Engine(dir, { onChange() {}, onTranscript() {}, notify: (title, body) => notices.push(`${title}: ${body}`), seal: (x) => `sealed:${x}`, unseal: (x) => x.replace('sealed:', '') })
   engines.push(e)
   return e
 }
@@ -107,7 +111,7 @@ describe('engine', () => {
     // Claude Code said who is signed in and how much of the week is used; a restart keeps it.
     await waitFor(e, 'plan', (s) => s.accounts[0].plan != null)
     expect(e.state.accounts).toEqual([
-      { id: 'default', name: 'This computer', plan: 'Max 20x', email: 'dev@example.com', usageAt: expect.any(Number), windows: { seven_day: { used: 0.69, resetsAt: 1796094000000, status: 'allowed' } } },
+      { id: 'default', name: 'This computer', plan: 'Max 20x', email: 'dev@example.com', usageAt: expect.any(Number), windows: { seven_day: { used: 0.69, resetsAt: expect.any(Number), status: 'allowed' } }, limitedUntil: null, warned: { seven_day: 0 }, checking: false },
     ])
     e.stop()
     engines.splice(engines.indexOf(e), 1)
@@ -238,6 +242,97 @@ describe('engine', () => {
     third.start()
     await new Promise((r) => setTimeout(r, 400))
     expect(status(third.state, 'Second job')).toBe('paused')
+  })
+
+  it('pauses work at a Claude limit and carries on under another account', async () => {
+    const { e, repoId } = await setup({ requireApproval: false, notifications: true })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Big job', 'LIMIT is reached') })
+    await waitFor(e, 'limit pause', (s) => status(s, 'Big job') === 'paused')
+    // Not a failure: the session stopped, the task waits, and nothing new starts on that account.
+    expect(e.state.sessions[0]).toMatchObject({ status: 'stopped', error: null })
+    expect(e.state.accounts[0].limitedUntil).toBeGreaterThan(Date.now() + 2 * 86_400_000)
+    expect(e.state.accounts[0].windows.seven_day).toMatchObject({ used: 1, status: 'rejected' })
+    expect(notices.filter((n) => n.startsWith('Claude limit reached: This computer has reached its Claude limit (resets '))).toHaveLength(1)
+    expect(e.state.activity.some((a) => a.level === 'error' && a.message.includes('Work waits until then.'))).toBe(true)
+    e.command({ type: 'createTask', task: newTask(repoId, 'Next job', 'plain') })
+    await new Promise((r) => setTimeout(r, 1300))
+    expect([status(e.state, 'Big job'), status(e.state, 'Next job')]).toEqual(['paused', 'queued'])
+
+    // A second account: its token is stored sealed and never appears in the state the UI gets.
+    const token = `tok-${'x'.repeat(40)}`
+    e.command({ type: 'addAccount', name: ' Work ', token: 'short' })
+    expect(e.state.accounts).toHaveLength(1)
+    e.command({ type: 'addAccount', name: ' Work ', token: ` ${token}\n` })
+    const work = e.state.accounts[1]
+    expect(work).toMatchObject({ name: 'Work', checking: true })
+    await waitFor(e, 'account check', () => !work.checking)
+    expect(work).toMatchObject({ plan: null, windows: { seven_day: { used: 0.05 } } })
+    expect(JSON.stringify(e.state)).not.toContain(token)
+    const stored = (e as unknown as { store: { kv(k: string, d: unknown): Record<string, string> } }).store
+    expect(stored.kv('accountTokens', {})).toEqual({ [work.id]: `sealed:${token}` })
+
+    // Switching continues the paused task in its own conversation, and lets the queue go on.
+    e.command({ type: 'switchAccount', id: work.id })
+    await waitFor(e, 'both done', (s) => status(s, 'Big job') === 'completed' && status(s, 'Next job') === 'completed')
+    expect(e.state.sessions.filter((x) => x.taskId === e.state.tasks.find((t) => t.title === 'Big job')!.id)).toHaveLength(1)
+    // The fake reports 7% for a turn run with the token, so those turns ran under the second account.
+    expect(work.windows.seven_day.used).toBe(0.07)
+    expect(e.state.accounts[0].limitedUntil).not.toBeNull()
+
+    // A bad token says so, and removing the active account falls back to this computer's own.
+    e.command({ type: 'addAccount', name: 'Broken', token: `bad-${'y'.repeat(30)}` })
+    await waitFor(e, 'bad token', (s) => s.activity.some((a) => a.message.startsWith('Could not check the Claude account Broken: Invalid bearer token')))
+    e.command({ type: 'removeAccount', id: work.id })
+    expect(e.state.settings.account).toBe('default')
+    expect(Object.keys(stored.kv('accountTokens', {}))).toEqual([e.state.accounts[1].id])
+    e.command({ type: 'removeAccount', id: 'default' })
+    expect(e.state.accounts.map((a) => a.name)).toEqual(['This computer', 'Broken'])
+  })
+
+  it('goes on by itself when the limit resets, or at once with automatic switching', async () => {
+    const { e, repoId } = await setup({ requireApproval: false, notifications: true })
+    // An older CLI: the refusal is only in the result text, with no reset time.
+    e.command({ type: 'createTask', task: newTask(repoId, 'Old CLI', 'LIMIT TEXTONLY') })
+    await waitFor(e, 'limit pause', (s) => status(s, 'Old CLI') === 'paused')
+    const mine = e.state.accounts[0]
+    expect(mine.limitedUntil).toBeGreaterThan(Date.now() + 3000_000)
+    // Closing the app does not lose track of what the limit paused.
+    e.stop()
+    engines.splice(engines.indexOf(e), 1)
+    const again = engine(e.state.dataDir)
+    again.start()
+    await new Promise((r) => setTimeout(r, 1300))
+    expect(status(again.state, 'Old CLI')).toBe('paused')
+    again.state.accounts[0].limitedUntil = Date.now() - 1
+    await waitFor(again, 'resumed after reset', (s) => status(s, 'Old CLI') === 'completed')
+    expect(again.transcript(again.state.sessions[0].id).some((x) => x.kind === 'user' && x.text === 'Continue working on this task from where you left off.')).toBe(true)
+
+    // With automatic switching the developer is not needed at all.
+    again.command({ type: 'addAccount', name: 'Spare', token: `tok-${'z'.repeat(40)}` })
+    await waitFor(again, 'account check', (s) => s.accounts[1]?.usageAt != null && !s.accounts[1].checking)
+    again.command({ type: 'updateSettings', settings: { autoSwitchAccount: true } })
+    notices.length = 0
+    again.command({ type: 'createTask', task: newTask(repoId, 'Unattended', 'LIMIT again') })
+    await waitFor(again, 'switched and finished', (s) => status(s, 'Unattended') === 'completed')
+    expect(again.state.settings.account).toBe(again.state.accounts[1].id)
+    expect(notices.some((n) => n.includes('Carrying on with Spare.'))).toBe(true)
+  })
+
+  it('warns once per level as a limit comes close', async () => {
+    const { e, repoId } = await setup({ requireApproval: false, notifications: true })
+    const run = async (title: string, used: number) => {
+      e.command({ type: 'createTask', task: newTask(repoId, title, `USED${used}`) })
+      await waitFor(e, title, (s) => status(s, title) === 'completed')
+      return notices.filter((n) => n.startsWith('Claude limit is close')).map((n) => /at (\d+)%/.exec(n)![1])
+    }
+    expect(await run('a', 60)).toEqual([])
+    expect(await run('b', 85)).toEqual(['85'])
+    expect(await run('c', 88)).toEqual(['85'])
+    expect(await run('d', 96)).toEqual(['85', '96'])
+    // The window reset: the warning is armed again.
+    expect(await run('e', 10)).toEqual(['85', '96'])
+    expect(await run('f', 81)).toEqual(['85', '96', '81'])
+    expect(notices.findLast((n) => n.startsWith('Claude limit is close'))).toMatch(/^Claude limit is close: Weekly usage is at 81% on This computer \(resets \w+\.? \d\d:\d\d\)$/)
   })
 
   it('turns a command auto mode blocked into an Inbox decision, and allows it from then on', async () => {

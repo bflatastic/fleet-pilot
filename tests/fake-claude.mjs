@@ -8,12 +8,30 @@
 // BLOCKED runs a command that auto mode's classifier refuses, then carries on, like the real CLI.
 // BACKGROUND starts a background job and ends the turn; when the job ends (once stdin closes or
 // after a short delay), it starts a wake-up turn itself that asks a question, like the real CLI.
-// `auth status` answers like a signed-in Max account, and every turn reports weekly usage.
+// `auth status` answers like a signed-in Max account, and every turn reports weekly usage: 69% used,
+// or `USED<n>` percent when the message says so. With CLAUDE_CODE_OAUTH_TOKEN set it is another
+// account: no plan named, 7% used (5% when only asked for usage, `--no-session-persistence`), and a
+// token starting with `bad` is refused.
+// LIMIT (without a token) is the account's weekly limit being used up: Claude refuses the turn.
+// With TEXTONLY it says so only in the result, like older CLIs.
 import readline from 'node:readline'
 
 const args = process.argv.slice(2)
+const token = process.env.CLAUDE_CODE_OAUTH_TOKEN
+const weekly = (utilization, status = 'allowed') => {
+  const resetsAt = Math.floor(Date.now() / 1000) + 3 * 86400
+  return { type: 'rate_limit_event', rate_limit_info: { status, resetsAt, rateLimitType: 'seven_day', unifiedWindows: { seven_day: { utilization, resetsAt, status } } } }
+}
 if (args[0] === 'auth') {
-  console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'dev@example.com', subscriptionType: 'max', planTier: 'max_20x' }))
+  console.log(JSON.stringify(token ? { loggedIn: true, authMethod: 'oauth_token' } : { loggedIn: true, authMethod: 'claude.ai', email: 'dev@example.com', subscriptionType: 'max', planTier: 'max_20x' }))
+  process.exit(0)
+}
+if (args.includes('--no-session-persistence')) {
+  if (token?.startsWith('bad')) {
+    console.error('Invalid bearer token')
+    process.exit(1)
+  }
+  console.log(JSON.stringify(weekly(token ? 0.05 : 0.69)))
   process.exit(0)
 }
 const i = args.findIndex((a) => a === '--session-id' || a === '--resume')
@@ -67,6 +85,11 @@ for (let line = await next(); line != null; line = await next()) {
     continue
   }
   emit({ type: 'assistant', message: { content: [{ type: 'text', text: `Working on: ${text.split('\n')[0]}` }] }, parent_tool_use_id: null })
+  if (text.includes('LIMIT') && !token) {
+    if (!text.includes('TEXTONLY')) emit(weekly(1, 'rejected'))
+    emit({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your weekly limit · resets Mon 12:00am", total_cost_usd: cost, num_turns: 1, session_id: session, usage: {} })
+    continue
+  }
   if (text.includes('ASK')) {
     emit({
       type: 'control_request',
@@ -98,7 +121,7 @@ for (let line = await next(); line != null; line = await next()) {
   const denial = 'Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Destructive or Unwanted Actions]. If you have other tasks, continue working on those.'
   emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', ...(blocked ? { is_error: true, content: denial } : { content: 'test result: ok' }) }] } })
   cost += 0.01
-  emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt: 1796094000, rateLimitType: 'seven_day', unifiedWindows: { seven_day: { utilization: 0.69, resetsAt: 1796094000, status: 'allowed' } } }, session_id: session })
+  emit(weekly(token ? 0.07 : Number(/USED(\d+)/.exec(text)?.[1] ?? 69) / 100))
   const failed = text.includes('FAIL')
   emit({
     type: 'result',

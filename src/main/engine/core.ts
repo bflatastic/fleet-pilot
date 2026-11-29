@@ -113,6 +113,10 @@ export function isBuildCommand(cmd: string): boolean {
   return patterns.some((p) => cmd.includes(p))
 }
 
+/** When a Claude limit lifts, for messages: "resets Tue 09:00". */
+export const resetText = (ms: number | null) =>
+  ms ? `resets ${new Date(ms).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}` : 'reset time unknown'
+
 export const isMergeCommand = (cmd: string) => cmd.includes('gh pr merge')
 
 /**

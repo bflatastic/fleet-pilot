@@ -2,11 +2,11 @@ import { CalendarDays, CircleCheck, CircleDollarSign, CircleX, FolderGit2, GitPu
 
 import type { AppState } from '../../../shared/api'
 import { summarizeChecks } from '../../../shared/github'
-import { isLive, questionSummary } from '../../../shared/model'
+import { activeAccount, isLive, questionSummary } from '../../../shared/model'
 import { ActivityRow } from './Activity'
 import { CheckIcon } from './Github'
 import { decisionCount } from './Inbox'
-import { UsageCard } from '../components/Usage'
+import { limitBanner, UsageCard } from '../components/Usage'
 import { Badge, Banner, Card, Dot, EmptyState, PageHeader, Row, SESSION_TONE, Sparkline, Spinner, Stat } from '../components/ui'
 import { ago, bytes, duration, money, spend, startOfToday } from '../lib/format'
 import { go, openDialog, openGithub, openSession, openTask, send } from '../lib/store'
@@ -18,6 +18,7 @@ function greeting() {
 
 export function EnvironmentBanners({ s }: { s: AppState }) {
   const items = [
+    limitBanner(s),
     s.env.claude?.ok === false && <Banner key="c" tone="error">Claude Code CLI unavailable: {s.env.claude.detail}</Banner>,
     s.env.gh?.ok === false && <Banner key="g" tone="warning">GitHub CLI not ready ({s.env.gh.detail}). Run `gh auth login` to see issues and pull requests.</Banner>,
     s.env.git?.ok === false && <Banner key="t" tone="error">Git unavailable: {s.env.git.detail}</Banner>,
@@ -156,7 +157,7 @@ export function OverviewPage({ s }: { s: AppState }) {
                     ))}
                   </Card>
                 )}
-                <UsageCard account={s.accounts[0]!} />
+                <UsageCard account={activeAccount(s)} named={s.accounts.length > 1} />
                 <Card title="System" action={<button className="btn btn-ghost btn-xs" onClick={() => go('settings')}>Limits</button>}>
                   {!r.available ? (
                     <Spinner label="Sampling CPU and memory…" />

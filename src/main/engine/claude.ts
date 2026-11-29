@@ -45,8 +45,19 @@ export type Incoming =
   | { kind: 'background'; tasks: string[] }
   | { kind: 'status'; subtype: string; detail: string | null }
   /** Where the account stands against its plan's limits, by window (`seven_day`, `five_hour`…). */
-  | { kind: 'usage'; windows: Record<string, UsageWindow> }
+  | Usage
   | { kind: 'other'; type: string }
+
+/** `rejected`: Claude refused the request because a limit is used up; `resetsAt` says until when. */
+export interface Usage {
+  kind: 'usage'
+  windows: Record<string, UsageWindow>
+  rejected: boolean
+  resetsAt: number | null
+}
+
+/** What Claude Code answers once a plan limit is used up ("You've hit your weekly limit · resets Mon 12:00am"). */
+export const LIMIT_TEXT = /\bhit your (\w+ )?limit\b|usage limit reached/i
 
 type J = Record<string, unknown>
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
@@ -131,7 +142,7 @@ export function parseLine(line: string): Incoming {
         const used = typeof w?.utilization === 'number' ? w.utilization : w?.status === 'rejected' ? 1 : null
         if (used != null) windows[name] = { used, resetsAt: typeof w.resetsAt === 'number' ? w.resetsAt * 1000 : null, status: str(w.status) || 'allowed' }
       }
-      return { kind: 'usage', windows }
+      return { kind: 'usage', windows, rejected: info.status === 'rejected', resetsAt: typeof info.resetsAt === 'number' ? info.resetsAt * 1000 : null }
     }
     default:
       return { kind: 'other', type }
@@ -318,6 +329,33 @@ export function signedIn(program: string, extraEnv: Record<string, string> = {})
       }
     }),
   )
+}
+
+/**
+ * Asks where an account stands against its limits: a one-word turn on the smallest model, kept out
+ * of the session history. Rejects when Claude Code reports nothing (not signed in, bad token).
+ */
+export function probeUsage(program: string, cwd: string, extraEnv: Record<string, string> = {}): Promise<Usage> {
+  const { cmd, prefix, env } = resolveProgram(program)
+  const args = [...prefix, '-p', 'Reply with the single word ok.', '--model', 'haiku', '--output-format', 'stream-json', '--verbose', '--tools', '', '--no-session-persistence']
+  return new Promise((resolve, reject) => {
+    const child = execFile(cmd, args, { cwd, windowsHide: true, timeout: 120_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...env, ...extraEnv } }, (err, stdout, stderr) => {
+      const reports: Usage[] = []
+      for (const l of String(stdout).split('\n')) {
+        try {
+          const m = parseLine(l)
+          if (m.kind === 'usage') reports.push(m)
+        } catch {
+          // Not a JSON line.
+        }
+      }
+      // The last report is the verdict; windows named only by earlier ones are kept.
+      if (reports.length) resolve({ ...reports.at(-1)!, windows: Object.assign({}, ...reports.map((r) => r.windows)) })
+      else reject(new Error(String(stderr).trim().split('\n').pop() || err?.message || 'Claude Code reported no usage'))
+    })
+    // Without this the CLI waits for input on stdin.
+    child.stdin?.end()
+  })
 }
 
 /** `claude --version` for the environment check. */

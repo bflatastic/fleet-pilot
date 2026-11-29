@@ -380,7 +380,7 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 }
 
 /** Settings-style row: label + description, control on the right. */
-export function SettingRow({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+export function SettingRow({ title, description, children }: { title: ReactNode; description?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex min-h-16 items-center justify-between gap-x-6 gap-y-2 py-3 max-md:flex-wrap">
       <div className="min-w-0">

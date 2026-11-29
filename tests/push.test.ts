@@ -89,7 +89,7 @@ describe('phone notifications', () => {
 
   it('keeps one key and the subscriptions across restarts', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-push-'))
-    const hooks = { onChange() {}, onTranscript() {}, notify() {} }
+    const hooks = { onChange() {}, onTranscript() {}, notify() {}, seal: (x: string) => x, unseal: (x: string) => x }
     const first = new Engine(dir, hooks)
     const key = first.pushKey()
     expect(Buffer.from(key, 'base64url')).toHaveLength(65)

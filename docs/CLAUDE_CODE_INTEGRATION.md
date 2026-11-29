@@ -153,6 +153,26 @@ isolated worktrees on `cp/…` branches, they enforce the default git rules.
 6. Stall warnings only fire when nothing is running: a foreground command or a background job
    (waiting for CI, say) is silent by design. The session view shows what it is waiting on.
 
+## Accounts and plan limits
+
+- The account in use (`settings.account`) decides what a new process runs under. `default` is
+  this computer's own Claude Code sign-in and adds nothing. Any other account passes
+  `CLAUDE_CODE_OAUTH_TOKEN`, the one-year token `claude setup-token` prints, which takes
+  precedence over the stored sign-in. The config folder is the same, so a conversation started
+  under one account resumes under another.
+- Tokens are stored sealed (`EngineHooks.seal`, Electron `safeStorage`) in `kv.accountTokens` and
+  are never part of `AppState`.
+- Usage is attributed to the account the process was started with. Each window is warned about
+  once at 80% and once at 95% (`USAGE_WARN_AT`).
+- A refusal (`rate_limit_event` with `status: "rejected"`, or an error result matching
+  `LIMIT_TEXT` on CLIs that send no event) is not a failure: the session stops, its task is
+  paused, and both are remembered in `kv.limited`. Nothing new starts while the account in use is
+  limited. Work goes on by itself once that account has room again: after the reset, after the
+  developer switches accounts, or at once when `autoSwitchAccount` is on and another account has
+  room.
+- "Check" on an account runs `claude auth status` and a one-word turn on the smallest model
+  (`--no-session-persistence`) to hear its usage.
+
 ## Notes and limits
 
 - `--system-prompt-snapshot` (on by default) means a resumed session keeps the rules it started

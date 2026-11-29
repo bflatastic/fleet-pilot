@@ -2,7 +2,7 @@ import { Ellipsis, Pause, Play } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState } from '../../shared/api'
-import { interrupts, isLive } from '../../shared/model'
+import { activeAccount, interrupts, isLive } from '../../shared/model'
 import { CommandPalette } from './components/CommandPalette'
 import { Dialogs } from './components/Dialogs'
 import { Toasts } from './components/Toasts'
@@ -149,7 +149,7 @@ function Sidebar({ s }: { s: AppState }) {
       <div className="relative space-y-2 py-3">
         {/* Toasts dock over the sidebar's empty part, where they cover no content and no message box. */}
         <Toasts className="absolute bottom-full left-0 w-[216px]" />
-        <UsageMeter account={s.accounts[0]!} collapsed={collapsed} onClick={() => go('overview')} />
+        <UsageMeter account={activeAccount(s)} named={s.accounts.length > 1} collapsed={collapsed} onClick={() => go('settings')} />
         {collapsed ? (
           <button
             className="grid h-8 w-full place-items-center rounded-lg hover:bg-base-content/5"
