@@ -115,7 +115,15 @@ export interface AppState {
   prDetails: Record<string, Loadable<PrDetail>>
   resources: Resources
   stalled: string[]
+  /** Messages waiting for a busy session, per session id, oldest first. Not persisted. */
+  queued: Record<string, QueuedMessage[]>
   githubWrites: string[]
+}
+
+export interface QueuedMessage {
+  id: number
+  text: string
+  at: Millis
 }
 
 export const prKey = (repoId: Id, number: number) => `${repoId}:${number}`
@@ -154,7 +162,11 @@ export type Command =
   | { type: 'addDependency' | 'removeDependency'; task: Id; dependsOn: Id }
   | { type: 'assignTask'; id: Id; session: string | null }
   | { type: 'startSession'; repoId: Id | null; title: string; prompt: string; workflow: string | null; useWorktree: boolean }
+  /** Sent now if the session is idle; queued while Claude is busy with a turn. */
   | { type: 'sendMessage'; session: string; text: string }
+  /** Deliver a queued message immediately; Claude folds it into the running turn. */
+  | { type: 'sendQueuedNow'; session: string; id: number }
+  | { type: 'removeQueued'; session: string; id: number }
   | { type: 'stopSession'; id: string }
   | { type: 'answer'; questionId: Id; answer: Answer }
   | { type: 'addRule'; scope: RuleScope; repoId: Id | null; workflow: string | null; name: string; body: string }

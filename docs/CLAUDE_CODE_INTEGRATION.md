@@ -107,6 +107,9 @@ isolated worktrees on `cp/…` branches, they enforce the default git rules.
    stdin also stays open while background jobs run (`system/background_tasks_changed` lists them).
    When a job ends, Claude starts a turn on its own (for example to merge once CI is green), and
    that turn may need to ask; stdin closes when a turn ends with nothing left running.
+   A message written mid-turn is picked up at Claude's next step and folded into that turn: one
+   `result` answers every message echoed before it. Craft Pilot queues messages sent while a
+   session is busy and writes the next one when the turn ends; "Send now" writes it immediately.
    Follow-up messages restart it with `--resume <session id>`, so conversations persist without
    holding a process (and a concurrency slot) open while idle.
 5. Stop and pause send `interrupt`, close stdin, and kill the process tree after 5 s if needed.

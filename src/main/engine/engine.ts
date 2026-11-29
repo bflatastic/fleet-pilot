@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import type { Answer, AppState, Command, NewTask, RepoInfo } from '../../shared/api'
+import type { Answer, AppState, Command, NewTask, QueuedMessage, RepoInfo } from '../../shared/api'
 import { prKey } from '../../shared/api'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
 import { describeWriteOp, parseRepoSlug, hasConflicts, summarizeChecks, writeOpArgs } from '../../shared/github'
@@ -131,6 +131,8 @@ interface Live {
   running: Map<string, string>
   /** Background jobs Claude started and is waiting on. When one ends, Claude starts a turn by itself. */
   background: string[]
+  /** A turn is running: from Claude picking something up until its result. */
+  inTurn: boolean
   started: number
   stderr: string[]
   /** tool_use id -> [tool name, shell command]. */
@@ -172,6 +174,7 @@ export class Engine {
   private preparing = new Set<Id>()
   /** Tasks to continue in their previous Claude session next launch. */
   private resumeNext = new Set<Id>()
+  private queueSeq = 0
   private prevErrors = new Map<Id, string>()
   private transcripts = new Map<string, TranscriptEntry[]>()
   private monitor = new Monitor()
@@ -222,6 +225,7 @@ export class Engine {
       prDetails: {},
       resources: { available: false, cpu: 0, memUsed: 0, memTotal: 0, cores: 1, history: [], perSession: {} },
       stalled: [],
+      queued: {},
       githubWrites: [],
     }
     if (recovered > 0) {
@@ -415,6 +419,10 @@ export class Engine {
         return this.startAdhocSession(c.repoId, c.title, c.prompt, c.workflow, c.useWorktree)
       case 'sendMessage':
         return this.sendMessage(c.session, c.text)
+      case 'sendQueuedNow':
+        return this.sendQueuedNow(c.session, c.id)
+      case 'removeQueued':
+        return this.setQueue(c.session, (this.state.queued[c.session] ?? []).filter((m) => m.id !== c.id))
       case 'stopSession':
         return this.stopSession(c.id, 'user')
       case 'answer':
@@ -789,7 +797,7 @@ export class Engine {
     this.live.set(sid, {
       proc, generation, pending: new Map(), segment: null,
       base: { cost: session.costUsd, input: session.inputTokens, output: session.outputTokens, turns: session.turns },
-      stop: null, turnOk: null, lastResult: null, unanswered: 1, acked: 0, echoes: false, running: new Map(), background: [], started: t, stderr: [], tools: new Map(),
+      stop: null, turnOk: null, lastResult: null, unanswered: 1, acked: 0, echoes: false, running: new Map(), background: [], inTurn: true, started: t, stderr: [], tools: new Map(),
     })
     this.saveSession(session)
     if (!this.transcripts.has(sid)) this.transcripts.set(sid, this.store.transcript(sid, TRANSCRIPT_CAP))
@@ -878,10 +886,12 @@ export class Engine {
         if (msg.model) this.updateSession(sid, (s) => (s.model = msg.model))
         return this.setSegment(sid, 'Thinking', 'running')
       case 'assistant':
+        live.inTurn = true
         for (const b of msg.blocks) this.onBlock(sid, live, b, msg.subagent)
         return
       case 'user_replay':
         live.acked++
+        live.inTurn = true
         live.echoes = true
         return
       case 'tool_results':
@@ -1019,12 +1029,15 @@ export class Engine {
     // turn before ours is picked up. Only our own count against `unanswered`.
     const ours = live.acked > 0 || (!live.echoes && r.numTurns > 0)
     if (ours) {
-      live.acked = Math.max(0, live.acked - 1)
-      live.unanswered = Math.max(0, live.unanswered - 1)
+      // One result answers every message echoed before it: a message sent mid-turn joins that turn.
+      live.unanswered = Math.max(0, live.unanswered - Math.max(1, live.acked))
+      live.acked = 0
     }
-    // EOF lets the CLI exit cleanly once nothing is left: no message of ours in flight, no open
-    // prompt, and no background job whose wake-up turn may still need to ask. Follow-ups resume.
-    if (live.unanswered === 0 && live.pending.size === 0 && live.background.length === 0) live.proc.closeStdin()
+    live.inTurn = false
+    // A queued message goes next. Otherwise EOF lets the CLI exit cleanly once nothing is left: no
+    // message of ours in flight, no open prompt, and no background job whose wake-up turn may still
+    // need to ask. Follow-ups resume the session.
+    if (!this.deliverQueued(sid, live) && live.unanswered === 0 && live.pending.size === 0 && live.background.length === 0) live.proc.closeStdin()
     if (!ours && r.numTurns === 0) return
     live.turnOk = !r.isError
     live.lastResult = r.result
@@ -1093,6 +1106,12 @@ export class Engine {
       this.log('session', 'error', `Session failed: ${s.title} — ${truncate(error ?? '', 200)}`, refs)
       this.notify('Session failed', `${s.title}: ${truncate(error ?? '', 120)}`)
     } else this.log('session', 'info', `Session stopped: ${s.title}`, refs)
+    // Messages queued while the last turn wound down continue the conversation, unless it was stopped.
+    const next = this.state.queued[sid]?.[0]
+    if (next && live.stop == null) {
+      this.setQueue(sid, this.state.queued[sid]!.slice(1))
+      this.sendMessage(sid, next.text)
+    }
     this.schedule()
   }
 
@@ -1111,16 +1130,17 @@ export class Engine {
     if (reason === 'user') this.log('manual', 'info', 'Stopped a session', this.sessionRefs(sid))
   }
 
-  /** Follow-up instruction; resumes the Claude conversation if its process has ended. */
+  /**
+   * Follow-up instruction. While Claude is busy (a turn running, a prompt open, or the process
+   * winding down) it waits in the queue; otherwise it goes now, resuming the conversation if its
+   * process has ended.
+   */
   private sendMessage(sid: string, text: string) {
     if (!text.trim()) return
     const live = this.live.get(sid)
     if (live) {
-      if (live.proc.stdinIsOpen) {
-        live.proc.send(claude.userMessage(text))
-        live.unanswered++
-        this.addEntry(sid, 'user', null, text, false)
-      } else this.log('session', 'warning', 'That session is finishing its turn; send again in a moment')
+      if (live.proc.stdinIsOpen && !live.inTurn && live.unanswered === 0 && live.pending.size === 0) this.deliver(sid, live, text)
+      else this.setQueue(sid, [...(this.state.queued[sid] ?? []), { id: ++this.queueSeq, text, at: now() }])
       return
     }
     const s = this.session(sid)
@@ -1130,6 +1150,41 @@ export class Engine {
     } catch (e) {
       this.log('error', 'error', `Could not resume ${s.title}: ${(e as Error).message}`)
     }
+  }
+
+  /** Writes a message to a running session. Mid-turn, Claude picks it up at its next step. */
+  private deliver(sid: string, live: Live, text: string) {
+    live.proc.send(claude.userMessage(text))
+    live.unanswered++
+    live.inTurn = true
+    this.addEntry(sid, 'user', null, text, false)
+  }
+
+  /** Sends the oldest queued message once the previous ones are answered. */
+  private deliverQueued(sid: string, live: Live): boolean {
+    const [next, ...rest] = this.state.queued[sid] ?? []
+    if (!next || !live.proc.stdinIsOpen || live.unanswered > 0 || live.pending.size > 0) return false
+    this.setQueue(sid, rest)
+    this.deliver(sid, live, next.text)
+    return true
+  }
+
+  private sendQueuedNow(sid: string, id: number) {
+    const queue = this.state.queued[sid] ?? []
+    const msg = queue.find((m) => m.id === id)
+    if (!msg) return
+    const live = this.live.get(sid)
+    // A process that is winding down can't take input; the message goes first when it resumes.
+    if (live && !live.proc.stdinIsOpen) return this.setQueue(sid, [msg, ...queue.filter((m) => m !== msg)])
+    this.setQueue(sid, queue.filter((m) => m !== msg))
+    if (live) this.deliver(sid, live, msg.text)
+    else this.sendMessage(sid, msg.text)
+  }
+
+  private setQueue(sid: string, list: QueuedMessage[]) {
+    if (list.length) this.state.queued[sid] = list
+    else delete this.state.queued[sid]
+    this.changed()
   }
 
   private startAdhocSession(repoId: Id | null, title: string, prompt: string, workflow: string | null, useWorktree: boolean) {

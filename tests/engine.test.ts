@@ -136,6 +136,31 @@ describe('engine', () => {
     expect(t.result).toBe('merge allow')
   })
 
+  it('queues messages while Claude is busy, sends them after the turn, and folds Send now into it', async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Busy', 'ASK first') })
+    await waitFor(e, 'question', (s) => s.questions.some((q) => q.status === 'pending'))
+    const sid = e.state.tasks[0].sessionId!
+
+    // Busy: both wait in the queue. One is sent now, one is removed, one waits for the turn to end.
+    for (const text of ['steer now', 'drop me', 'after the turn']) e.command({ type: 'sendMessage', session: sid, text })
+    expect(e.state.queued[sid]?.map((m) => m.text)).toEqual(['steer now', 'drop me', 'after the turn'])
+    const [now, drop] = e.state.queued[sid]!
+    e.command({ type: 'removeQueued', session: sid, id: drop.id })
+    e.command({ type: 'sendQueuedNow', session: sid, id: now.id })
+    await waitFor(e, 'folded mid-turn', () => e.transcript(sid).some((x) => x.text === 'Also noted: steer now'))
+    expect(e.state.queued[sid]?.map((m) => m.text)).toEqual(['after the turn'])
+
+    const q = e.state.questions.find((x) => x.status === 'pending')!
+    e.command({ type: 'answer', questionId: q.id, answer: { kind: 'choices', answers: [['Proceed?', 'Yes']] } })
+    // The folded message shares the first result; the queued one then gets its own turn, and the
+    // session still ends cleanly (nothing left unanswered).
+    await waitFor(e, 'queued message delivered', () => e.transcript(sid).some((x) => x.text.startsWith('Working on: after the turn')))
+    await waitFor(e, 'clean exit', (s) => s.sessions.find((x) => x.id === sid)?.status === 'ended')
+    expect(e.state.queued[sid]).toBeUndefined()
+    expect(e.transcript(sid).some((x) => x.text.startsWith('Working on: drop me'))).toBe(false)
+  })
+
   it('gates on approval, retries with the previous error, and refuses duplicate imports', async () => {
     const { e, repoId } = await setup({ requireApproval: true })
     e.command({ type: 'createTask', task: newTask(repoId, 'Flaky', 'FAIL please') })

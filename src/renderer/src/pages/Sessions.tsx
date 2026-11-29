@@ -1,9 +1,9 @@
 // Claude Code sessions: live output, conversation history, tool activity and follow-ups.
 
-import { ChevronRight, CircleCheck, CircleX, Code, Copy, FolderOpen, ListTodo, Plus, Send, Square, SquareTerminal, Wrench } from 'lucide-react'
+import { ChevronRight, CircleCheck, CircleX, Clock, Code, Copy, FolderOpen, ListTodo, Plus, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
-import type { AppState } from '../../../shared/api'
+import type { AppState, QueuedMessage } from '../../../shared/api'
 import type { Session, TranscriptEntry } from '../../../shared/model'
 import { isLive } from '../../../shared/model'
 import { QuestionCard } from './Inbox'
@@ -184,7 +184,7 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
             </div>
           ))}
           <Transcript entries={entries} toolsOnly={tab === 'tools'} working={x.status === 'working'} waitingOn={[...s.segments].reverse().find((g) => g.sessionId === x.id && g.end == null)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
-          <Composer x={x} />
+          <Composer x={x} queued={s.queued[x.id] ?? []} />
         </>
       )}
     </div>
@@ -343,8 +343,10 @@ function Entry({ e }: { e: TranscriptEntry }) {
   }
 }
 
-function Composer({ x }: { x: Session }) {
+/** While Claude is busy, messages queue (sent when the turn ends); "Send now" steers the running turn. */
+function Composer({ x, queued }: { x: Session; queued: QueuedMessage[] }) {
   const [text, setText] = useState('')
+  const busy = isLive(x.status)
   const submit = () => {
     if (!text.trim()) return
     send({ type: 'sendMessage', session: x.id, text: text.trim() })
@@ -352,10 +354,27 @@ function Composer({ x }: { x: Session }) {
   }
   return (
     <div className="mt-3 rounded-box border hairline bg-base-200 p-2 focus-within:border-primary/50">
+      {queued.length > 0 && (
+        <div className="mb-2 space-y-1 border-b hairline pb-2">
+          <div className="faint px-1 text-xs">Queued · sent when Claude finishes this turn</div>
+          {queued.map((m) => (
+            <div key={m.id} className="flex items-center gap-2 rounded-md bg-base-content/4 py-1 pr-1 pl-2.5 text-sm">
+              <Clock size={13} className="faint shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1 truncate" title={m.text}>{m.text}</span>
+              <button className="btn btn-ghost btn-xs shrink-0" title="Send to Claude now; it picks the message up at its next step" onClick={() => send({ type: 'sendQueuedNow', session: x.id, id: m.id })}>
+                <Send size={12} /> Send now
+              </button>
+              <button className="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Remove from queue" title="Remove from queue" onClick={() => send({ type: 'removeQueued', session: x.id, id: m.id })}>
+                <X size={13} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       <textarea
         className="w-full resize-none bg-transparent px-2 py-1 text-sm outline-none placeholder:text-faint"
         rows={3}
-        placeholder={isLive(x.status) ? 'Send an instruction to Claude…' : 'Send a follow-up; the conversation resumes in its folder…'}
+        placeholder={busy ? 'Queue a message; it is sent when Claude finishes this turn…' : 'Send a follow-up; the conversation resumes in its folder…'}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -367,10 +386,10 @@ function Composer({ x }: { x: Session }) {
       />
       <div className="flex items-center justify-between px-1">
         <span className="faint text-xs">
-          <Kbd>Ctrl Enter</Kbd> to send
+          <Kbd>Ctrl Enter</Kbd> to {busy ? 'queue' : 'send'}
         </span>
         <button className="btn btn-primary btn-sm" disabled={!text.trim()} onClick={submit}>
-          <Send size={14} /> Send
+          {busy ? <Clock size={14} /> : <Send size={14} />} {busy ? 'Queue' : 'Send'}
         </button>
       </div>
     </div>

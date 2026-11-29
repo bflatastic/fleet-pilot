@@ -3,6 +3,8 @@
 // answer, FAIL ends the turn with an error, HANG produces no output until stdin closes, MERGE runs
 // `gh pr merge` instead of the test command. Like the real CLI resuming an interrupted session,
 // `--resume` first emits an empty result for the earlier turn, before reading any message.
+// A message that arrives while ASK waits is echoed and folded into the running turn, like the real
+// CLI does mid-turn: one result answers both.
 // BACKGROUND starts a background job and ends the turn; when the job ends (once stdin closes or
 // after a short delay), it starts a wake-up turn itself that asks a question, like the real CLI.
 import readline from 'node:readline'
@@ -72,6 +74,11 @@ for (let line = await next(); line != null; line = await next()) {
     let answer = 'none'
     for (let l = await next(); l != null; l = await next()) {
       const v = JSON.parse(l)
+      if (v.type === 'user') {
+        if (replay) emit({ type: 'user', message: { role: 'user', content: String(v.message.content) }, isReplay: true, session_id: session })
+        emit({ type: 'assistant', message: { content: [{ type: 'text', text: `Also noted: ${v.message.content}` }] }, parent_tool_use_id: null })
+        continue
+      }
       if (v.type === 'control_response') {
         answer = v.response?.response?.updatedInput?.answers?.['Proceed?'] ?? 'none'
         break
