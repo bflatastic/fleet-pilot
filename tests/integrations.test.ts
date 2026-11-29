@@ -14,6 +14,7 @@ import { allowPrefixes, commandParts, isRulePrefix } from '../src/shared/command
 import { mergePrs, parseRepoSlug, type PullRequest } from '../src/shared/github'
 import { parseInline, parseMarkdown } from '../src/shared/markdown'
 import { interrupts, isLimited, planLabel, usageLevel, usageWindows } from '../src/shared/model'
+import { closeOnePane, openInNewPane, sessionPanes, showInPane } from '../src/shared/panes'
 import { spend } from '../src/renderer/src/lib/format'
 import { isTransient } from '../src/main/engine/github'
 import { tempRepo } from './helpers'
@@ -239,6 +240,32 @@ describe('monitor', () => {
     const procs: ProcInfo[] = [[1, null, 1, 10], [2, 1, 2, 20], [3, 2, 3, 30], [4, null, 50, 500]]
     expect(treeStat(procs, 1)).toEqual({ cpu: 6, memory: 60, processes: 3 })
     expect(treeStat([[1, 2, 1, 1], [2, 1, 1, 1]], 1).processes).toBe(2)
+  })
+})
+
+describe('session panes', () => {
+  it('opens sessions side by side, up to four, and replaces the focused one from the list', () => {
+    // Nothing open, then one session alone.
+    expect(sessionPanes(null, ['a', 'b'])).toEqual([])
+    expect(showInPane(null, [], 'a')).toEqual([['a'], 'a'])
+    // Beside it, up to four; the newest has the focus.
+    let [panes, active] = openInNewPane('a', ['a'], 'b')
+    ;[panes, active] = openInNewPane(active, panes, 'c')
+    ;[panes, active] = openInNewPane(active, panes, 'd')
+    expect([panes, active]).toEqual([['a', 'b', 'c', 'd'], 'd'])
+    // A fifth takes the place of the pane with the focus; one that is already open just gets the focus.
+    expect(openInNewPane('b', panes, 'e')).toEqual([['a', 'e', 'c', 'd'], 'e'])
+    expect(openInNewPane('b', panes, 'c')).toEqual([panes, 'c'])
+    // A click in the list replaces the focused pane, or focuses the session's own pane.
+    expect(showInPane('c', panes, 'x')).toEqual([['a', 'b', 'x', 'd'], 'x'])
+    expect(showInPane('c', panes, 'a')).toEqual([panes, 'a'])
+    // Closing keeps the others; the focus moves on only when its pane closed.
+    expect(closeOnePane('c', panes, 'c')).toEqual([['a', 'b', 'd'], 'd'])
+    expect(closeOnePane('a', panes, 'c')).toEqual([['a', 'b', 'd'], 'a'])
+    expect(closeOnePane('a', ['a'], 'a')).toEqual([[], null])
+    // A session selected from elsewhere is not among the panes: it shows alone.
+    expect(sessionPanes('z', panes)).toEqual(['z'])
+    expect(openInNewPane('z', panes, 'a')).toEqual([['z', 'a'], 'a'])
   })
 })
 

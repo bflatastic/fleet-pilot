@@ -23,6 +23,18 @@ const subscribeOnline = (l: () => void) => {
 /** False while the connection to the computer is down. Always true in the desktop window. */
 export const useOnline = () => useSyncExternalStore(subscribeOnline, () => online)
 
+/** Whether a media query matches, kept current (`useMedia('(min-width: 1024px)')`). */
+export function useMedia(query: string): boolean {
+  const mq = matchMedia(query)
+  return useSyncExternalStore(
+    (changed) => {
+      mq.addEventListener('change', changed)
+      return () => mq.removeEventListener('change', changed)
+    },
+    () => mq.matches,
+  )
+}
+
 function webApi(): Api {
   // EventSource reconnects by itself; the server sends the whole state again when it does.
   const source = new EventSource('/events')

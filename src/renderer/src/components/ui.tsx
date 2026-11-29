@@ -306,9 +306,9 @@ export function DetailHeader({ title, onClose, children, compact = false }: { ti
 /**
  * List with an optional resizable detail panel on the right. Width persists per page. On a phone
  * the detail takes over the page (`data-detail`, see styles.css). `share` is the least the detail
- * takes of the width, in percent.
+ * takes of the width, in percent. `bare`: the detail brings its own panels, so it gets no surface.
  */
-export function SplitView({ id, list, detail, share = 50 }: { id: string; list: ReactNode; detail: ReactNode | null; share?: number }) {
+export function SplitView({ id, list, detail, share = 50, bare = false }: { id: string; list: ReactNode; detail: ReactNode | null; share?: number; bare?: boolean }) {
   const key = `split:${id}`
   const [width, setWidth] = useState(() => Number(localStorage.getItem(key)) || 520)
   const drag = useRef<{ x: number; w: number } | null>(null)
@@ -346,7 +346,7 @@ export function SplitView({ id, list, detail, share = 50 }: { id: string; list: 
           >
             <span className="h-full w-0.5 rounded-full transition-colors group-hover:bg-primary/50" />
           </div>
-          <aside className="surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in max-md:-mx-4 max-md:-mb-6 max-md:!w-auto max-md:flex-1 max-md:animate-none max-md:rounded-none max-md:border-0 max-md:p-4" style={{ width: `max(${width}px, ${share}%)` }}>
+          <aside className={bare ? "min-h-0 shrink-0" : "surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in max-md:-mx-4 max-md:-mb-6 max-md:!w-auto max-md:flex-1 max-md:animate-none max-md:rounded-none max-md:border-0 max-md:p-4"} style={{ width: `max(${width}px, ${share}%)` }}>
             {detail}
           </aside>
         </>
