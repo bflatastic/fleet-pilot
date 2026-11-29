@@ -180,6 +180,8 @@ export interface EngineHooks {
   notify(title: string, body: string): void
 }
 
+export const REMOTE_OFF: RemoteStatus = { port: 0, url: null, served: false, enableUrl: null, error: null }
+
 const RULE_FILES = ['CLAUDE.md', 'AGENTS.md', '.github/copilot-instructions.md', 'CONTRIBUTING.md', '.cursorrules']
 
 export class Engine {
@@ -241,7 +243,7 @@ export class Engine {
       github: {},
       prDetails: {},
       resources: { available: false, cpu: 0, memUsed: 0, memTotal: 0, cores: 1, history: [], perSession: {} },
-      remote: { port: 0, url: null, error: null },
+      remote: REMOTE_OFF,
       stalled: [],
       queued: {},
       githubWrites: [],

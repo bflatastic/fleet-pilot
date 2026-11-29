@@ -4,8 +4,8 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, Notificati
 import path from 'node:path'
 
 import type { AppState, Command } from '../shared/api'
-import { Engine } from './engine/engine'
-import { createRemote, tailnetUrl } from './remote'
+import { Engine, REMOTE_OFF } from './engine/engine'
+import { createRemote, tailnet } from './remote'
 
 // Window chrome colours (base-300 in the daisyUI themes), shown before the renderer paints.
 const DARK_BG = '#0c0d0f'
@@ -25,14 +25,15 @@ async function syncRemote(on: boolean) {
   remoteOn = on
   if (!on) {
     await remote.close()
-    return engine.setRemote({ port: 0, url: null, error: null })
+    return engine.setRemote(REMOTE_OFF)
   }
   try {
     await remote.listen(REMOTE_PORT)
-    engine.setRemote({ port: REMOTE_PORT, url: await tailnetUrl(), error: null })
+    // A test instance on its own port must not take over the tailnet address from the real app.
+    engine.setRemote({ port: REMOTE_PORT, ...(await tailnet(REMOTE_PORT, !process.env.CRAFT_PILOT_PORT)), error: null })
   } catch (e) {
     const busy = (e as NodeJS.ErrnoException).code === 'EADDRINUSE'
-    engine.setRemote({ port: 0, url: null, error: busy ? `Port ${REMOTE_PORT} is used by another program. Close it, then turn phone access off and on.` : (e as Error).message })
+    engine.setRemote({ ...REMOTE_OFF, error: busy ? `Port ${REMOTE_PORT} is used by another program. Close it, then turn phone access off and on.` : (e as Error).message })
   }
 }
 
