@@ -22,17 +22,24 @@ export type Block =
 
 // Code first, so nothing inside it is read as formatting. Italic needs a non-space after the
 // star, so `2 * 3 * 4` stays as it is. Underscores are left alone: snake_case is far more common.
-const INLINE = /`([^`\n]+)`|\*\*(?=\S)([^\n]*?\S)\*\*|\*(?=[^\s*])([^*\n]*?[^\s*])\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`)\]]+)/g
+// The last alternative is an issue or pull request reference: `#2722`, not part of a word or path.
+const INLINE = /`([^`\n]+)`|\*\*(?=\S)([^\n]*?\S)\*\*|\*(?=[^\s*])([^*\n]*?[^\s*])\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`)\]]+)|(?<![\w/&#])#(\d{1,7})\b/g
 
-export function parseInline(text: string): Inline[] {
+/**
+ * `issues`: where `#123` leads, e.g. `https://github.com/owner/name/issues/` (GitHub sends a pull
+ * request's number on to the pull request). Without it such references stay text.
+ */
+export function parseInline(text: string, issues?: string): Inline[] {
   const out: Inline[] = []
   let last = 0
   for (const m of text.matchAll(INLINE)) {
+    if (m[7] != null && !issues) continue
     if (m.index > last) out.push(text.slice(last, m.index))
     if (m[1] != null) out.push({ t: 'code', text: m[1] })
-    else if (m[2] != null) out.push({ t: 'bold', children: parseInline(m[2]) })
-    else if (m[3] != null) out.push({ t: 'italic', children: parseInline(m[3]) })
+    else if (m[2] != null) out.push({ t: 'bold', children: parseInline(m[2], issues) })
+    else if (m[3] != null) out.push({ t: 'italic', children: parseInline(m[3], issues) })
     else if (m[4] != null) out.push({ t: 'link', href: m[5]!, children: parseInline(m[4]) })
+    else if (m[7] != null) out.push({ t: 'link', href: issues + m[7], children: [m[0]] })
     else {
       // A bare URL: sentence punctuation after it is not part of the address.
       const url = m[6]!.replace(/[.,;:!?]+$/, '')
@@ -51,19 +58,20 @@ const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/
 const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 
-const cells = (line: string) =>
+const cells = (line: string, inline: (text: string) => Inline[]) =>
   line
     .trim()
     .replace(/^\||\|$/g, '')
     .split('|')
-    .map((c) => parseInline(c.trim()))
+    .map((c) => inline(c.trim()))
 
-export function parseMarkdown(text: string): Block[] {
+export function parseMarkdown(text: string, issues?: string): Block[] {
+  const inline = (t: string) => parseInline(t, issues)
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
   const blocks: Block[] = []
   let para: string[] = []
   const flush = () => {
-    if (para.length) blocks.push({ t: 'p', inline: parseInline(para.join('\n')) })
+    if (para.length) blocks.push({ t: 'p', inline: inline(para.join('\n')) })
     para = []
   }
   for (let i = 0; i < lines.length; i++) {
@@ -84,7 +92,7 @@ export function parseMarkdown(text: string): Block[] {
     const heading = HEADING.exec(line)
     if (heading) {
       flush()
-      blocks.push({ t: 'h', level: heading[1]!.length, inline: parseInline(heading[2]!) })
+      blocks.push({ t: 'h', level: heading[1]!.length, inline: inline(heading[2]!) })
       continue
     }
     if (RULE.test(line)) {
@@ -94,9 +102,9 @@ export function parseMarkdown(text: string): Block[] {
     }
     if (line.includes('|') && TABLE_SEP.test(lines[i + 1] ?? '') && lines[i + 1]!.includes('|')) {
       flush()
-      const head = cells(line)
+      const head = cells(line, inline)
       const rows: Inline[][][] = []
-      for (i += 2; i < lines.length && lines[i]!.includes('|') && lines[i]!.trim(); i++) rows.push(cells(lines[i]!))
+      for (i += 2; i < lines.length && lines[i]!.includes('|') && lines[i]!.trim(); i++) rows.push(cells(lines[i]!, inline))
       i--
       blocks.push({ t: 'table', head, rows })
       continue
@@ -114,7 +122,7 @@ export function parseMarkdown(text: string): Block[] {
       i--
       // Depth is relative to the least indented item, so a list that is itself indented starts at 0.
       const base = Math.min(...items.map((x) => x.depth))
-      blocks.push({ t: 'list', items: items.map((x) => ({ depth: x.depth - base, marker: x.marker, inline: parseInline(x.text) })) })
+      blocks.push({ t: 'list', items: items.map((x) => ({ depth: x.depth - base, marker: x.marker, inline: inline(x.text) })) })
       continue
     }
     if (/^\s*>/.test(line)) {
@@ -122,7 +130,7 @@ export function parseMarkdown(text: string): Block[] {
       const quote: string[] = []
       for (; i < lines.length && /^\s*>/.test(lines[i]!); i++) quote.push(lines[i]!.replace(/^\s*>\s?/, ''))
       i--
-      blocks.push({ t: 'quote', inline: parseInline(quote.join('\n')) })
+      blocks.push({ t: 'quote', inline: inline(quote.join('\n')) })
       continue
     }
     para.push(line)

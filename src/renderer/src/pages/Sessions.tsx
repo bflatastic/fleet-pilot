@@ -179,7 +179,7 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
               <QuestionCard s={s} q={q} compact />
             </div>
           ))}
-          <Transcript entries={entries} toolsOnly={tab === 'tools'} working={x.status === 'working'} waitingOn={[...s.segments].reverse().find((g) => g.sessionId === x.id && g.end == null)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
+          <Transcript entries={entries} repo={s.repos.find((r) => r.id === x.repoId)?.github ?? null} toolsOnly={tab === 'tools'} working={x.status === 'working'} waitingOn={[...s.segments].reverse().find((g) => g.sessionId === x.id && g.end == null)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
           <Composer x={x} queued={s.queued[x.id] ?? []} />
         </>
       )}
@@ -188,7 +188,8 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
 }
 
 /** `waitingOn`: a background job Claude is waiting for (say, CI), shown instead of "working". */
-function Transcript({ entries, toolsOnly, working, waitingOn }: { entries: TranscriptEntry[] | null; toolsOnly: boolean; working: boolean; waitingOn: string | null }) {
+/** `repo`: the session's GitHub repository, so `#123` in Claude's messages links to it. */
+function Transcript({ entries, repo, toolsOnly, working, waitingOn }: { entries: TranscriptEntry[] | null; repo: string | null; toolsOnly: boolean; working: boolean; waitingOn: string | null }) {
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const list = entries?.filter((e) => !toolsOnly || e.kind === 'tool_use' || e.kind === 'tool_result') ?? []
@@ -216,7 +217,7 @@ function Transcript({ entries, toolsOnly, working, waitingOn }: { entries: Trans
       {toolsOnly
         ? list.map((e) => <Entry key={e.id} e={e} />)
         : groupTools(list).map((g, i, all) =>
-            Array.isArray(g) ? <ToolGroup key={g[0]!.id} entries={g} active={working && i === all.length - 1} /> : <Entry key={g.id} e={g} />,
+            Array.isArray(g) ? <ToolGroup key={g[0]!.id} entries={g} active={working && i === all.length - 1} /> : <Entry key={g.id} e={g} repo={repo} />,
           )}
       {working && entries && (
         <div className="faint flex items-center gap-2 py-1 text-xs">
@@ -294,7 +295,7 @@ function ToolGroup({ entries, active }: { entries: TranscriptEntry[]; active: bo
   )
 }
 
-function Entry({ e }: { e: TranscriptEntry }) {
+function Entry({ e, repo }: { e: TranscriptEntry; repo?: string | null }) {
   switch (e.kind) {
     case 'user':
       return (
@@ -313,7 +314,7 @@ function Entry({ e }: { e: TranscriptEntry }) {
             <span className="font-semibold">Claude</span>
             <span className="faint">{clockSecs(e.at)}</span>
           </div>
-          <Markdown>{e.text}</Markdown>
+          <Markdown repo={repo}>{e.text}</Markdown>
         </div>
       )
     case 'tool_use':

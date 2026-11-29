@@ -265,6 +265,16 @@ describe('markdown', () => {
     for (const plain of ['2 * 3 * 4', 'snake_case_name and __init__', 'a * b', '[x](javascript:alert(1))']) expect(parseInline(plain)).toEqual([plain])
     expect(parseInline('`**not bold**`')).toEqual([{ t: 'code', text: '**not bold**' }])
   })
+  it('links issue and pull request references when it knows the repository', () => {
+    const issues = 'https://github.com/acme/editor/issues/'
+    const link = (n: string) => ({ t: 'link', href: issues + n, children: [`#${n}`] })
+    expect(parseInline('failing on main since #2722 (see **#2719**).', issues)).toEqual(['failing on main since ', link('2722'), ' (see ', { t: 'bold', children: [link('2719')] }, ').'])
+    // Not references: part of a word or path, inside code, a heading marker, or with no repository known.
+    for (const plain of ['item#12', 'a/#34', 'color &#35;', '## 5 things']) expect(parseInline(plain, issues)).toEqual([plain])
+    expect(parseInline('`#7`', issues)).toEqual([{ t: 'code', text: '#7' }])
+    expect(parseInline('since #2722')).toEqual(['since #2722'])
+    expect(parseMarkdown('- closes #9', issues)).toEqual([{ t: 'list', items: [{ depth: 0, marker: '-', inline: ['closes ', link('9')] }] }])
+  })
   it('reads headings, lists, code, tables, quotes and rules', () => {
     const blocks = parseMarkdown(['## Result', '', 'All merged.', 'Second line.', '', '1. First', '   - nested **item**', '     continued', '2. Second', '', '```ts', 'const a = **1**', '```', '', '| PR | State |', '|----|:-----:|', '| #1 | `ok` |', '', '> note', '> more', '', '---', 'tail'].join('\n'))
     expect(blocks.map((b) => b.t)).toEqual(['h', 'p', 'list', 'code', 'table', 'quote', 'hr', 'p'])

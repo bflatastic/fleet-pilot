@@ -106,7 +106,11 @@ function block(b: Block, key: number): ReactNode {
   }
 }
 
-/** Memoized: a conversation re-renders on every state update, but a message's text never changes. */
-export const Markdown = memo(function Markdown({ children, className = '' }: { children: string; className?: string }) {
-  return <div className={`space-y-2.5 text-sm leading-relaxed break-words select-text ${className}`}>{parseMarkdown(children).map(block)}</div>
+/**
+ * Memoized: a conversation re-renders on every state update, but a message's text never changes.
+ * `repo` (`owner/name` on GitHub) turns references like `#2722` into links.
+ */
+export const Markdown = memo(function Markdown({ children, className = '', repo }: { children: string; className?: string; repo?: string | null }) {
+  const blocks = parseMarkdown(children, repo ? `https://github.com/${repo}/issues/` : undefined)
+  return <div className={`space-y-2.5 text-sm leading-relaxed break-words select-text ${className}`}>{blocks.map(block)}</div>
 })

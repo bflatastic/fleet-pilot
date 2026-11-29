@@ -254,7 +254,7 @@ export function QuestionCard({ s, q, compact = false }: { s: AppState; q: Questi
       {q.kind === 'plan' && (
         <div className="space-y-3">
           <div className="scroll-thin max-h-80 overflow-y-auto rounded-field border hairline bg-base-200 p-4">
-            <Markdown>{q.context}</Markdown>
+            <Markdown repo={repo?.github}>{q.context}</Markdown>
           </div>
           <textarea className="textarea textarea-sm h-16 w-full" placeholder="Feedback if you want changes…" value={note} onChange={(e) => setNote(e.target.value)} />
           <div className="flex gap-2">

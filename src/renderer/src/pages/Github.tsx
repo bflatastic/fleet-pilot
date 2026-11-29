@@ -198,7 +198,7 @@ function AgentWork({ s, rid, n, title }: { s: AppState; rid: Id; n: number; titl
               </button>
               <span className="faint ml-auto text-xs">{ago(t.updatedAt)}</span>
             </div>
-            {t.result && <Markdown className="mt-3">{t.result}</Markdown>}
+            {t.result && <Markdown className="mt-3" repo={s.repos.find((r) => r.id === rid)?.github}>{t.result}</Markdown>}
             {!t.result && t.error && <div className="mt-3"><Banner tone="error">{t.error.slice(0, 300)}</Banner></div>}
           </Card>
         ))}
@@ -328,7 +328,7 @@ function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
                       <span className="font-medium">{r.author?.login ?? 'someone'}</span>
                       <span className="faint text-xs">{r.state.toLowerCase().replace(/_/g, ' ')}</span>
                     </div>
-                    {r.body.trim() && <Markdown className="mt-1 ml-7">{r.body.slice(0, 1200)}</Markdown>}
+                    {r.body.trim() && <Markdown className="mt-1 ml-7" repo={s.repos.find((r) => r.id === rid)?.github}>{r.body.slice(0, 1200)}</Markdown>}
                   </div>
                 ))}
               </div>
@@ -347,7 +347,7 @@ function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
       )}
       {pr.body.trim() && (
         <Section label="Description">
-          <Markdown>{pr.body}</Markdown>
+          <Markdown repo={s.repos.find((r) => r.id === rid)?.github}>{pr.body}</Markdown>
         </Section>
       )}
     </div>
@@ -409,7 +409,7 @@ function IssueDetail({ s, rid, issue }: { s: AppState; rid: Id; issue: Issue }) 
           ))}
         </Section>
       )}
-      <Section label="Description">{issue.body.trim() ? <Markdown>{issue.body}</Markdown> : <p className="faint text-sm">No description.</p>}</Section>
+      <Section label="Description">{issue.body.trim() ? <Markdown repo={s.repos.find((r) => r.id === rid)?.github}>{issue.body}</Markdown> : <p className="faint text-sm">No description.</p>}</Section>
     </div>
   )
 }
