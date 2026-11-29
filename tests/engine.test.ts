@@ -455,12 +455,13 @@ describe('engine with Codex', () => {
     expect(sess).toMatchObject({ agent: 'codex', status: 'ended', model: 'fake-codex', costUsd: 0, inputTokens: 10, outputTokens: 20, turns: 1 })
     expect(sess.thread).toMatch(/^thr_/)
     const transcript = e.transcript(sess.id)
-    expect(transcript.some((x) => x.kind === 'tool_use' && x.text === 'Bash: cargo test')).toBe(true)
+    expect(transcript.some((x) => x.kind === 'tool_use' && x.text === 'PowerShell: cargo test')).toBe(true)
     expect(transcript.some((x) => x.kind === 'tool_result' && x.text === 'test result: ok' && !x.isError)).toBe(true)
     // It works inside the worktree, asks before reaching outside it, and gets the same rules as Claude.
     const start = received(log).find((m) => m.method === 'thread/start')!.params!
     expect(start).toMatchObject({ cwd: t.worktree, approvalPolicy: 'on-request', sandbox: 'workspace-write' })
     expect(start.developerInstructions).toContain(t.branch)
+    expect(start.developerInstructions).toContain('request approval straight away')
     expect(sess.rulesUsed.some((r) => r.name === 'Git safety')).toBe(true)
     // Claude Code's settings files are not written for it.
     expect(fs.existsSync(path.join(e.state.dataDir, 'sessions', sess.id))).toBe(false)
@@ -471,8 +472,8 @@ describe('engine with Codex', () => {
     e.command({ type: 'createTask', task: newTask(repoId, 'Needs network', 'ASK first') })
     await waitFor(e, 'approval', (s) => s.questions.some((q) => q.status === 'pending'))
     const q = e.state.questions[0]
-    // The request named only the item; the command came from the item itself.
-    expect(q).toMatchObject({ kind: 'permission', toolName: 'Bash', input: { command: 'cargo test' } })
+    // Codex sent the command inside a PowerShell call; the card shows the command itself.
+    expect(q).toMatchObject({ kind: 'permission', toolName: 'PowerShell', input: { command: 'cargo test' } })
     expect(q.context).toContain('needs network access')
     expect(status(e.state, 'Needs network')).toBe('blocked')
     expect(notices.some((n) => n.startsWith('Codex needs your input: '))).toBe(true)
@@ -522,6 +523,16 @@ describe('engine with Codex', () => {
     // The resumed thread's totals include the first run; only the new turn is added.
     expect(e.state.sessions[0]).toMatchObject({ thread, inputTokens: 20, outputTokens: 40 })
     expect(e.transcript(id).some((x) => x.text === 'Working on: second round')).toBe(true)
+  })
+
+  it('answers a Codex request itself when the command rules allow it', async () => {
+    const { e, repoId, log } = await codex()
+    // Codex's sandbox keeps it out of git's own folder, so it asks before every commit.
+    e.command({ type: 'createTask', task: newTask(repoId, 'Commit it', 'COMMIT the work') })
+    await waitFor(e, 'completion', (s) => status(s, 'Commit it') === 'completed')
+    expect(e.state.questions).toHaveLength(0)
+    expect(received(log).some((m) => m.result?.decision === 'accept')).toBe(true)
+    expect(e.transcript(e.state.sessions[0].id).some((x) => x.kind === 'tool_use' && x.text === `PowerShell: git commit -m "it's done"`)).toBe(true)
   })
 
   it('declines a Codex merge by itself when merging is turned off', async () => {

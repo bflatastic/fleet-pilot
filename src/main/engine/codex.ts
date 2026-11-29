@@ -15,14 +15,42 @@ const USER_INPUT = 'item/tool/requestUserInput'
 /** Streamed text nobody reads here; each finished item arrives whole. Command output stays on as a sign of life. */
 const NOT_NEEDED = ['item/agentMessage/delta', 'item/plan/delta', 'item/reasoning/summaryTextDelta', 'item/reasoning/textDelta']
 
+const textInput = (text: string) => [{ type: 'text', text, text_elements: [] }]
+/** Told to a new thread, so Codex doesn't try each such command sandboxed first and fail. */
+const SANDBOX_NOTE =
+  "Your sandbox cannot write to git's own folder (the index and commits live there) or reach the network. For git commands that change the repository (add, commit, push) and for gh commands, request approval straight away instead of trying them sandboxed first: Craft Pilot approves the routine ones by itself."
+
+/** One program-and-arguments line as Codex prints it (POSIX quoting), split back up; null if it isn't well formed. */
+function argv(line: string): string[] | null {
+  const token = /\s*(?:'([^']*)'|"((?:[^"\\]|\\.)*)"|([^\s'"]+))(?=\s|$)/y
+  const out: string[] = []
+  while (token.lastIndex < line.length) {
+    const m = token.exec(line)
+    if (!m) return null
+    out.push(m[1] ?? m[2]?.replace(/\\(.)/g, '$1') ?? m[3]!)
+  }
+  return out
+}
+
+/**
+ * Codex on Windows runs everything through a PowerShell call. The command inside it is what the
+ * developer and the command rules should see; any other shape is shown as it came.
+ */
+export function shell(command: string): { name: 'Bash' | 'PowerShell'; command: string } {
+  const a = argv(command.trim())
+  return a?.length === 3 && /powershell(\.exe)?$/i.test(a[0]!) && a[1] === '-Command' ? { name: 'PowerShell', command: a[2]! } : { name: 'Bash', command }
+}
+
 const changes = (item: J) => (Array.isArray(item.changes) ? (item.changes as J[]) : [])
 
 /** A Codex item that is a tool call, as the engine's block; null for the rest (messages, plans…). */
 export function toolUse(item: J): Block | null {
   const id = str(item.id)
   switch (item.type) {
-    case 'commandExecution':
-      return { type: 'tool_use', id, name: 'Bash', input: { command: str(item.command) } }
+    case 'commandExecution': {
+      const { name, command } = shell(str(item.command))
+      return { type: 'tool_use', id, name, input: { command } }
+    }
     case 'fileChange':
       return { type: 'tool_use', id, name: 'Edit', input: { file_path: changes(item).map((c) => str(c.path)).join(', ') } }
     case 'mcpToolCall':
@@ -67,8 +95,8 @@ export class CodexProcess extends AgentChild implements Agent {
   private outbox: string[] = []
   /** Codex's requests the developer hasn't answered: our request id -> theirs, and question ids by text. */
   private asks = new Map<string, { id: unknown; method: string; questions?: Map<string, string> }>()
-  /** Running tool calls' inputs, for the approval request that names only the item. */
-  private inputs = new Map<string, unknown>()
+  /** Running tool calls: an approval request names the item it is about. */
+  private started = new Map<string, Extract<Block, { type: 'tool_use' }>>()
   private turns = 0
   private lastText: string | null = null
   private lastError = ''
@@ -78,7 +106,7 @@ export class CodexProcess extends AgentChild implements Agent {
 
   constructor(private cfg: CodexConfig, onEvent: (e: ProcessEvent) => void) {
     super(cfg.program, ['app-server'], cfg, onEvent)
-    const init = { clientInfo: { name: 'craft_pilot', title: 'Craft Pilot', version: '1' }, capabilities: { optOutNotificationMethods: NOT_NEEDED } }
+    const init = { clientInfo: { name: 'craft_pilot', title: 'Craft Pilot', version: '1' }, capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: NOT_NEEDED } }
     this.call('initialize', init, (_r, error) => {
       if (error) return this.fail(error)
       this.write({ method: 'initialized', params: {} })
@@ -109,12 +137,12 @@ export class CodexProcess extends AgentChild implements Agent {
     const { cwd, thread, instructions } = this.cfg
     // Codex works freely inside the worktree and asks before reaching outside it (the network included).
     const policy = { cwd, approvalPolicy: 'on-request', sandbox: 'workspace-write' }
-    const params = thread ? { threadId: thread, excludeTurns: true, ...policy } : { ...policy, developerInstructions: instructions.trim() || null }
+    const params = thread ? { threadId: thread, excludeTurns: true, ...policy } : { ...policy, developerInstructions: [instructions.trim(), SANDBOX_NOTE].filter(Boolean).join('\n\n') }
     this.call(thread ? 'thread/resume' : 'thread/start', params, (r, error) => {
       const id = str((r.thread as J)?.id)
       if (error || !id) return this.fail(error ?? 'Codex did not open a conversation')
       this.thread = id
-      this.msg({ kind: 'init', sessionId: id, model: str(r.model) })
+      this.msg({ kind: 'init', sessionId: id, model: str(r.model) || str((r.thread as J).model) })
       this.flush()
     })
   }
@@ -143,7 +171,7 @@ export class CodexProcess extends AgentChild implements Agent {
       case 'item/started': {
         const block = toolUse(item)
         if (!block) break
-        if (block.type === 'tool_use') this.inputs.set(block.id, block.input)
+        if (block.type === 'tool_use') this.started.set(block.id, block)
         return this.msg({ kind: 'assistant', blocks: [block], subagent: false })
       }
       case 'item/completed': {
@@ -153,7 +181,7 @@ export class CodexProcess extends AgentChild implements Agent {
         }
         const result = toolResult(item)
         if (!result) break
-        this.inputs.delete(result.toolUseId)
+        this.started.delete(result.toolUseId)
         return this.msg({ kind: 'tool_results', results: [result] })
       }
       case 'thread/tokenUsage/updated': {
@@ -195,12 +223,14 @@ export class CodexProcess extends AgentChild implements Agent {
       const host = str((p.networkApprovalContext as J)?.host)
       this.msg({ kind: 'permission', request: { requestId, toolName, input, description: str(p.reason) || (host ? `Network access to ${host}` : null) } })
     }
-    const started = (this.inputs.get(str(p.itemId)) ?? {}) as J
+    const item = this.started.get(str(p.itemId))
     switch (method) {
-      case 'item/commandExecution/requestApproval':
-        return ask('Bash', { ...started, ...(str(p.command) && { command: str(p.command) }) })
+      case 'item/commandExecution/requestApproval': {
+        const sh = shell(str(p.command))
+        return ask(item?.name ?? sh.name, item?.input ?? { command: sh.command })
+      }
       case 'item/fileChange/requestApproval':
-        return ask('Edit', started)
+        return ask('Edit', item?.input ?? {})
       case USER_INPUT: {
         const list = (Array.isArray(p.questions) ? p.questions : []) as J[]
         const questions = list.map((q) => ({ question: str(q.question), header: str(q.header), multiSelect: false, options: Array.isArray(q.options) ? q.options : [] }))
@@ -208,10 +238,10 @@ export class CodexProcess extends AgentChild implements Agent {
       }
       // Grants nothing: wider permissions for a whole turn are not something the Inbox can show yet.
       case 'item/permissions/requestApproval':
-        this.write({ id, result: { permissions: {} } })
+        this.write({ id, result: { permissions: {}, scope: 'turn' } })
         return this.msg({ kind: 'status', subtype: 'permission_denied', detail: `Codex asked for wider permissions${str(p.reason) ? ` (${str(p.reason)})` : ''}; Craft Pilot does not grant those` })
       case 'mcpServer/elicitation/request':
-        return this.write({ id, result: { action: 'decline', content: null } })
+        return this.write({ id, result: { action: 'decline', content: null, _meta: null } })
       default:
         this.asks.set(requestId, { id, method })
         return this.msg({ kind: 'other_control', requestId, subtype: method })
@@ -234,7 +264,7 @@ export class CodexProcess extends AgentChild implements Agent {
     const threadId = this.thread
     if (this.sending || !threadId || !this.outbox.length) return
     const text = this.outbox.shift()!
-    const input = [{ type: 'text', text }]
+    const input = textInput(text)
     this.sending = true
     if (this.turn) {
       this.call('turn/steer', { threadId, input, expectedTurnId: this.turn }, (_r, error) => {
@@ -277,7 +307,7 @@ export class CodexProcess extends AgentChild implements Agent {
   deny(requestId: string, message: string) {
     this.decide(requestId, 'decline')
     // A decline carries no reason, so the developer's words follow as a message in the same turn.
-    if (this.thread && this.turn) this.call('turn/steer', { threadId: this.thread, input: [{ type: 'text', text: message }], expectedTurnId: this.turn }, () => {})
+    if (this.thread && this.turn) this.call('turn/steer', { threadId: this.thread, input: textInput(message), expectedTurnId: this.turn }, () => {})
   }
 
   refuse(requestId: string, error: string) {

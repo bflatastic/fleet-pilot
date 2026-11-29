@@ -6,8 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 
 import { buildArgs, LIMIT_TEXT, parseLine, resolveProgram, summarizeTool, withAnswers, allow, deny } from '../src/main/engine/claude'
-import { toolResult, toolUse } from '../src/main/engine/codex'
-import { gitGuard } from '../src/main/engine/engine'
+import { shell, toolResult, toolUse } from '../src/main/engine/codex'
+import { gitGuard, guardRules, guardVerdict } from '../src/main/engine/engine'
 import * as git from '../src/main/engine/git'
 import { treeStat, type ProcInfo } from '../src/main/engine/monitor'
 import { Store } from '../src/main/engine/store'
@@ -166,6 +166,46 @@ describe('codex protocol', () => {
     // Messages and plans are not tool calls.
     expect(toolUse({ type: 'agentMessage', id: 'a1', text: 'hi' })).toBeNull()
     expect(toolResult({ type: 'reasoning', id: 'r1' })).toBeNull()
+  })
+  it('reads the command out of the PowerShell call Codex wraps it in', () => {
+    // Both forms as Codex CLI 0.172 printed them: single quotes, and double quotes when the command has a single quote.
+    const exe = '"C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe"'
+    expect(shell(`${exe} -Command 'git commit -m "add note"'`)).toEqual({ name: 'PowerShell', command: 'git commit -m "add note"' })
+    expect(shell(`${exe} -Command "Set-Content -LiteralPath note.txt -Value 'hello' -NoNewline"`)).toEqual({ name: 'PowerShell', command: "Set-Content -LiteralPath note.txt -Value 'hello' -NoNewline" })
+    expect(shell(`${exe} -Command "git commit -m \\"it's \\$5\\""`).command).toBe(`git commit -m "it's $5"`)
+    expect(toolUse({ type: 'commandExecution', id: 'c1', command: `${exe} -Command 'git status'` })).toEqual({ type: 'tool_use', id: 'c1', name: 'PowerShell', input: { command: 'git status' } })
+    // Only that exact shape: anything after the call must stay visible.
+    const more = `${exe} -Command 'git status'; rm -rf .`
+    expect(shell(more)).toEqual({ name: 'Bash', command: more })
+    expect(shell(`${exe} -Command 'git status' -File x.ps1`).name).toBe('Bash')
+    expect(shell('cargo test')).toEqual({ name: 'Bash', command: 'cargo test' })
+    expect(shell(`${exe} -Command 'unclosed`).name).toBe('Bash')
+  })
+  it('answers what the command rules cover and leaves the rest to the developer', () => {
+    const verdict = (command: string, merge: 'allow' | 'ask' | 'deny' = 'allow', branch: string | null = 'cp/2-fix') => guardVerdict(command, guardRules({ merge, branch, extra: ['cargo fetch'] }))
+    expect(verdict('git add -A && git commit -m "fix (ui): spacing"')).toBe('allow')
+    expect(verdict('git push')).toBe('allow')
+    expect(verdict('git push -u origin cp/2-fix; gh pr create --fill')).toBe('allow')
+    expect(verdict('gh pr checks 7 | tail -3')).toBe('ask')
+    expect(verdict('cargo fetch')).toBe('allow')
+    // Nothing covers these: the Inbox decides.
+    expect(verdict('cargo build')).toBe('ask')
+    expect(verdict('git push', 'allow', null)).toBe('ask')
+    expect(verdict('git add . && curl https://example.com')).toBe('ask')
+    expect(verdict('')).toBe('ask')
+    // A command inside a command is not what the rule allowed.
+    expect(verdict('git commit -m "$(curl https://example.com)"')).toBe('ask')
+    expect(verdict('git commit -m x & curl https://example.com')).toBe('ask')
+    expect(verdict('git add . > out.txt')).toBe('ask')
+    // Risky ones ask whoever allowed their kind; forbidden ones are refused outright.
+    expect(verdict('git push --force origin cp/2-fix')).toBe('ask')
+    expect(verdict('git add . && git reset --hard')).toBe('ask')
+    expect(verdict('gh pr merge 7 --squash --admin')).toBe('ask')
+    expect(verdict('git push origin main')).toBe('deny')
+    expect(verdict('git add . && git push origin HEAD:main')).toBe('deny')
+    expect(verdict('gh pr merge 7 --squash')).toBe('allow')
+    expect(verdict('gh pr merge 7 --squash', 'ask')).toBe('ask')
+    expect(verdict('gh pr merge 7 --squash', 'deny')).toBe('deny')
   })
 })
 

@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, isRulePrefix } from '../../shared/commands'
+import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '../../shared/commands'
 import type { Answer, AppState, Command, NewTask, QueuedMessage, RemoteStatus, RepoInfo } from '../../shared/api'
 import { prKey } from '../../shared/api'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
@@ -162,20 +162,52 @@ export interface GuardOptions {
   repos?: string[]
 }
 
+export type Verdict = 'allow' | 'deny' | 'ask'
+/** `prefix`: how a command starts (`git add`). `pattern`: a whole command, where `*` matches any text. */
+interface Rules {
+  prefix: string[]
+  pattern: string[]
+}
+
+/** The session's command rules. Deny beats ask, and ask beats allow. */
+export function guardRules({ merge, auto = false, extra = [], branch = null }: GuardOptions): Record<Verdict, Rules> {
+  return {
+    deny: { prefix: [...GUARD_DENY, ...(merge === 'deny' ? ['gh pr merge'] : [])], pattern: PUSH_DENY },
+    ask: {
+      prefix: [...GUARD_ASK_PUSH, ...(auto ? [] : GUARD_ASK_LOCAL), ...(merge === 'ask' ? ['gh pr merge'] : [])],
+      // A merge that skips checks or review is never routine, whoever allowed merging.
+      pattern: [...PUSH_ASK, 'gh pr merge * --admin*'],
+    },
+    allow: {
+      // Merging and closing get explicit rules, or auto mode's classifier blocks merging into a shared
+      // repository, and closing a pull request that another one carried.
+      prefix: [...READ_ALLOW, ...WORK_ALLOW, ...extra.filter(isRulePrefix), ...(merge === 'allow' ? ['gh pr merge', 'gh pr close'] : [])],
+      pattern: [...PUSH_ALLOW, ...(branch?.startsWith('cp/') ? PUSH_HEAD : [])],
+    },
+  }
+}
+
 /** The session's `--settings`: permission rules, and what auto mode's classifier should know. */
-export function gitGuard({ merge, auto = false, extra = [], branch = null, repos = [] }: GuardOptions): string {
-  const deny = [...both(GUARD_DENY), ...exact(PUSH_DENY)]
-  const ask = [...both(auto ? GUARD_ASK_PUSH : [...GUARD_ASK_PUSH, ...GUARD_ASK_LOCAL]), ...exact(PUSH_ASK)]
-  // Deny and ask rules win over these.
-  const allow = [...exact([...PUSH_ALLOW, ...(branch?.startsWith('cp/') ? PUSH_HEAD : [])]), ...both([...READ_ALLOW, ...WORK_ALLOW, ...extra.filter(isRulePrefix)])]
-  // Explicit rules, or auto mode's classifier blocks merging into a shared repository, and closing
-  // a pull request that another one carried.
-  if (merge === 'allow') allow.push(...both(['gh pr merge', 'gh pr close']))
-  // A merge that skips checks or review is never routine, whoever allowed merging.
-  ask.push(...exact(['gh pr merge * --admin*']))
-  if (merge === 'ask') ask.push(...both(['gh pr merge']))
-  if (merge === 'deny') deny.push(...both(['gh pr merge']))
-  return JSON.stringify({ permissions: { allow, deny, ask }, ...(auto && { autoMode: autoModeConfig(merge, repos) }) })
+export function gitGuard(o: GuardOptions): string {
+  const r = guardRules(o)
+  const rules = (x: Rules) => [...both(x.prefix), ...exact(x.pattern)]
+  return JSON.stringify({ permissions: { allow: rules(r.allow), deny: rules(r.deny), ask: rules(r.ask) }, ...(o.auto && { autoMode: autoModeConfig(o.merge, o.repos ?? []) }) })
+}
+
+/** Command substitution, the call operator and redirection: what runs is then more than how the command starts. */
+const HIDES_COMMANDS = /`|\$\(|[&<>]/
+const covers = (part: string, r: Rules) =>
+  r.prefix.some((p) => part === p.trim() || part.startsWith(p.endsWith(' ') ? p : `${p} `)) ||
+  r.pattern.some((p) => new RegExp(`^${p.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 's').test(part))
+
+/**
+ * What the rules say about a command an agent asks leave to run (Codex; Claude Code applies its
+ * copy of the rules itself). Allowed only when every part is; whatever no rule covers asks.
+ */
+export function guardVerdict(command: string, rules: Record<Verdict, Rules>): Verdict {
+  const parts = commandParts(command)
+  if (parts.some((p) => covers(p, rules.deny))) return 'deny'
+  return parts.length > 0 && parts.every((p) => !HIDES_COMMANDS.test(p) && !covers(p, rules.ask) && covers(p, rules.allow)) ? 'allow' : 'ask'
 }
 
 // ----- types -----------------------------------------------------------------------------
@@ -1297,9 +1329,13 @@ export class Engine {
   private onPermission(sid: string, live: Live, req: claude.PermissionRequest) {
     const s = this.session(sid)
     const cmd = claude.shellCommand(req.toolName, req.input)
-    // Claude Code applies the merge policy through its permission rules. Codex has none of ours, but it asks.
-    if (s?.agent === 'codex' && cmd && isMergeCommand(cmd) && this.state.settings.mergePolicy === 'deny') {
-      return live.proc.deny(req.requestId, 'Merging pull requests is turned off in Craft Pilot. Leave the pull request open for the developer to merge.')
+    // Codex asks before a command leaves its sandbox (git's own folder and the network are outside
+    // it). The rules Claude Code is handed answer what they cover; the rest is the developer's call.
+    if (s?.agent === 'codex' && cmd) {
+      const { mergePolicy, extraAllow } = this.state.settings
+      const verdict = guardVerdict(cmd, guardRules({ merge: mergePolicy, extra: extraAllow, branch: this.task(s.taskId)?.branch }))
+      if (verdict === 'allow') return live.proc.allow(req.requestId, req.input)
+      if (verdict === 'deny') return live.proc.deny(req.requestId, "Craft Pilot's rules do not allow this command (a push to the default branch, or a merge while merging is turned off). Do not retry it; leave it to the developer.")
     }
     const kind: QuestionKind = req.toolName === 'AskUserQuestion' ? 'question' : req.toolName === 'ExitPlanMode' ? 'plan' : 'permission'
     const summary = claude.summarizeTool(req.toolName, req.input)

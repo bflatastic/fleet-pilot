@@ -296,7 +296,7 @@ export function SettingsPage({ s }: { s: AppState }) {
               title="CLI path"
               description={
                 s.env.codex == null ? 'Looking for the Codex CLI…'
-                : s.env.codex.ok ? `Found ${s.env.codex.detail}. Leave empty to use \`codex\` from PATH. Its model and sign-in are Codex's own; it works inside the task's folder and asks in the Inbox before reaching outside it.`
+                : s.env.codex.ok ? `Found ${s.env.codex.detail}. Leave empty to use \`codex\` from PATH. Its model and sign-in are Codex's own. It works inside the task's folder; commits, pushes of the task branch and routine gh commands follow the same rules as Claude, and anything else that reaches outside asks in the Inbox.`
                 : 'Not found. Install the Codex CLI and sign in to it, or give its path here. Leave empty to use `codex` from PATH.'
               }
             >

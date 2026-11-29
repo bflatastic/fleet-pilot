@@ -1,7 +1,9 @@
 // Stand-in for `codex app-server`: JSON-RPC over stdio, one message per line (see
 // docs/CODEX_INTEGRATION.md). Every line it receives is appended to $FAKE_CODEX_LOG.
+// Shaped after Codex CLI 0.172 on Windows: commands arrive inside a PowerShell call.
 // Keywords in the user message drive behaviour: ASK asks before running its command, MERGE runs
-// `gh pr merge` (and asks), QUESTION asks the developer a question and waits, TIMEOUT asks one that
+// `gh pr merge` and COMMIT runs `git commit` (both ask, as they reach outside the sandbox),
+// QUESTION asks the developer a question and waits, TIMEOUT asks one that
 // Codex withdraws by itself after the turn, FAIL ends the turn with an error, HANG does nothing
 // until interrupted. A message steered into a running turn is acknowledged with "Also noted".
 // A resumed thread reports token totals that include its earlier runs, like the real one.
@@ -58,13 +60,15 @@ async function runTurn(turnId, text) {
   notify('item/completed', { item: thinking, ...scope })
   say(turnId, `Working on: ${text.split('\n')[0]}`)
 
-  const merge = text.includes('MERGE')
-  const command = { type: 'commandExecution', id: `${turnId}-cmd`, command: merge ? 'gh pr merge 7 --squash' : 'cargo test', cwd: process.cwd(), status: 'inProgress', commandActions: [], aggregatedOutput: null, exitCode: null }
+  const script = text.includes('MERGE') ? 'gh pr merge 7 --squash' : text.includes('COMMIT') ? `git commit -m "it's done"` : 'cargo test'
+  // Printed with POSIX quoting: single quotes, or double quotes with backslash escapes when the command has a single quote.
+  const quoted = script.includes("'") ? `"${script.replace(/["\\$`]/g, '\\$&')}"` : `'${script}'`
+  const wrapped = `"C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe" -Command ${quoted}`
+  const command = { type: 'commandExecution', id: `${turnId}-cmd`, command: wrapped, cwd: process.cwd(), status: 'inProgress', commandActions: [{ type: 'unknown', command: script }], aggregatedOutput: null, exitCode: null }
   notify('item/started', { item: command, ...scope })
   let ran = true
-  if (merge || text.includes('ASK')) {
-    // Like the real one, the request names the item; the command itself came with item/started.
-    const id = request('item/commandExecution/requestApproval', { ...scope, itemId: command.id, reason: 'needs network access' })
+  if (script !== 'cargo test' || text.includes('ASK')) {
+    const id = request('item/commandExecution/requestApproval', { ...scope, itemId: command.id, reason: 'needs network access', command: wrapped, availableDecisions: ['accept', 'cancel'] })
     const answer = await new Promise((resolve) => waiting.set(id, resolve))
     notify('serverRequest/resolved', { threadId: thread, requestId: id })
     ran = answer?.decision === 'accept'
