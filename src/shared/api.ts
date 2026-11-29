@@ -156,7 +156,8 @@ export interface NewTask {
   dependsOn: Id[]
 }
 
-export type Answer = { kind: 'allow' } | { kind: 'deny'; message: string } | { kind: 'choices'; answers: [string, string][] }
+/** `always`: for a blocked action, rule prefixes to allow from now on (see shared/commands.ts). */
+export type Answer = { kind: 'allow'; always?: string[] } | { kind: 'deny'; message: string } | { kind: 'choices'; answers: [string, string][] }
 
 export type Command =
   | { type: 'addRepo'; path: string; projectId: Id | null }

@@ -200,6 +200,31 @@ describe('engine', () => {
     expect(e.state.questions.find((x) => x.id === q.id)?.answer).toBe('Denied: not now')
   })
 
+  it('turns a command auto mode blocked into an Inbox decision, and allows it from then on', async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Ship', 'BLOCKED when publishing') })
+    await waitFor(e, 'blocked card', (s) => s.questions.some((q) => q.kind === 'blocked' && q.status === 'pending'))
+    const q = e.state.questions.find((x) => x.kind === 'blocked')!
+    const sid = q.sessionId
+    expect(q.input).toEqual({ command: 'cargo publish --dry-run 2>&1 | tail -1' })
+    expect(q.context).toContain('Destructive or Unwanted Actions')
+    // Nothing waits on the card: the session finishes, and the card is still there to decide.
+    await waitFor(e, 'session ended', (s) => s.sessions.find((x) => x.id === sid)?.status === 'ended')
+    expect(q.status).toBe('pending')
+    expect(e.state.tasks[0].status).toBe('completed')
+
+    // Only real rule prefixes are taken; a whole interpreter or a made-up string is ignored.
+    e.command({ type: 'answer', questionId: q.id, answer: { kind: 'allow', always: ['cargo publish', 'node', 'rm -rf /'] } })
+    expect(e.state.settings.extraAllow).toEqual(['cargo publish'])
+    expect(q.answer).toBe('Always allowed: cargo publish')
+    // Claude is sent back to run it, in a process started with the new rule.
+    await waitFor(e, 'retry', () => e.transcript(sid).some((x) => x.text.startsWith('Working on: I approve running this command')))
+    expect(e.transcript(sid).some((x) => x.kind === 'user' && x.text.endsWith('cargo publish --dry-run 2>&1 | tail -1'))).toBe(true)
+    const { allow } = JSON.parse(fs.readFileSync(path.join(e.state.dataDir, 'sessions', sid, 'settings.json'), 'utf8')).permissions
+    expect(allow).toContain('Bash(cargo publish:*)')
+    expect(allow.join()).not.toContain('node')
+  })
+
   it('lets agents merge by default and logs it', async () => {
     const { e, repoId } = await setup({ requireApproval: false })
     e.command({ type: 'createTask', task: newTask(repoId, 'Land it', 'MERGE when green') })

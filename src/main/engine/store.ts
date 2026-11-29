@@ -410,7 +410,8 @@ export class Store {
   recoverAfterRestart(): number {
     const t = now()
     this.run(`UPDATE segments SET "end" = ?, state = 'paused' WHERE "end" IS NULL`, t)
-    this.run(`UPDATE questions SET status = 'expired', resolved_at = ? WHERE status = 'pending'`, t)
+    // Prompts died with their process; a blocked action is still the developer's to decide.
+    this.run(`UPDATE questions SET status = 'expired', resolved_at = ? WHERE status = 'pending' AND kind != 'blocked'`, t)
     const r = this.db
       .prepare(
         `UPDATE sessions SET status = 'stopped', ended_at = ?, error = 'Craft Pilot exited while the session was running'

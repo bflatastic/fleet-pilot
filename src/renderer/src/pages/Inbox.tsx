@@ -1,17 +1,18 @@
 // Everything that waits on you, in one place: tasks to approve, plus questions, permission
-// prompts and plan approvals from every session, answered in place.
+// prompts, plan approvals and blocked actions from every session, answered in place.
 
-import { Check, CircleHelp, FileText, Inbox, ListTodo, Pencil, Send, ShieldCheck, X, type LucideIcon } from 'lucide-react'
+import { Check, CircleHelp, FileText, Inbox, ListTodo, Pencil, Send, ShieldAlert, ShieldCheck, X, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 
-import type { AppState } from '../../../shared/api'
+import type { Answer, AppState } from '../../../shared/api'
+import { allowPrefixes } from '../../../shared/commands'
 import type { Question, QuestionKind } from '../../../shared/model'
 import { QUESTION_KIND_LABEL, questionChoices, questionSummary } from '../../../shared/model'
 import { Badge, Card, Chip, Code, EmptyState, PageHeader, Prose, Row, SearchInput } from '../components/ui'
 import { ago } from '../lib/format'
 import { openSession, openTask, send } from '../lib/store'
 
-export const QUESTION_ICON: Record<QuestionKind, LucideIcon> = { question: CircleHelp, permission: ShieldCheck, plan: FileText }
+export const QUESTION_ICON: Record<QuestionKind, LucideIcon> = { question: CircleHelp, permission: ShieldCheck, plan: FileText, blocked: ShieldAlert }
 
 const pendingQuestions = (s: AppState) => s.questions.filter((q) => q.status === 'pending')
 const draftTasks = (s: AppState) => s.tasks.filter((t) => t.status === 'draft')
@@ -123,6 +124,41 @@ export function InboxPage({ s }: { s: AppState }) {
   )
 }
 
+/**
+ * A command Claude Code's auto mode refused. Claude carried on without it, so nothing is waiting:
+ * allowing it sends Claude back to run it.
+ */
+function BlockedAction({ s, q }: { s: AppState; q: Question }) {
+  const command = String((q.input as { command?: unknown } | null)?.command ?? '')
+  const rules = allowPrefixes(command, s.settings.extraAllow)
+  const answer = (a: Answer) => send({ type: 'answer', questionId: q.id, answer: a })
+  return (
+    <div className="space-y-3">
+      <p className="text-sm">Claude Code's safety check stopped this command, and Claude carried on without it.</p>
+      <Code maxHeight={220}>{command}</Code>
+      {q.context && <p className="faint text-xs">{q.context}</p>}
+      {rules.length > 0 && (
+        <p className="faint text-xs">
+          Always allow lets agents run {rules.map((r, i) => <span key={r}>{i > 0 && ', '}<code className="font-mono">{r} …</code></span>)} without this check from now on. Pushes to main stay blocked, and you can remove it in Settings.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button className="btn btn-primary btn-sm" title="Tell Claude to run it now" onClick={() => answer({ kind: 'allow' })}>
+          <Check size={14} /> Allow and retry
+        </button>
+        {rules.length > 0 && (
+          <button className="btn btn-sm" onClick={() => answer({ kind: 'allow', always: rules })}>
+            <ShieldCheck size={14} /> Always allow
+          </button>
+        )}
+        <button className="btn btn-ghost btn-sm" onClick={() => answer({ kind: 'deny', message: '' })}>
+          <X size={14} /> Dismiss
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /** A pending question with everything needed to answer it. `compact` hides the session line. */
 export function QuestionCard({ s, q, compact = false }: { s: AppState; q: Question; compact?: boolean }) {
   const choices = questionChoices(q)
@@ -230,6 +266,8 @@ export function QuestionCard({ s, q, compact = false }: { s: AppState; q: Questi
           </div>
         </div>
       )}
+
+      {q.kind === 'blocked' && <BlockedAction s={s} q={q} />}
 
       {q.kind === 'permission' && (
         <div className="space-y-3">

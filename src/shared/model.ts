@@ -35,8 +35,9 @@ export type SessionStatus = keyof typeof SESSION_STATUS_LABEL
 export const isLive = (s: SessionStatus) => s === 'starting' || s === 'working' || s === 'waiting'
 
 export type SegmentState = 'running' | 'blocked' | 'paused' | 'completed' | 'failed'
-export type QuestionKind = 'question' | 'permission' | 'plan'
-export const QUESTION_KIND_LABEL: Record<QuestionKind, string> = { question: 'Question', permission: 'Permission', plan: 'Plan approval' }
+/** `blocked`: a command Claude Code's auto mode refused. The session carried on; the developer decides whether to allow it. */
+export type QuestionKind = 'question' | 'permission' | 'plan' | 'blocked'
+export const QUESTION_KIND_LABEL: Record<QuestionKind, string> = { question: 'Question', permission: 'Permission', plan: 'Plan approval', blocked: 'Blocked action' }
 export type QuestionStatus = 'pending' | 'answered' | 'expired'
 export type RuleScope = 'global' | 'repo' | 'workflow'
 
@@ -203,6 +204,7 @@ export function questionSummary(q: Pick<Question, 'kind' | 'input' | 'toolName'>
   if (q.kind === 'plan') return 'Approve the proposed plan'
   const input = (q.input ?? {}) as Record<string, unknown>
   const detail = ['command', 'file_path', 'url', 'pattern'].map((k) => input[k]).find((v) => typeof v === 'string') as string | undefined
+  if (q.kind === 'blocked') return `Blocked ${q.toolName}: ${detail?.split('\n')[0] ?? ''}`
   return detail ? `Allow ${q.toolName}: ${detail.split('\n')[0]}` : `Allow ${q.toolName}?`
 }
 
@@ -276,6 +278,8 @@ export interface Settings {
   worktreeRoot: string
   /** Where repositories picked from GitHub are cloned. Empty = Documents\GitHub. */
   cloneRoot: string
+  /** Command prefixes (`gh pr close`) the developer chose to always allow, on top of the built-in rules. */
+  extraAllow: string[]
   /** Serve the UI to the developer's other devices (see src/main/remote.ts). */
   remoteAccess: boolean
   theme: 'dark' | 'light' | 'system'
@@ -299,6 +303,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifications: true,
   schedulerPaused: false,
   worktreeRoot: '',
+  extraAllow: [],
   remoteAccess: false,
   cloneRoot: '',
   theme: 'dark',

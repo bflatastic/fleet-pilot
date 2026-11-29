@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, isRulePrefix } from '../../shared/commands'
 import type { Answer, AppState, Command, NewTask, QueuedMessage, RemoteStatus, RepoInfo } from '../../shared/api'
 import { prKey } from '../../shared/api'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
@@ -96,12 +97,6 @@ const PUSH_ASK = ['git push * --force*', 'git push * -f', 'git push * -f *', 'gi
  */
 const PUSH_ALLOW = ['', '-u ', '--set-upstream '].flatMap((f) => [`git push ${f}origin cp/*`, `git push ${f}origin *:cp/*`, `git push ${f}origin *:refs/heads/cp/*`])
 
-/**
- * Read-only commands agents chain after a write (`gh pr merge …; gh pr view …`). A chained command
- * only skips auto mode's classifier when every part of it is allowed, so these are allowed outright.
- */
-const READ_ALLOW = ['gh pr view', 'gh pr list', 'gh pr checks', 'gh pr diff', 'gh pr status', 'gh issue view', 'gh issue list', 'gh run view', 'gh run list', 'git fetch']
-
 const both = (cmds: string[]) => cmds.flatMap((c) => [`Bash(${c}:*)`, `PowerShell(${c}:*)`])
 const exact = (cmds: string[]) => cmds.flatMap((c) => [`Bash(${c})`, `PowerShell(${c})`])
 
@@ -112,10 +107,11 @@ const cloneRoot = (s: Settings) => s.cloneRoot.trim() || path.join(os.homedir(),
  * Permission rules for `--settings`. The merge policy decides what happens to `gh pr merge`;
  * `auto` (the session's permission mode is auto) leaves local git operations to Claude Code's check.
  */
-export function gitGuard(merge: MergePolicy, auto = false): string {
+export function gitGuard(merge: MergePolicy, auto = false, extra: string[] = []): string {
   const deny = [...both(GUARD_DENY), ...exact(PUSH_DENY)]
   const ask = [...both(auto ? GUARD_ASK_PUSH : [...GUARD_ASK_PUSH, ...GUARD_ASK_LOCAL]), ...exact(PUSH_ASK)]
-  const allow = [...exact(PUSH_ALLOW), ...both(READ_ALLOW)]
+  // `extra`: what the developer chose to always allow from the Inbox. Deny and ask rules still win.
+  const allow = [...exact(PUSH_ALLOW), ...both([...READ_ALLOW, ...extra.filter(isRulePrefix)])]
   // Explicit rules, or auto mode's classifier blocks merging into a shared repository, and closing
   // a pull request that another one carried.
   if (merge === 'allow') allow.push(...both(['gh pr merge', 'gh pr close']))
@@ -784,7 +780,7 @@ export class Engine {
     const dir = path.join(this.state.dataDir, 'sessions', spec.sessionId)
     fs.mkdirSync(dir, { recursive: true })
     const settingsFile = path.join(dir, 'settings.json')
-    fs.writeFileSync(settingsFile, gitGuard(s.mergePolicy, s.permissionMode === 'auto'))
+    fs.writeFileSync(settingsFile, gitGuard(s.mergePolicy, s.permissionMode === 'auto', s.extraAllow))
     let promptFile: string | undefined
     if (instructions.trim()) {
       promptFile = path.join(dir, 'instructions.md')
@@ -926,6 +922,7 @@ export class Engine {
           const tool = live.tools.get(r.toolUseId)
           const cmd = tool?.[1]
           if (cmd && isMergeCommand(cmd)) this.onAgentMerge(sid, cmd, r.isError)
+          if (cmd && r.isError && BLOCKED_BY_AUTO_MODE.test(r.content)) this.onBlocked(sid, tool![0], cmd, r.content)
           if (cmd && isBuildCommand(cmd)) {
             this.log('build', r.isError ? 'error' : 'success', `\`${truncate(cmd, 80)}\` ${r.isError ? 'failed' : 'passed'}`, this.sessionRefs(sid))
           }
@@ -1014,9 +1011,45 @@ export class Engine {
     this.notify('Claude needs your input', `${s?.title ?? ''} ${truncate(what, 120)}`)
   }
 
+  /**
+   * Auto mode refused a command and Claude carried on without it. That used to surface only as a
+   * line in the transcript; now the developer gets to decide in the Inbox.
+   */
+  private onBlocked(sid: string, toolName: string, command: string, message: string) {
+    // Claude often retries a refused command; one card per command is enough.
+    if (this.state.questions.some((q) => q.kind === 'blocked' && q.status === 'pending' && q.sessionId === sid && (q.input as { command?: unknown } | null)?.command === command)) return
+    const s = this.session(sid)
+    const reason = /Reason: ([^.]+)\./.exec(message)?.[1]
+    const q: Omit<Question, 'id'> = {
+      sessionId: sid, taskId: s?.taskId ?? null, repoId: s?.repoId ?? null, kind: 'blocked', toolName, requestId: '',
+      input: { command }, context: reason ? `Claude Code's reason: ${reason}` : '', createdAt: now(), status: 'pending', answer: null, resolvedAt: null,
+    }
+    this.state.questions.unshift({ ...q, id: this.store.insertQuestion(q) })
+    this.log('question', 'warning', `${s?.title ?? 'A session'} was blocked from running ${truncate(command, 100)}`, this.sessionRefs(sid))
+    this.notify('Claude was blocked', `${s?.title ?? ''}: ${truncate(command, 120)}`)
+  }
+
+  /** Allow: tell Claude to run the command after all, optionally allowing its kind from now on. */
+  private answerBlocked(q: Question, answer: Answer) {
+    if (answer.kind !== 'allow') {
+      this.resolveQuestion(q, 'answered', 'Dismissed', now())
+      return
+    }
+    const rules = (answer.always ?? []).filter(isRulePrefix)
+    const known = this.state.settings.extraAllow
+    if (rules.some((r) => !known.includes(r))) this.updateSettings({ extraAllow: [...new Set([...known, ...rules])] })
+    const text = rules.length ? `Always allowed: ${rules.join(', ')}` : 'Allowed once'
+    this.resolveQuestion(q, 'answered', text, now())
+    this.log('decision', 'info', `Blocked action: ${text}`, this.sessionRefs(q.sessionId))
+    // A finished session resumes with the new rules; a running one has the developer's word for it.
+    const command = String((q.input as { command?: unknown } | null)?.command ?? '')
+    this.sendMessage(q.sessionId, `I approve running this command, which was blocked earlier. Run it now exactly as written, then carry on:\n\n${command}`)
+  }
+
   private answer(questionId: Id, answer: Answer) {
     const q = this.state.questions.find((x) => x.id === questionId && x.status === 'pending')
     if (!q) return
+    if (q.kind === 'blocked') return this.answerBlocked(q, answer)
     const line =
       answer.kind === 'allow' ? claude.allow(q.requestId, q.input)
       : answer.kind === 'deny' ? claude.deny(q.requestId, answer.message.trim() || 'The developer declined this action.')
