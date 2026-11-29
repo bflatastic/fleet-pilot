@@ -1,9 +1,10 @@
-// Ctrl+K palette: fuzzy search over actions, pages, tasks, sessions, repositories, issues and PRs.
+// Ctrl+K palette: fuzzy search over actions, pages, tasks, sessions, repositories, issues and PRs,
+// and a search of what was said in any conversation.
 
-import { FolderGit2, GitPullRequest, Keyboard, ListTodo, MessageSquare, Moon, PanelLeftClose, Pause, Play, Plus, RefreshCw, Search, Sparkles, SquareTerminal, type LucideIcon } from 'lucide-react'
+import { FolderGit2, GitPullRequest, Keyboard, ListTodo, MessageSquare, MessagesSquare, Moon, PanelLeftClose, Pause, Play, Plus, RefreshCw, Search, Sparkles, SquareTerminal, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import type { AppState } from '../../../shared/api'
+import type { AppState, SearchHit } from '../../../shared/api'
 import { SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../../shared/model'
 import { PAGE_META } from '../lib/pages'
 import { fuzzyScore } from '../lib/format'
@@ -56,11 +57,28 @@ export function CommandPalette({ s }: { s: AppState }) {
   const [sel, setSel] = useState(0)
   const list = useRef<HTMLDivElement>(null)
   const all = useMemo(() => (open ? items(s) : []), [open, s])
+  // Messages that contain what is typed, asked for once typing pauses.
+  const [found, setFound] = useState<{ query: string; hits: SearchHit[] }>({ query: '', hits: [] })
   const ranked = useMemo(() => {
     const scored = all.map((it) => [fuzzyScore(query, `${it.title} ${it.kind}`), it] as const).filter((x): x is [number, Item] => x[0] != null)
     if (query) scored.sort((a, b) => b[0] - a[0])
-    return scored.slice(0, 50).map(([, it]) => it)
-  }, [all, query])
+    const messages = (found.query === query.trim() ? found.hits : []).map((h): Item => {
+      const session = s.sessions.find((x) => x.id === h.session)
+      return { icon: MessagesSquare, title: h.snippet, hint: session?.title ?? '', kind: h.mine ? 'You said' : 'Message', run: () => openSession(h.session, h.entry) }
+    })
+    return [...scored.slice(0, 50).map(([, it]) => it), ...messages]
+  }, [all, query, found, s.sessions])
+
+  useEffect(() => {
+    const q = query.trim()
+    if (!open || q.length < 3) return
+    let alive = true
+    const timer = setTimeout(() => void window.api.search(q).then((hits) => alive && setFound({ query: q, hits }), () => {}), 200)
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [open, query])
 
   useEffect(() => {
     if (open) {
@@ -87,7 +105,7 @@ export function CommandPalette({ s }: { s: AppState }) {
           <input
             autoFocus
             className="w-full bg-transparent text-base outline-none placeholder:text-faint"
-            placeholder="Type a command, task, session, repository or PR…"
+            placeholder="Type a command, task, session or PR, or words from a conversation…"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value)
@@ -117,7 +135,7 @@ export function CommandPalette({ s }: { s: AppState }) {
             >
               <it.icon size={15} className={i === sel ? 'text-primary' : 'opacity-60'} />
               <span className="min-w-0 flex-1 truncate">{it.title}</span>
-              <span className="faint shrink-0 text-xs">{[it.hint, it.kind].filter(Boolean).join(' · ')}</span>
+              <span className="faint max-w-[45%] shrink-0 truncate text-xs">{[it.hint, it.kind].filter(Boolean).join(' · ')}</span>
             </button>
           ))}
         </div>

@@ -311,9 +311,15 @@ function Transcript({ entries, who, repo, toolsOnly, dense, working, waitingOn }
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const list = entries?.filter((e) => !toolsOnly || e.kind === 'tool_use' || e.kind === 'tool_result') ?? []
+  // A message found by search: shown in place of following the newest one.
+  const focus = useUi((u) => u.focusEntry)
   useLayoutEffect(() => {
-    if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight
-  }, [list.length])
+    const found = focus != null ? box.current?.querySelector(`[data-entry="${focus}"]`) : null
+    if (found) {
+      stick.current = false
+      found.scrollIntoView({ block: 'center' })
+    } else if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight
+  }, [list.length, focus])
   return (
     <div
       ref={box}
@@ -335,7 +341,7 @@ function Transcript({ entries, who, repo, toolsOnly, dense, working, waitingOn }
       {toolsOnly
         ? list.map((e) => <Entry key={e.id} e={e} />)
         : groupTools(list).map((g, i, all) =>
-            Array.isArray(g) ? <ToolGroup key={g[0]!.id} entries={g} active={working && i === all.length - 1} /> : <Entry key={g.id} e={g} repo={repo} who={who} />,
+            Array.isArray(g) ? <ToolGroup key={g[0]!.id} entries={g} active={working && i === all.length - 1} /> : <Entry key={g.id} e={g} repo={repo} who={who} found={g.id === focus} />,
           )}
       {working && entries && (
         <div className="faint flex items-center gap-2 py-1 text-xs">
@@ -414,12 +420,14 @@ function ToolGroup({ entries, active }: { entries: TranscriptEntry[]; active: bo
 }
 
 /** `who` names the agent on its messages; tool entries don't show it. */
-function Entry({ e, repo, who }: { e: TranscriptEntry; repo?: string | null; who?: string }) {
+/** `found`: the message a search led to, marked so it stands out. */
+function Entry({ e, repo, who, found = false }: { e: TranscriptEntry; repo?: string | null; who?: string; found?: boolean }) {
+  const mark = found ? 'outline-2 outline-offset-2 outline-primary/70' : ''
   switch (e.kind) {
     case 'user': {
       const { text, images } = splitImages(e.text, () => '')
       return (
-        <div className="rounded-box border border-primary/25 bg-primary/8 p-3">
+        <div data-entry={e.id} className={`rounded-box border border-primary/25 bg-primary/8 p-3 ${mark}`}>
           <div className="mb-1 flex items-center gap-2 text-xs">
             <span className="font-semibold text-primary">You</span>
             <span className="faint">{clockSecs(e.at)}</span>
@@ -437,7 +445,7 @@ function Entry({ e, repo, who }: { e: TranscriptEntry; repo?: string | null; who
     }
     case 'assistant':
       return (
-        <div className="py-1">
+        <div data-entry={e.id} className={`rounded-field py-1 ${mark}`}>
           <div className="mb-1 flex items-center gap-2 text-xs">
             <span className="font-semibold">{who}</span>
             <span className="faint">{clockSecs(e.at)}</span>

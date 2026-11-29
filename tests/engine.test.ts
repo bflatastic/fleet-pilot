@@ -464,6 +464,26 @@ describe('attached images', () => {
   })
 })
 
+describe('search', () => {
+  it('finds what was said in any conversation, with the words around it', async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Rates', 'Look into the 50%_rate limit for uploads') })
+    await waitFor(e, 'completion', (s) => status(s, 'Rates') === 'completed')
+    const sid = e.state.sessions[0].id
+    // The developer's own message and the agent's echo of the task title; letter case does not matter.
+    const mine = e.search('RATE LIMIT')
+    expect(mine).toHaveLength(1)
+    expect(mine[0]).toMatchObject({ session: sid, mine: true, entry: e.transcript(sid)[0].id })
+    expect(mine[0].snippet).toContain('Look into the 50%_rate limit for uploads')
+    expect(e.search('working on').map((h) => h.mine)).toEqual([false])
+    // `%` and `_` are searched for as themselves, and two letters are too few to search for.
+    expect(e.search('50%_rate')).toHaveLength(1)
+    expect(e.search('50%xrate')).toHaveLength(0)
+    expect(e.search('5_%')).toHaveLength(0)
+    expect(e.search('ra')).toEqual([])
+  })
+})
+
 describe('session terminal', () => {
   it("opens in the session's own folder or the repository's checkout", async () => {
     const { e, repoId } = await setup({ requireApproval: false })

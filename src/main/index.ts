@@ -124,6 +124,7 @@ app.whenReady().then(() => {
   ipcMain.handle('state', () => engine?.state)
   ipcMain.handle('transcript', (_e, id: string) => engine?.transcript(id) ?? [])
   ipcMain.handle('githubRepos', () => engine!.githubRepos())
+  ipcMain.handle('search', (_e, query: string) => engine!.search(query))
   ipcMain.handle('changes', (_e, session: string, scope: ChangeScope) => engine!.changes(session, scope))
   ipcMain.handle('terminal:open', (_e, session: string, place: TerminalPlace, cols: number, rows: number) => engine!.openTerminal(session, place, cols, rows))
   ipcMain.on('terminal:write', (_e, id: string, data: string) => engine?.terminals.write(id, data))

@@ -427,6 +427,19 @@ export class Store {
       x.inputTokens, x.outputTokens, x.turns, x.instructions, JSON.stringify(x.rulesUsed), x.pid, x.error, x.agent, x.thread,
     )
   }
+  /** What the developer and the agents wrote that contains `text` (letter case aside), newest first. */
+  searchMessages(text: string, limit: number): { id: Id; sessionId: string; at: number; kind: EntryKind; text: string }[] {
+    // `%` and `_` in what is searched for are meant as themselves.
+    const like = `%${text.replace(/[\\%_]/g, '\\$&')}%`
+    return this.all("SELECT id, session_id, at, kind, text FROM transcript WHERE kind IN ('user', 'assistant') AND text LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT ?", like, limit).map((r) => ({
+      id: Number(r.id),
+      sessionId: String(r.session_id),
+      at: Number(r.at),
+      kind: r.kind as EntryKind,
+      text: String(r.text),
+    }))
+  }
+
   transcript(sessionId: string, limit: number): TranscriptEntry[] {
     return this.all('SELECT * FROM transcript WHERE session_id = ? ORDER BY id DESC LIMIT ?', sessionId, limit)
       .reverse()

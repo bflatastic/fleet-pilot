@@ -12,7 +12,7 @@ import path from 'node:path'
 
 import { IMAGE_EXT, MAX_IMAGE_BYTES, imageMime, isAttachment, splitImages, withoutImages, type NewImage } from '../../shared/attachments'
 import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '../../shared/commands'
-import type { Answer, AppState, Changes, ChangeScope, Command, NewTask, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
+import type { Answer, AppState, Changes, ChangeScope, Command, NewTask, SearchHit, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
 import { prKey } from '../../shared/api'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
 import { describeWriteOp, parseRepoSlug, hasConflicts, mergePrs, summarizeChecks, writeOpArgs } from '../../shared/github'
@@ -407,6 +407,17 @@ export class Engine {
 
   transcript(sessionId: string): TranscriptEntry[] {
     return this.transcripts.get(sessionId) ?? this.store.transcript(sessionId, TRANSCRIPT_CAP)
+  }
+
+  /** Messages in any conversation that contain `query`, newest first, each with the words around the match. */
+  search(query: string): SearchHit[] {
+    const q = String(query ?? '').trim()
+    if (q.length < 3) return []
+    return this.store.searchMessages(q, 30).map((m) => {
+      const text = withoutImages(m.text).replace(/\s+/g, ' ')
+      const at = Math.max(0, text.toLowerCase().indexOf(q.toLowerCase()) - 40)
+      return { session: m.sessionId, entry: m.id, at: m.at, mine: m.kind === 'user', snippet: `${at > 0 ? '…' : ''}${text.slice(at, at + 160)}` }
+    })
   }
 
   /** What a session changed in its folder: against the repository's default branch, or only what is uncommitted. */

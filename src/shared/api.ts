@@ -142,6 +142,18 @@ export interface RemoteStatus {
   error: string | null
 }
 
+/** A message found by searching the conversations. */
+export interface SearchHit {
+  session: string
+  /** The transcript entry, to show it in its conversation. */
+  entry: Id
+  at: Millis
+  /** Written by the developer, not an agent. */
+  mine: boolean
+  /** The part of the message around the match, on one line. */
+  snippet: string
+}
+
 /** Which changes of a session's folder to show: everything its branch added to the default branch, or only what is not committed yet. */
 export type ChangeScope = 'all' | 'uncommitted'
 
@@ -257,6 +269,8 @@ export interface Api {
   attach(image: NewImage): Promise<string>
   /** Where the page loads a stored image from. */
   attachmentUrl(name: string): string
+  /** Messages in any conversation that contain `query` (three letters or more), newest first. */
+  search(query: string): Promise<SearchHit[]>
   /** What a session changed in its folder. Rejects when the folder is gone or is not a git repository. */
   changes(session: string, scope: ChangeScope): Promise<Changes>
   /** A shell in a session's folder (see src/main/engine/terminal.ts). It keeps running when the page closes. */
