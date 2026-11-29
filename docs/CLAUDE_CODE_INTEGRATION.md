@@ -77,6 +77,11 @@ Every session gets a `--settings` file:
   `gh issue view/list`, `gh run view/list`, `git fetch`. A chained command skips the classifier
   only when every part is allowed (verified: `gh pr close …; gh pr view …` prompted with only the
   close rule, and ran with both).
+- **allow** what the developer chose to always allow from a blocked action (`settings.extraAllow`,
+  narrow prefixes only, see `shared/commands.ts`). When auto mode's classifier refuses a command, the
+  tool result says so; the engine turns that into a `blocked` question in the Inbox. Nothing waits on
+  it: allowing sends Claude a message to run the command, and a finished session resumes with the
+  new rule.
 - **deny** pushes to `main`/`master`, wherever `main` appears in the push (`origin cp/x main`,
   `cp/x:main`, `…:refs/heads/main`). Agents work on task branches only.
 - **ask** for force pushes and remote branch deletions anywhere in the command (`--force`, `-f`, `+ref`,

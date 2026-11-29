@@ -9,6 +9,7 @@ import { gitGuard } from '../src/main/engine/engine'
 import * as git from '../src/main/engine/git'
 import { treeStat, type ProcInfo } from '../src/main/engine/monitor'
 import { Store } from '../src/main/engine/store'
+import { allowPrefixes, commandParts, isRulePrefix } from '../src/shared/commands'
 import { parseRepoSlug } from '../src/shared/github'
 import { isTransient } from '../src/main/engine/github'
 import { tempRepo } from './helpers'
@@ -91,6 +92,26 @@ describe('claude protocol', () => {
     expect([...allow, ...deny, ...ask].filter((r) => r.endsWith(':*)') && r.includes('*', 0) && r.slice(0, -3).includes('*'))).toEqual([])
     // Pushes elsewhere are left to the permission mode (auto mode's own check decides).
     expect(decide('git push origin feature/x')).toBe('default')
+  })
+})
+
+describe('blocked commands', () => {
+  it('splits a command line outside quotes', () => {
+    expect(commandParts('gh pr close 9 --comment "a; b && c" 2>&1 | tail -1; git fetch -q origin main && git log -3')).toEqual([
+      'gh pr close 9 --comment "a; b && c" 2>&1', 'tail -1', 'git fetch -q origin main', 'git log -3',
+    ])
+  })
+  it('suggests rules for the program and its subcommand, not for whole programs', () => {
+    const cmd = 'cd "C:/work tree" && GH_TOKEN=x gh pr close 2129 --repo o/r --comment "done" 2>&1 | tail -1; gh pr view 2129 --json state; git fetch -q origin main && git log --oneline -8'
+    // `gh pr view` and `git fetch` are already allowed; `cd` and `tail` are single words.
+    expect(allowPrefixes(cmd)).toEqual(['gh pr close', 'git log'])
+    expect(allowPrefixes(cmd, ['gh pr close', 'git log'])).toEqual([])
+    expect(allowPrefixes('npm run deploy && node scripts/x.js && bash -c "rm -rf ."')).toEqual([])
+    expect(allowPrefixes('cargo publish --dry-run')).toEqual(['cargo publish'])
+  })
+  it('accepts only narrow rule prefixes', () => {
+    for (const ok of ['gh pr close', 'git fetch', 'cargo publish']) expect([ok, isRulePrefix(ok)]).toEqual([ok, true])
+    for (const bad of ['gh', 'node scripts', 'npm run', 'gh pr close 9', 'git push *', 'rm -rf /', '', 3, null]) expect([bad, isRulePrefix(bad)]).toEqual([bad, false])
   })
 })
 

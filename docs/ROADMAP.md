@@ -4,6 +4,8 @@
 
 ### Unreleased
 
+- A command Claude Code's auto mode blocks becomes an Inbox card: allow and retry, always allow
+  that kind of command (listed and removable in Settings), or dismiss.
 - Turning phone access on sets up the Tailscale link by itself (no terminal command) and shows the
   address; Tailscale is found even when it is not on PATH.
 - The open session takes 70% of the Sessions page, with its header on two short rows, so the

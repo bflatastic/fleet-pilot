@@ -1,7 +1,7 @@
 // Application settings. Every control saves on its own: toggles and selects immediately, text
 // fields on blur or Enter, sliders on release.
 
-import { CircleCheck, CircleX, Copy, FolderOpen } from 'lucide-react'
+import { CircleCheck, CircleX, Copy, FolderOpen, X } from 'lucide-react'
 import { useState, type InputHTMLAttributes, type ReactNode } from 'react'
 
 import type { AppState, EnvCheck, RemoteStatus } from '../../../shared/api'
@@ -195,6 +195,22 @@ export function SettingsPage({ s }: { s: AppState }) {
             </SettingRow>
             <SettingRow title="Worktree folder" description="Where isolated worktrees are created. Empty uses Craft Pilot's data folder.">
               <Field className="input input-sm w-72" aria-label="Worktree folder" placeholder="default" value={v.worktreeRoot} parse={trim} onSave={(worktreeRoot) => save({ worktreeRoot })} />
+            </SettingRow>
+            <SettingRow title="Always-allowed commands" description="Commands you chose to always allow from a blocked action in the Inbox. Agents run them without Claude Code's safety check; pushes to main stay blocked.">
+              {v.extraAllow.length ? (
+                <div className="flex max-w-72 flex-wrap justify-end gap-1.5">
+                  {v.extraAllow.map((r) => (
+                    <span key={r} className="badge badge-sm gap-1 border-0 bg-base-content/8 font-mono">
+                      {r}
+                      <button className="-mr-1 grid size-4 place-items-center rounded-full hover:bg-base-content/15" title={`Stop always allowing ${r}`} aria-label={`Stop always allowing ${r}`} onClick={() => save({ extraAllow: v.extraAllow.filter((x) => x !== r) })}>
+                        <X size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <span className="faint text-xs">None yet</span>
+              )}
             </SettingRow>
             <SettingRow title="Clone folder" description={`Where repositories you add from GitHub are cloned. Empty uses ${s.cloneRoot}.`}>
             <Field className="input input-sm w-72" aria-label="Clone folder" placeholder="default" value={v.cloneRoot} parse={trim} onSave={(cloneRoot) => save({ cloneRoot })} />

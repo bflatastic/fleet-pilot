@@ -1,0 +1,61 @@
+// Shell commands and the Claude Code permission rules that cover them. Used by the engine (to
+// write rules) and the Inbox (to show what "Always allow" would add).
+
+/** Claude Code's message when auto mode's classifier refuses a tool call. */
+export const BLOCKED_BY_AUTO_MODE = /denied by the Claude Code auto mode classifier/
+
+/**
+ * Read-only commands agents chain after a write (`gh pr merge …; gh pr view …`). A chained command
+ * only skips auto mode's classifier when every part of it is allowed, so these are allowed outright.
+ */
+export const READ_ALLOW = ['gh pr view', 'gh pr list', 'gh pr checks', 'gh pr diff', 'gh pr status', 'gh issue view', 'gh issue list', 'gh run view', 'gh run list', 'git fetch']
+
+/** Programs that run other code: a rule for one of these would allow anything. */
+const RUNS_CODE = /^(bash|sh|zsh|pwsh|powershell|cmd|node|deno|bun|python\d*|py|ruby|perl|npx|npm|pnpm|yarn|env|sudo|xargs|eval|exec|timeout)$/
+
+/**
+ * A rule prefix the developer may add from the Inbox: a program and one or two subcommand words
+ * (`gh pr close`, `git fetch`). A whole program (`gh`) is too broad to hand out from a card, and
+ * anything that runs other code is refused.
+ */
+export const isRulePrefix = (p: unknown): p is string =>
+  typeof p === 'string' && /^[\w.-]+( [a-z][a-z-]*){1,2}$/.test(p) && !RUNS_CODE.test(p.split(' ')[0]!)
+
+/** The parts of a command line, split on `;`, `&&`, `||`, `|` and newlines outside quotes. */
+export function commandParts(command: string): string[] {
+  const parts: string[] = []
+  let part = ''
+  let quote = ''
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!
+    if (quote) {
+      if (c === quote) quote = ''
+    } else if (c === '"' || c === "'") quote = c
+    else if (c === ';' || c === '\n' || c === '|' || (c === '&' && command[i + 1] === '&')) {
+      parts.push(part)
+      part = ''
+      if (command[i + 1] === c) i++
+      continue
+    }
+    part += c
+  }
+  return [...parts, part].map((p) => p.trim()).filter(Boolean)
+}
+
+/**
+ * Rule prefixes that would let `command` run next time, leaving out what `known` (and the
+ * read-only list) already covers. One-word commands (`tail -3`) get none.
+ */
+export function allowPrefixes(command: string, known: string[] = []): string[] {
+  const covered = new Set([...READ_ALLOW, ...known])
+  const out = new Set<string>()
+  for (const part of commandParts(command)) {
+    // Skip `VAR=value` in front of the program.
+    const words = part.split(/\s+/).filter((w, i, all) => !(/^\w+=/.test(w) && all.slice(0, i).every((x) => /^\w+=/.test(x))))
+    let n = 1
+    while (n < 3 && /^[a-z][a-z-]*$/.test(words[n] ?? '')) n++
+    const prefix = words.slice(0, n).join(' ')
+    if (isRulePrefix(prefix) && !covered.has(prefix)) out.add(prefix)
+  }
+  return [...out]
+}

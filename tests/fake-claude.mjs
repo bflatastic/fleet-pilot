@@ -5,6 +5,7 @@
 // `--resume` first emits an empty result for the earlier turn, before reading any message.
 // A message that arrives while ASK waits is echoed and folded into the running turn, like the real
 // CLI does mid-turn: one result answers both.
+// BLOCKED runs a command that auto mode's classifier refuses, then carries on, like the real CLI.
 // BACKGROUND starts a background job and ends the turn; when the job ends (once stdin closes or
 // after a short delay), it starts a wake-up turn itself that asks a question, like the real CLI.
 import readline from 'node:readline'
@@ -86,9 +87,11 @@ for (let line = await next(); line != null; line = await next()) {
     }
     emit({ type: 'assistant', message: { content: [{ type: 'text', text: `Answer was ${answer}` }] }, parent_tool_use_id: null })
   }
-  const command = text.includes('MERGE') ? 'gh pr merge 7 --squash' : 'cargo test'
+  const blocked = text.includes('BLOCKED')
+  const command = text.includes('MERGE') ? 'gh pr merge 7 --squash' : blocked ? 'cargo publish --dry-run 2>&1 | tail -1' : 'cargo test'
   emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command } }] }, parent_tool_use_id: null })
-  emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'test result: ok' }] } })
+  const denial = 'Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Destructive or Unwanted Actions]. If you have other tasks, continue working on those.'
+  emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', ...(blocked ? { is_error: true, content: denial } : { content: 'test result: ok' }) }] } })
   cost += 0.01
   const failed = text.includes('FAIL')
   emit({
