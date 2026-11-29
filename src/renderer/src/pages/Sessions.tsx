@@ -1,16 +1,18 @@
 // Claude Code sessions: live output, conversation history, tool activity and follow-ups.
 
-import { ChevronRight, CircleCheck, CircleX, Clock, Code, Copy, FolderOpen, ListTodo, Plus, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
+import { ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Plus, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState, QueuedMessage } from '../../../shared/api'
 import type { Session, TranscriptEntry } from '../../../shared/model'
 import { isLive } from '../../../shared/model'
+import { MAX_PANES, sessionPanes } from '../../../shared/panes'
 import { QuestionCard } from './Inbox'
 import { Markdown } from '../components/Markdown'
 import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Prose, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
 import { bytes, clockSecs, duration, money, shortModel, spend, startOfToday, tokens } from '../lib/format'
-import { closeDetail, openDialog, openRule, openTask, send, toast, ui, useUi, type SessionsView } from '../lib/store'
+import { closeDetail, closePane, openBeside, openDialog, openRule, openSession, openTask, send, showSession, toast, ui, useUi, type SessionsView } from '../lib/store'
+import { useMedia } from '../lib/web-api'
 import { SessionTimeline } from './Timeline'
 
 export function SessionsPage({ s }: { s: AppState }) {
@@ -21,11 +23,16 @@ export function SessionsPage({ s }: { s: AppState }) {
 
 function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) {
   const selected = useUi((u) => u.selection.session)
+  const paneIds = useUi((u) => u.sessionPanes)
   const [liveOnly, setLiveOnly] = useState(false)
   const [search, setSearch] = useState('')
   const live = s.sessions.filter((x) => isLive(x.status)).length
   const spentToday = spend(s.sessions, startOfToday())
   const session = s.sessions.find((x) => x.id === selected)
+  // Side by side needs room: on a narrow window (or a phone) only the session with the focus shows.
+  const wide = useMedia('(min-width: 1024px)')
+  const panes = sessionPanes(selected, paneIds).flatMap((id) => s.sessions.find((x) => x.id === id) ?? [])
+  const grid = wide && panes.length > 1
   const q = search.toLowerCase()
   const list = s.sessions
     .filter((x) => (!liveOnly || isLive(x.status)) && (!q || x.title.toLowerCase().includes(q)))
@@ -68,8 +75,20 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
             <div>
               {list.map((x) => {
                 const stalled = s.stalled.includes(x.id)
+                const open = grid ? panes.includes(x) : selected === x.id
                 return (
-                  <Row key={x.id} selected={selected === x.id} onClick={() => ui.set((u) => ({ selection: { ...u.selection, session: x.id } }))}>
+                  <Row
+                    key={x.id}
+                    selected={open}
+                    className="group"
+                    onClick={() => showSession(x.id)}
+                    // Ctrl+click adds the session beside the open ones, like the button on the row.
+                    onClickCapture={(e) => {
+                      if (!e.ctrlKey && !e.metaKey) return
+                      e.stopPropagation()
+                      openBeside(x.id)
+                    }}
+                  >
                     <Dot tone={stalled ? 'warning' : SESSION_TONE[x.status]} pulse={x.status === 'working' && !stalled} />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-medium">{x.title}</div>
@@ -77,16 +96,43 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
                         {s.repos.find((r) => r.id === x.repoId)?.name ?? 'No repository'} · {shortModel(x.model)} · {duration((x.endedAt ?? Date.now()) - x.startedAt)} · {money(x.costUsd)}
                       </div>
                     </div>
-                    {stalled ? <Badge tone="warning">Stalled?</Badge> : <SessionBadge status={x.status} />}
+                    {wide && selected != null && !open && (
+                      <button
+                        className="btn btn-ghost btn-xs btn-square shrink-0 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                        title={panes.length < MAX_PANES ? 'Open beside the open sessions (Ctrl+click)' : 'Four sessions are open: this one replaces the one with the focus'}
+                        aria-label={`Open ${x.title} beside the open sessions`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          openBeside(x.id)
+                        }}
+                      >
+                        <Columns2 size={14} />
+                      </button>
+                    )}
+                    {/* Beside the grid the list is a narrow rail: the dot carries the status. */}
+                    {!grid && (stalled ? <Badge tone="warning">Stalled?</Badge> : <SessionBadge status={x.status} />)}
                   </Row>
                 )
               })}
             </div>
           )
         }
-        detail={session ? <SessionDetail key={session.id} s={s} x={session} /> : null}
-        // The open session is the main thing on this page: the conversation gets most of the width.
-        share={70}
+        detail={
+          grid ? (
+            // Two side by side; three as one tall and two stacked; four as two by two.
+            <div className={`grid h-full grid-cols-2 gap-3 ${panes.length > 2 ? 'grid-rows-2' : ''}`}>
+              {panes.map((x, i) => (
+                <SessionPane key={x.id} s={s} x={x} active={x.id === selected} className={panes.length === 3 && i === 0 ? 'row-span-2' : ''} />
+              ))}
+            </div>
+          ) : session ? (
+            <SessionDetail key={session.id} s={s} x={session} />
+          ) : null
+        }
+        bare={grid}
+        // The open session is the main thing on this page: the conversation gets most of the width,
+        // and with several open the list shrinks to a rail.
+        share={grid ? 82 : 70}
       />
     </>
   )
@@ -123,9 +169,7 @@ type Tab = 'conversation' | 'tools' | 'instructions'
 
 function SessionDetail({ s, x }: { s: AppState; x: Session }) {
   const [tab, setTab] = useState<Tab>('conversation')
-  const entries = useTranscript(x.id)
   const res = s.resources.perSession[x.id]
-  const pending = s.questions.filter((q) => q.sessionId === x.id && q.status === 'pending')
 
   return (
     <div className="flex h-full flex-col">
@@ -170,26 +214,68 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
           <Banner tone="error">{x.error.slice(0, 600)}</Banner>
         </div>
       )}
-      {tab === 'instructions' ? (
-        <Instructions s={s} x={x} />
-      ) : (
-        <>
-          {pending.map((q) => (
-            <div key={q.id} className="mb-3">
-              <QuestionCard s={s} q={q} compact />
-            </div>
-          ))}
-          <Transcript entries={entries} repo={s.repos.find((r) => r.id === x.repoId)?.github ?? null} toolsOnly={tab === 'tools'} working={x.status === 'working'} waitingOn={[...s.segments].reverse().find((g) => g.sessionId === x.id && g.end == null)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
-          <Composer x={x} queued={s.queued[x.id] ?? []} />
-        </>
-      )}
+      {tab === 'instructions' ? <Instructions s={s} x={x} /> : <Conversation s={s} x={x} toolsOnly={tab === 'tools'} />}
     </div>
+  )
+}
+
+/** What Claude is asking, the conversation, and the message box. `dense` is for a pane in the side-by-side grid. */
+function Conversation({ s, x, toolsOnly = false, dense = false }: { s: AppState; x: Session; toolsOnly?: boolean; dense?: boolean }) {
+  const entries = useTranscript(x.id)
+  const pending = s.questions.filter((q) => q.sessionId === x.id && q.status === 'pending')
+  return (
+    <>
+      {/* In a pane a tall question scrolls by itself, so the conversation and the message box stay in view. */}
+      {pending.length > 0 && (
+        <div className={dense ? 'scroll-thin mb-2 max-h-[55%] shrink-0 space-y-2 overflow-y-auto' : 'mb-3 space-y-3'}>
+          {pending.map((q) => (
+            <QuestionCard key={q.id} s={s} q={q} compact />
+          ))}
+        </div>
+      )}
+      <Transcript entries={entries} repo={s.repos.find((r) => r.id === x.repoId)?.github ?? null} toolsOnly={toolsOnly} dense={dense} working={x.status === 'working'} waitingOn={[...s.segments].reverse().find((g) => g.sessionId === x.id && g.end == null)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
+      <Composer x={x} queued={s.queued[x.id] ?? []} dense={dense} />
+    </>
+  )
+}
+
+/** One session in the side-by-side grid: a one-line header, the conversation and a small message box. */
+function SessionPane({ s, x, active, className }: { s: AppState; x: Session; active: boolean; className: string }) {
+  const stalled = s.stalled.includes(x.id)
+  return (
+    // A click anywhere in a pane gives it the focus: list clicks then replace this pane.
+    <section className={`surface flex min-h-0 min-w-0 flex-col p-3 animate-in ${active ? 'outline-1 -outline-offset-1 outline-primary/60' : ''} ${className}`} onPointerDownCapture={() => active || showSession(x.id)}>
+      <div className="mb-2 flex items-center gap-1.5">
+        <Dot tone={stalled ? 'warning' : SESSION_TONE[x.status]} pulse={x.status === 'working' && !stalled} />
+        <h2 className="ml-1 min-w-0 flex-1 truncate text-sm font-semibold" title={`${x.title} · ${shortModel(x.model)} · ${x.turns} turns · ${money(x.costUsd)}`}>
+          {x.title}
+        </h2>
+        {x.taskId != null && <button className="btn btn-ghost btn-xs" onClick={() => openTask(x.taskId!)}>#{x.taskId}</button>}
+        {isLive(x.status) && (
+          <button className="btn btn-ghost btn-xs btn-square text-error" title="Interrupt and stop; send a message later to resume" aria-label={`Stop ${x.title}`} onClick={() => send({ type: 'stopSession', id: x.id })}>
+            <Square size={12} />
+          </button>
+        )}
+        <button className="btn btn-ghost btn-xs btn-square" title="Show this session alone, with tool activity and instructions" aria-label={`Show ${x.title} alone`} onClick={() => openSession(x.id)}>
+          <Maximize2 size={13} />
+        </button>
+        <button className="btn btn-ghost btn-xs btn-square" title="Close this pane" aria-label={`Close ${x.title}`} onClick={() => closePane(x.id)}>
+          <X size={14} />
+        </button>
+      </div>
+      {x.error && (
+        <div className="mb-2">
+          <Banner tone="error">{x.error.slice(0, 300)}</Banner>
+        </div>
+      )}
+      <Conversation s={s} x={x} dense />
+    </section>
   )
 }
 
 /** `waitingOn`: a background job Claude is waiting for (say, CI), shown instead of "working". */
 /** `repo`: the session's GitHub repository, so `#123` in Claude's messages links to it. */
-function Transcript({ entries, repo, toolsOnly, working, waitingOn }: { entries: TranscriptEntry[] | null; repo: string | null; toolsOnly: boolean; working: boolean; waitingOn: string | null }) {
+function Transcript({ entries, repo, toolsOnly, dense, working, waitingOn }: { entries: TranscriptEntry[] | null; repo: string | null; toolsOnly: boolean; dense: boolean; working: boolean; waitingOn: string | null }) {
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const list = entries?.filter((e) => !toolsOnly || e.kind === 'tool_use' || e.kind === 'tool_result') ?? []
@@ -203,7 +289,7 @@ function Transcript({ entries, repo, toolsOnly, working, waitingOn }: { entries:
         const el = e.currentTarget
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
       }}
-      className="scroll-thin min-h-40 flex-1 space-y-2 overflow-y-auto pr-1"
+      className={`scroll-thin flex-1 space-y-2 overflow-y-auto pr-1 ${dense ? "min-h-12" : "min-h-40"}`}
     >
       {/* The box keeps its place while a conversation loads, so the message box below doesn't jump when
           switching sessions. Loading usually takes a few milliseconds: the spinner only fades in if it drags on. */}
@@ -348,7 +434,7 @@ function Entry({ e, repo }: { e: TranscriptEntry; repo?: string | null }) {
 }
 
 /** While Claude is busy, messages queue (sent when the turn ends); "Send now" steers the running turn. */
-function Composer({ x, queued }: { x: Session; queued: QueuedMessage[] }) {
+function Composer({ x, queued, dense }: { x: Session; queued: QueuedMessage[]; dense: boolean }) {
   const [text, setText] = useState('')
   const busy = isLive(x.status)
   const submit = () => {
@@ -375,26 +461,32 @@ function Composer({ x, queued }: { x: Session; queued: QueuedMessage[] }) {
           ))}
         </div>
       )}
-      <textarea
-        className="w-full resize-none bg-transparent px-2 py-1 text-sm outline-none placeholder:text-faint"
-        rows={3}
-        placeholder={busy ? 'Queue a message; it is sent when Claude finishes this turn…' : 'Send a follow-up; the conversation resumes in its folder…'}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-            e.preventDefault()
-            submit()
-          }
-        }}
-      />
-      <div className="flex items-center justify-between px-1">
-        <span className="faint text-xs max-md:invisible">
-          <Kbd>Ctrl Enter</Kbd> to {busy ? 'queue' : 'send'}
-        </span>
-        <button className="btn btn-primary btn-sm" disabled={!text.trim()} onClick={submit}>
-          {busy ? <Clock size={14} /> : <Send size={14} />} {busy ? 'Queue' : 'Send'}
-        </button>
+      {/* In a pane the box is one line that grows with what is typed, with the button beside it. */}
+      <div className={dense ? 'flex items-end gap-1' : ''}>
+        <textarea
+          className={`min-w-0 resize-none bg-transparent px-2 py-1 text-sm outline-none placeholder:text-faint ${dense ? 'max-h-32 flex-1 [field-sizing:content]' : 'w-full'}`}
+          rows={dense ? 1 : 3}
+          aria-label={`Message to ${x.title}`}
+          placeholder={dense ? (busy ? 'Queue a message…' : 'Send a follow-up…') : busy ? 'Queue a message; it is sent when Claude finishes this turn…' : 'Send a follow-up; the conversation resumes in its folder…'}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault()
+              submit()
+            }
+          }}
+        />
+        <div className={dense ? 'shrink-0' : 'flex items-center justify-between px-1'}>
+          {!dense && (
+            <span className="faint text-xs max-md:invisible">
+              <Kbd>Ctrl Enter</Kbd> to {busy ? 'queue' : 'send'}
+            </span>
+          )}
+          <button className={`btn btn-primary btn-sm ${dense ? 'btn-square' : ''}`} disabled={!text.trim()} title={`${busy ? 'Queue' : 'Send'} (Ctrl Enter)`} onClick={submit}>
+            {busy ? <Clock size={14} /> : <Send size={14} />} {!dense && (busy ? 'Queue' : 'Send')}
+          </button>
+        </div>
       </div>
     </div>
   )

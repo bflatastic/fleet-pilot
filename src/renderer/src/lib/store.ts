@@ -6,6 +6,7 @@ import { flushSync } from 'react-dom'
 
 import type { AppState, Command } from '../../../shared/api'
 import type { Id, Level } from '../../../shared/model'
+import { closeOnePane, openInNewPane, showInPane } from '../../../shared/panes'
 import { REMOTE } from './web-api'
 
 /** Minimal external store with selector subscriptions. */
@@ -93,6 +94,8 @@ interface UiState {
   toasts: Toast[]
   sidebarCollapsed: boolean
   sessionsView: SessionsView
+  /** Sessions shown side by side on the Sessions page (see shared/panes.ts). */
+  sessionPanes: string[]
 }
 
 const saved = (() => {
@@ -111,6 +114,7 @@ export const ui = createStore<UiState>({
   toasts: [],
   sidebarCollapsed: saved.sidebarCollapsed ?? false,
   sessionsView: saved.sessionsView === 'timeline' ? 'timeline' : 'list',
+  sessionPanes: [],
 })
 
 ui.subscribe(() => {
@@ -194,7 +198,18 @@ export const openTask = (id: Id) => {
   send({ type: 'loadTaskEvents', id })
 }
 // The detail panel lives in the list view, so opening a session from the timeline switches back.
-export const openSession = (id: string) => ui.set((s) => ({ page: 'sessions', sessionsView: 'list', selection: { ...s.selection, session: id } }))
+// It is shown alone: any sessions open beside each other give way.
+export const openSession = (id: string) => ui.set((s) => ({ page: 'sessions', sessionsView: 'list', sessionPanes: [id], selection: { ...s.selection, session: id } }))
+const applyPanes = (f: typeof showInPane) => (id: string) => {
+  const u = ui.get()
+  const [sessionPanes, session] = f(u.selection.session, u.sessionPanes, id)
+  ui.set({ sessionPanes, selection: { ...u.selection, session } })
+}
+/** Sessions side by side on the Sessions page (see shared/panes.ts). */
+export const showSession = applyPanes(showInPane)
+export const openBeside = applyPanes(openInNewPane)
+export const closePane = applyPanes(closeOnePane)
+
 export const openRepo = (id: Id) => select('repos', { repo: id })
 export const openRule = (id: Id) => select('rules', { rule: id })
 export const openGithub = (repoId: Id, number: number, isPr: boolean) => {
