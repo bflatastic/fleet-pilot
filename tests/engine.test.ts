@@ -639,6 +639,31 @@ describe('engine with Codex', () => {
     expect(e.state.sessions[0].status).toBe('ended')
   })
 
+  it('hands a session over from Claude to Codex, in the same folder and with what was said', async () => {
+    const { e, repoId, log } = await codex({ agent: 'claude' })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Half done', 'Add the export button') })
+    await waitFor(e, 'completion', (s) => status(s, 'Half done') === 'completed')
+    const old = e.state.sessions[0]
+    expect(old.agent).toBe('claude')
+    e.command({ type: 'handOff', session: old.id, agent: 'codex' })
+    await waitFor(e, 'the new session', (s) => s.sessions.length === 2 && s.sessions[0].status === 'ended')
+    const next = e.state.sessions[0]
+    expect(next).toMatchObject({ agent: 'codex', cwd: old.cwd, taskId: old.taskId, title: old.title })
+    expect(next.id).not.toBe(old.id)
+    // The task goes with the work; the old session stays as it was.
+    expect(e.state.tasks[0]).toMatchObject({ agent: 'codex', sessionId: next.id })
+    expect(e.state.sessions[1]).toMatchObject({ id: old.id, agent: 'claude', status: 'ended' })
+    const told = received(log).find((m) => m.method === 'turn/start')!.params!.input[0].text as string
+    expect(told).toMatch(/^You are taking over this work from Claude, another coding agent, in the same folder\./)
+    expect(told).toContain('**Developer:**\n# Task: Half done')
+    expect(told).toContain('Add the export button')
+    expect(told).toContain('**Claude:**\nWorking on: # Task: Half done')
+    expect(e.state.activity.some((a) => a.message === '#1 Half done handed over from Claude to Codex')).toBe(true)
+    // Not to the agent it already is, and not while it runs.
+    e.command({ type: 'handOff', session: next.id, agent: 'codex' })
+    expect(e.state.sessions).toHaveLength(2)
+  })
+
   it('hands Codex an attached image as a local file', async () => {
     const { e, repoId, log } = await codex()
     const name = e.attach({ mime: 'image/png', data: PNG })

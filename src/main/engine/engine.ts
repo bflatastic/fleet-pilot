@@ -60,6 +60,7 @@ import {
   reorder,
   resetText,
   slugify,
+  handoffMessage,
   taskMessage,
   templateVars,
   truncate,
@@ -873,6 +874,8 @@ export class Engine {
         return this.setQueue(c.session, (this.state.queued[c.session] ?? []).filter((m) => m.id !== c.id))
       case 'stopSession':
         return this.stopSession(c.id, 'user')
+      case 'handOff':
+        return this.handOff(c.session, c.agent)
       case 'pinSession':
         return void this.updateSession(c.id, (x) => (x.pinned = c.on === true))
       case 'archiveSession':
@@ -1195,6 +1198,28 @@ export class Engine {
   }
 
   // ----- sessions -----------------------------------------------------------------------
+
+  /**
+   * Another agent takes a session's work over: a new session in the same folder, told what was said
+   * so far. The old session stays as it was; its task, if it has one, now belongs to the new one.
+   */
+  private handOff(sid: string, agent: AgentKind) {
+    const s = this.session(sid)
+    if (!s || agent === s.agent || !(agent in AGENT_LABEL)) return
+    if (this.live.has(sid)) return this.log('error', 'error', `Stop ${s.title} before handing it over`, this.sessionRefs(sid))
+    const task = this.task(s.taskId)
+    const sessionId = randomUUID()
+    // A task's session runs with the task's agent.
+    if (task) this.updateTask(task.id, (t) => (t.agent = agent))
+    try {
+      this.launch({ sessionId, resume: false, taskId: s.taskId, repoId: s.repoId, cwd: s.cwd, title: s.title, message: handoffMessage(this.transcript(sid), AGENT_LABEL[s.agent]), workflow: task?.workflow ?? null, branch: task?.branch ?? null, agent })
+    } catch (e) {
+      if (task) this.updateTask(task.id, (t) => (t.agent = s.agent))
+      return this.log('error', 'error', `Could not hand ${s.title} over to ${AGENT_LABEL[agent]}: ${(e as Error).message}`, this.sessionRefs(sid))
+    }
+    if (task) this.updateTask(task.id, (t) => (t.sessionId = sessionId))
+    this.log('session', 'info', `${s.title} handed over from ${AGENT_LABEL[s.agent]} to ${AGENT_LABEL[agent]}`, this.sessionRefs(sessionId))
+  }
 
   private sessionRefs(sid: string): Refs {
     const s = this.session(sid)

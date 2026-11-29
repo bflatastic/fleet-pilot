@@ -253,6 +253,8 @@ export type Command =
   | { type: 'sendQueuedNow'; session: string; id: number }
   | { type: 'removeQueued'; session: string; id: number }
   | { type: 'stopSession'; id: string }
+  /** Start a session of another agent in this session's folder, told what was said so far. A task goes with it. */
+  | { type: 'handOff'; session: string; agent: AgentKind }
   /** Keep a session at the top of the list, or put it out of the list. */
   | { type: 'pinSession' | 'archiveSession'; id: string; on: boolean }
   | { type: 'answer'; questionId: Id; answer: Answer }

@@ -1,12 +1,12 @@
 // Claude Code sessions: live output, conversation history, tool activity and follow-ups.
 
-import { Archive, ArchiveRestore, ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Pencil, Pin, PinOff, Plus, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowRightLeft, ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Pencil, Pin, PinOff, Plus, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState, QueuedMessage } from '../../../shared/api'
 import { splitImages, withoutImages } from '../../../shared/attachments'
 import type { Session, TranscriptEntry } from '../../../shared/model'
-import { AGENT_LABEL, isLive } from '../../../shared/model'
+import { AGENT_LABEL, agentChoices, isLive } from '../../../shared/model'
 import { MAX_PANES, sessionPanes } from '../../../shared/panes'
 import { QuestionCard } from './Inbox'
 import { AttachButton, AttachedImage, PickedImages, useImages } from '../components/Attachments'
@@ -192,6 +192,8 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
   const typed = useUi((u) => u.typed?.session === x.id)
   if (typed && tab !== 'terminal') setTab('terminal')
   const res = s.resources.perSession[x.id]
+  // The agents that could take this work over: the others whose CLI is found.
+  const others = isLive(x.status) ? [] : agentChoices(s.env, x.agent).filter(([a]) => a !== x.agent)
   const actions = (
     <>
       <button className="desktop-only btn btn-ghost btn-xs btn-square" title={`Open working directory: ${x.cwd}`} aria-label="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
@@ -215,6 +217,30 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
         <button className="btn btn-ghost btn-xs btn-square" title={x.archived ? 'Bring back to the list' : 'Archive: out of the list, kept and searchable'} aria-label={x.archived ? 'Bring back to the list' : 'Archive'} onClick={() => send({ type: 'archiveSession', id: x.id, on: !x.archived })}>
           {x.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
         </button>
+      )}
+      {others.length > 0 && (
+        <div className="dropdown dropdown-end">
+          <button tabIndex={0} className="btn btn-ghost btn-xs btn-square" title="Hand over to another agent" aria-label="Hand over to another agent">
+            <ArrowRightLeft size={14} />
+          </button>
+          <ul tabIndex={0} className="dropdown-content menu menu-sm z-10 w-64 rounded-box border hairline bg-base-100 p-1 shadow-xl">
+            <li className="menu-title text-xs">Continue this work in a new session with</li>
+            {others.map(([agent, label]) => (
+              <li key={agent}>
+                <button
+                  onClick={() => {
+                    send({ type: 'handOff', session: x.id, agent })
+                    toast('info', `Handed over to ${label}: its session is at the top of the list`)
+                    // The menu closes when it loses the focus.
+                    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+                  }}
+                >
+                  {label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {x.taskId != null && <button className="btn btn-xs" onClick={() => openTask(x.taskId!)}><ListTodo size={13} /> Task #{x.taskId}</button>}
       {isLive(x.status) && (
