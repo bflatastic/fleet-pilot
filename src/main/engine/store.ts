@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type {
   Activity,
   ActivityKind,
+  AgentKind,
   EntryKind,
   GitAudit,
   Id,
@@ -134,9 +135,10 @@ const GIT_SAFETY = `- Never commit directly to \`main\` (or \`master\`). You are
 - Do not push to remote branches you did not create for this task.`
 
 const TASK_COLS =
-  'id, title, description, repo_id, workflow, source, source_number, source_url, priority, position, status, assigned_session, session_id, branch, worktree, attempts, error, result, created_at, updated_at, started_at, finished_at'
+  'id, title, description, repo_id, workflow, source, source_number, source_url, priority, position, status, assigned_session, session_id, branch, worktree, attempts, error, result, created_at, updated_at, started_at, finished_at, agent'
 const SESSION_COLS =
-  'id, task_id, repo_id, title, cwd, model, status, started_at, ended_at, last_activity, cost_usd, input_tokens, output_tokens, turns, instructions, rules_used, pid, error'
+  'id, task_id, repo_id, title, cwd, model, status, started_at, ended_at, last_activity, cost_usd, input_tokens, output_tokens, turns, instructions, rules_used, pid, error, agent, thread'
+const marks = (cols: string) => cols.split(', ').map(() => '?').join(', ')
 const QUESTION_COLS =
   'id, session_id, task_id, repo_id, kind, tool_name, request_id, input, context, created_at, status, answer, resolved_at'
 const RULE_COLS = 'id, scope, repo_id, workflow, name, enabled, position, version, body, updated_at'
@@ -164,12 +166,13 @@ const taskRow = (r: Row): Task => ({
   updatedAt: Number(r.updated_at),
   startedAt: n(r.started_at),
   finishedAt: n(r.finished_at),
+  agent: r.agent as AgentKind,
 })
 
 const taskParams = (t: Task): Param[] => [
   t.title, t.description, t.repoId, t.workflow, t.source, t.sourceNumber, t.sourceUrl, t.priority, t.position, t.status,
   t.assignedSession, t.sessionId, t.branch, t.worktree, t.attempts, t.error, t.result, t.createdAt, t.updatedAt,
-  t.startedAt, t.finishedAt,
+  t.startedAt, t.finishedAt, t.agent,
 ]
 
 const sessionRow = (r: Row): Session => ({
@@ -196,6 +199,8 @@ const sessionRow = (r: Row): Session => ({
   })),
   pid: n(r.pid),
   error: s(r.error),
+  agent: r.agent as AgentKind,
+  thread: s(r.thread),
 })
 
 const questionRow = (r: Row): Question => ({
@@ -321,6 +326,15 @@ export class Store {
         this.db.exec('PRAGMA user_version = 2')
       })
     }
+    if (version < 3) {
+      this.tx(() => {
+        // Everything so far was Claude's.
+        this.db.exec(`ALTER TABLE tasks ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude';
+          ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude';
+          ALTER TABLE sessions ADD COLUMN thread TEXT;
+          PRAGMA user_version = 3`)
+      })
+    }
   }
 
   // ----- projects & repos -----------------------------------------------------------
@@ -363,7 +377,7 @@ export class Store {
     const position = Number(this.get('SELECT COALESCE(MAX(position), 0) + 10 AS p FROM tasks')?.p ?? 10)
     const task = { ...t, position }
     const cols = TASK_COLS.split(', ').slice(1).join(', ')
-    task.id = this.run(`INSERT INTO tasks(${cols}) VALUES (${Array(21).fill('?').join(', ')})`, ...taskParams(task))
+    task.id = this.run(`INSERT INTO tasks(${cols}) VALUES (${marks(cols)})`, ...taskParams(task))
     return task
   }
   updateTask(t: Task) {
@@ -403,14 +417,14 @@ export class Store {
   }
   upsertSession(x: Session) {
     this.run(
-      `INSERT INTO sessions(${SESSION_COLS}) VALUES (${Array(18).fill('?').join(', ')})
+      `INSERT INTO sessions(${SESSION_COLS}) VALUES (${marks(SESSION_COLS)})
        ON CONFLICT(id) DO UPDATE SET task_id = excluded.task_id, repo_id = excluded.repo_id, title = excluded.title,
        cwd = excluded.cwd, model = excluded.model, status = excluded.status, ended_at = excluded.ended_at,
        last_activity = excluded.last_activity, cost_usd = excluded.cost_usd, input_tokens = excluded.input_tokens,
        output_tokens = excluded.output_tokens, turns = excluded.turns, instructions = excluded.instructions,
-       rules_used = excluded.rules_used, pid = excluded.pid, error = excluded.error`,
+       rules_used = excluded.rules_used, pid = excluded.pid, error = excluded.error, thread = excluded.thread`,
       x.id, x.taskId, x.repoId, x.title, x.cwd, x.model, x.status, x.startedAt, x.endedAt, x.lastActivity, x.costUsd,
-      x.inputTokens, x.outputTokens, x.turns, x.instructions, JSON.stringify(x.rulesUsed), x.pid, x.error,
+      x.inputTokens, x.outputTokens, x.turns, x.instructions, JSON.stringify(x.rulesUsed), x.pid, x.error, x.agent, x.thread,
     )
   }
   transcript(sessionId: string, limit: number): TranscriptEntry[] {

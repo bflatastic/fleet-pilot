@@ -27,7 +27,7 @@ import { questionChoices, questionSummary } from '../src/shared/model'
 function task(id: number, status: TaskStatus, priority = 1, position = id * 10): Task {
   return {
     id, title: `t${id}`, description: '', repoId: 1, workflow: null, source: 'manual', sourceNumber: null, sourceUrl: null, priority, position, status,
-    assignedSession: null, sessionId: null, branch: null, worktree: null, attempts: 0, error: null, result: null, createdAt: id, updatedAt: id, startedAt: null, finishedAt: null,
+    assignedSession: null, sessionId: null, branch: null, worktree: null, attempts: 0, error: null, result: null, createdAt: id, updatedAt: id, startedAt: null, finishedAt: null, agent: 'claude',
   }
 }
 

@@ -19,7 +19,8 @@ src/
       engine.ts    The orchestrator: scheduler, sessions, Inbox, GitHub sync, rules, activity
       core.ts      Pure queue logic: ordering, dependencies, duplicates, transitions, prompts
       store.ts     SQLite persistence (built-in node:sqlite, WAL)
-      claude.ts    Claude Code stream-json protocol, command line, child process
+      claude.ts    Claude Code stream-json protocol, command line, child process; the `Agent` interface
+      codex.ts     Codex app-server protocol, translated into the same events (CODEX_INTEGRATION.md)
       git.ts       git CLI: inspection, worktrees, protected branches, audit log
       github.ts    gh CLI: issues, PRs, checks, approved write operations
       monitor.ts   CPU / memory sampling, including per-session process trees
@@ -41,7 +42,7 @@ child processes; it reads `AppState` and sends `Command`s through `window.api`.
  ┌──────── renderer (React) ─────────┐  state (coalesced)  ┌──────── main process ─────────────┐
  │ useAppState() ◄───────────────────┼──────────────────── │ Engine (single writer)            │
  │ send(Command) ────────────────────┼────────────────────►│  ├─ scheduler tick (1 s)           │
- │ transcript(id) / onTranscript ◄───┼──────────────────── │  ├─ ClaudeProcess per live session │
+ │ transcript(id) / onTranscript ◄───┼──────────────────── │  ├─ agent process per live session │
  └───────────────────────────────────┘   ipcMain/Renderer  │  ├─ async git / gh / sampling      │
                                                            │  └─ Store (SQLite)                 │
                                                            └────────────────────────────────────┘

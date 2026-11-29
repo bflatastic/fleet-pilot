@@ -3,6 +3,7 @@
 import type { Issue, PrDetail, PullRequest, RemoteRepo, WriteOp } from './github'
 import type {
   Activity,
+  AgentKind,
   ClaudeAccount,
   GitAudit,
   Id,
@@ -81,6 +82,8 @@ export type EnvCheck = { ok: true; detail: string } | { ok: false; detail: strin
 
 export interface EnvStatus {
   claude: EnvCheck
+  /** Not ok just means Codex can't be picked; nothing else depends on it. */
+  codex: EnvCheck
   gh: EnvCheck
   git: EnvCheck
 }
@@ -157,6 +160,8 @@ export interface NewTask {
   /** Skip the approval step. */
   approved: boolean
   dependsOn: Id[]
+  /** Left out: the `agent` setting. */
+  agent?: AgentKind
 }
 
 /** `always`: for a blocked action, rule prefixes to allow from now on (see shared/commands.ts). */
@@ -181,7 +186,7 @@ export type Command =
   | { type: 'setPriority'; id: Id; priority: number }
   | { type: 'addDependency' | 'removeDependency'; task: Id; dependsOn: Id }
   | { type: 'assignTask'; id: Id; session: string | null }
-  | { type: 'startSession'; repoId: Id | null; title: string; prompt: string; workflow: string | null; useWorktree: boolean }
+  | { type: 'startSession'; repoId: Id | null; title: string; prompt: string; workflow: string | null; useWorktree: boolean; agent?: AgentKind }
   /** Sent now if the session is idle; queued while Claude is busy with a turn. */
   | { type: 'sendMessage'; session: string; text: string }
   /** Deliver a queued message immediately; Claude folds it into the running turn. */

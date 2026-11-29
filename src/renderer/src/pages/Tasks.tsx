@@ -5,11 +5,11 @@ import { useState } from 'react'
 
 import type { AppState } from '../../../shared/api'
 import type { Id, Task, TaskStatus } from '../../../shared/model'
-import { isActive, isTerminal, isWaiting, TASK_STATUS_LABEL } from '../../../shared/model'
+import { AGENT_LABEL, isActive, isTerminal, isWaiting, TASK_STATUS_LABEL } from '../../../shared/model'
 import { PrioritySelect, RepoSelect, WorkflowSelect } from '../components/Dialogs'
 import { Markdown } from '../components/Markdown'
 import { Banner, Card, Chip, DetailHeader, EmptyState, KeyValues, PageHeader, Row, SearchInput, Section, Spinner, SplitView, TASK_TONE, TaskBadge, toneBg } from '../components/ui'
-import { ago, clock, dateTime, duration, money, spend } from '../lib/format'
+import { ago, clock, dateTime, duration, money, spend, used } from '../lib/format'
 import { closeDetail, confirmThen, go, openDialog, openGithub, openSession, send, ui, useUi } from '../lib/store'
 
 type Filter = 'all' | 'waiting' | 'active' | 'done' | 'failed'
@@ -253,7 +253,7 @@ function TaskDetail({ s, t }: { s: AppState; t: Task }) {
       {t.status === 'blocked' && (
         <div className="mt-4">
           <Banner tone="warning" action={<button className="btn btn-xs" onClick={() => go('inbox')}>Open inbox</button>}>
-            Claude is waiting for your answer in the Inbox.
+            {AGENT_LABEL[session?.agent ?? t.agent]} is waiting for your answer in the Inbox.
           </Banner>
         </div>
       )}
@@ -303,7 +303,7 @@ function TaskDetail({ s, t }: { s: AppState; t: Task }) {
                   ] as [string, React.ReactNode],
                 ]
               : []),
-            ...(session ? [['Session', `${session.status} · $${session.costUsd.toFixed(2)}`] as [string, React.ReactNode]] : []),
+            ...(session ? [['Session', `${AGENT_LABEL[session.agent]} · ${session.status} · ${used(session)}`] as [string, React.ReactNode]] : [['Agent', AGENT_LABEL[t.agent]] as [string, React.ReactNode]]),
             ...(t.startedAt != null
               ? ([
                   ['Started', dateTime(t.startedAt)],
@@ -320,7 +320,7 @@ function TaskDetail({ s, t }: { s: AppState; t: Task }) {
         </Section>
       )}
       {t.result && (
-        <Section label="Claude's summary">
+        <Section label={`${AGENT_LABEL[session?.agent ?? t.agent]}'s summary`}>
           <Card>
             <Markdown repo={repo?.github}>{t.result}</Markdown>
           </Card>

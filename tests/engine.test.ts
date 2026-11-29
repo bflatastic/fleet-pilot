@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import type { AppState, NewTask } from '../src/shared/api'
 import type { Settings, TaskStatus } from '../src/shared/model'
+import { questionChoices } from '../src/shared/model'
 import { Engine } from '../src/main/engine/engine'
 import { tempRepo } from './helpers'
 
@@ -18,6 +19,7 @@ const notices: string[] = []
 afterEach(() => {
   engines.splice(0).forEach((e) => e.stop())
   notices.length = 0
+  delete process.env.FAKE_CODEX_LOG
 })
 
 async function waitFor(e: Engine, what: string, cond: (s: AppState) => boolean) {
@@ -418,5 +420,135 @@ describe('engine', () => {
     expect(deny).toContain('Bash(git push origin main:*)')
     // Sessions run in auto mode by default: local git commands don't wait in the Inbox.
     expect(ask).not.toContain('Bash(git merge:*)')
+  })
+})
+
+describe('engine with Codex', () => {
+  const CODEX = path.resolve('tests/fake-codex.mjs')
+  interface Line {
+    method?: string
+    params?: Record<string, any>
+    result?: Record<string, any>
+  }
+  /** What the fake Codex CLI was sent, line by line. */
+  const received = (log: string) => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Line)
+
+  /** An engine whose new tasks go to the fake Codex CLI. */
+  async function codex(tweak: Partial<Settings> = {}) {
+    const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cp-codex-')), 'received.jsonl')
+    process.env.FAKE_CODEX_LOG = log
+    return { ...(await setup({ requireApproval: false, codexPath: CODEX, agent: 'codex', ...tweak })), log }
+  }
+
+  it('runs a task with Codex and records its thread, tokens and commands', async () => {
+    const { e, repoId, log } = await codex()
+    await waitFor(e, 'environment check', (s) => s.env.codex != null)
+    expect(e.state.env.codex).toEqual({ ok: true, detail: 'codex-cli 9.9.9' })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Codex job', 'plain work') })
+    await waitFor(e, 'completion', (s) => status(s, 'Codex job') === 'completed')
+
+    const t = e.state.tasks[0]
+    expect(t.agent).toBe('codex')
+    expect(t.result).toMatch(/^Working on: /)
+    const sess = e.state.sessions.find((x) => x.id === t.sessionId)!
+    // Codex reports tokens, not money.
+    expect(sess).toMatchObject({ agent: 'codex', status: 'ended', model: 'fake-codex', costUsd: 0, inputTokens: 10, outputTokens: 20, turns: 1 })
+    expect(sess.thread).toMatch(/^thr_/)
+    const transcript = e.transcript(sess.id)
+    expect(transcript.some((x) => x.kind === 'tool_use' && x.text === 'Bash: cargo test')).toBe(true)
+    expect(transcript.some((x) => x.kind === 'tool_result' && x.text === 'test result: ok' && !x.isError)).toBe(true)
+    // It works inside the worktree, asks before reaching outside it, and gets the same rules as Claude.
+    const start = received(log).find((m) => m.method === 'thread/start')!.params!
+    expect(start).toMatchObject({ cwd: t.worktree, approvalPolicy: 'on-request', sandbox: 'workspace-write' })
+    expect(start.developerInstructions).toContain(t.branch)
+    expect(sess.rulesUsed.some((r) => r.name === 'Git safety')).toBe(true)
+    // Claude Code's settings files are not written for it.
+    expect(fs.existsSync(path.join(e.state.dataDir, 'sessions', sess.id))).toBe(false)
+  })
+
+  it('puts a Codex approval in the Inbox and passes the answer on', async () => {
+    const { e, repoId, log } = await codex({ notifications: true })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Needs network', 'ASK first') })
+    await waitFor(e, 'approval', (s) => s.questions.some((q) => q.status === 'pending'))
+    const q = e.state.questions[0]
+    // The request named only the item; the command came from the item itself.
+    expect(q).toMatchObject({ kind: 'permission', toolName: 'Bash', input: { command: 'cargo test' } })
+    expect(q.context).toContain('needs network access')
+    expect(status(e.state, 'Needs network')).toBe('blocked')
+    expect(notices.some((n) => n.startsWith('Codex needs your input: '))).toBe(true)
+    e.command({ type: 'answer', questionId: q.id, answer: { kind: 'allow' } })
+    await waitFor(e, 'completion', (s) => status(s, 'Needs network') === 'completed')
+    expect(received(log).some((m) => m.result?.decision === 'accept')).toBe(true)
+
+    e.command({ type: 'createTask', task: newTask(repoId, 'Refused', 'ASK again') })
+    await waitFor(e, 'second approval', (s) => s.questions.some((x) => x.status === 'pending'))
+    e.command({ type: 'answer', questionId: e.state.questions[0].id, answer: { kind: 'deny', message: 'Use the cached build' } })
+    await waitFor(e, 'completion', (s) => status(s, 'Refused') === 'completed')
+    const lines = received(log)
+    expect(lines.some((m) => m.result?.decision === 'decline')).toBe(true)
+    // A decline has no room for a reason, so the developer's words follow as a message.
+    expect(lines.some((m) => m.method === 'turn/steer' && m.params!.input[0].text === 'Use the cached build')).toBe(true)
+    expect(e.transcript(e.state.sessions[0].id).some((x) => x.kind === 'tool_result' && x.isError && x.text === 'Declined')).toBe(true)
+  })
+
+  it("turns Codex's own question into an Inbox question", async () => {
+    const { e, repoId } = await codex()
+    e.command({ type: 'createTask', task: newTask(repoId, 'Unsure', 'QUESTION time') })
+    await waitFor(e, 'question', (s) => s.questions.some((q) => q.status === 'pending'))
+    const q = e.state.questions[0]
+    expect(q.kind).toBe('question')
+    expect(questionChoices(q)).toEqual([{ question: 'Proceed?', header: 'Go', multiSelect: false, options: [{ label: 'Yes', description: 'Go ahead' }, { label: 'No', description: 'Stop' }] }])
+    e.command({ type: 'answer', questionId: q.id, answer: { kind: 'choices', answers: [['Proceed?', 'Yes']] } })
+    await waitFor(e, 'completion', (s) => status(s, 'Unsure') === 'completed')
+    expect(e.transcript(e.state.sessions[0].id).some((x) => x.text === 'Answer was Yes')).toBe(true)
+  })
+
+  it('ends a Codex session whose question Codex withdrew after the turn', async () => {
+    const { e, repoId } = await codex()
+    e.command({ type: 'createTask', task: newTask(repoId, 'Optional', 'TIMEOUT question') })
+    await waitFor(e, 'completion', (s) => status(s, 'Optional') === 'completed')
+    expect(e.state.questions[0]).toMatchObject({ kind: 'question', status: 'expired' })
+    expect(e.state.sessions[0].status).toBe('ended')
+  })
+
+  it('continues a Codex session in the thread it started', async () => {
+    const { e, repoId, log } = await codex()
+    e.command({ type: 'createTask', task: newTask(repoId, 'Two rounds', 'first round') })
+    await waitFor(e, 'completion', (s) => status(s, 'Two rounds') === 'completed')
+    const { id, thread } = e.state.sessions[0]
+    e.command({ type: 'sendMessage', session: id, text: 'second round' })
+    await waitFor(e, 'second turn', (s) => s.sessions[0].turns === 2 && s.sessions[0].status === 'ended')
+    expect(received(log).find((m) => m.method === 'thread/resume')!.params).toMatchObject({ threadId: thread, excludeTurns: true })
+    // The resumed thread's totals include the first run; only the new turn is added.
+    expect(e.state.sessions[0]).toMatchObject({ thread, inputTokens: 20, outputTokens: 40 })
+    expect(e.transcript(id).some((x) => x.text === 'Working on: second round')).toBe(true)
+  })
+
+  it('declines a Codex merge by itself when merging is turned off', async () => {
+    const { e, repoId, log } = await codex({ mergePolicy: 'deny' })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Land it', 'MERGE when green') })
+    await waitFor(e, 'completion', (s) => status(s, 'Land it') === 'completed')
+    expect(e.state.questions).toHaveLength(0)
+    expect(received(log).some((m) => m.result?.decision === 'decline')).toBe(true)
+  })
+
+  it('keeps starting Codex tasks while the Claude account is at its limit', async () => {
+    const { e, repoId } = await codex({ agent: 'claude' })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Big job', 'LIMIT is reached') })
+    await waitFor(e, 'limit pause', (s) => status(s, 'Big job') === 'paused')
+    e.command({ type: 'createTask', task: newTask(repoId, 'Claude next', 'plain') })
+    e.command({ type: 'createTask', task: { ...newTask(repoId, 'Codex next', 'plain'), agent: 'codex' } })
+    await waitFor(e, 'Codex task', (s) => status(s, 'Codex next') === 'completed')
+    expect(status(e.state, 'Claude next')).toBe('queued')
+  })
+
+  it.runIf(process.platform === 'win32')('starts a CLI that npm installed as a .cmd shim', async () => {
+    const shim = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cp shim ')), 'codex.cmd')
+    fs.writeFileSync(shim, `@node "${CODEX}" %*\r\n`)
+    const { e, repoId } = await codex({ codexPath: shim })
+    await waitFor(e, 'environment check', (s) => s.env.codex != null)
+    expect(e.state.env.codex).toEqual({ ok: true, detail: 'codex-cli 9.9.9' })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Through the shim', 'plain work') })
+    await waitFor(e, 'completion', (s) => status(s, 'Through the shim') === 'completed')
   })
 })

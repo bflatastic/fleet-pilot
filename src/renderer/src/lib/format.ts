@@ -61,6 +61,9 @@ export const spend = (sessions: { costUsd: number; startedAt: number; taskId: nu
 
 export const money = (usd: number) => (usd > 0 && usd < 0.01 ? '<$0.01' : `$${usd.toFixed(2)}`)
 
+/** What a session used: dollars where its agent reports them (Claude), tokens where it doesn't. */
+export const used = (x: { agent: string; costUsd: number; inputTokens: number; outputTokens: number }) => (x.agent === 'claude' ? money(x.costUsd) : `${tokens(x.inputTokens + x.outputTokens)} tokens`)
+
 export function tokens(n: number): string {
   if (n < 1000) return String(n)
   if (n < 1_000_000) return `${(n / 1000).toFixed(1)}k`

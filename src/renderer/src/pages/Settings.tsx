@@ -6,7 +6,7 @@ import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'r
 
 import type { AppState, EnvCheck, RemoteStatus } from '../../../shared/api'
 import type { MergePolicy, Settings } from '../../../shared/model'
-import { activeAccount, DEFAULT_ACCOUNT, isLimited, MERGE_POLICY_LABEL } from '../../../shared/model'
+import { activeAccount, AGENT_OPTIONS, DEFAULT_ACCOUNT, isLimited, MERGE_POLICY_LABEL } from '../../../shared/model'
 import { usageSummary } from '../components/Usage'
 import { Badge, Banner, Card, PageHeader, SettingRow, Segmented, Toggle } from '../components/ui'
 import { ago, dateTime, upcoming } from '../lib/format'
@@ -290,6 +290,25 @@ export function SettingsPage({ s }: { s: AppState }) {
           </Group>
 
           <ClaudeAccounts s={s} />
+
+          <Group title="Codex">
+            <SettingRow
+              title="CLI path"
+              description={
+                s.env.codex == null ? 'Looking for the Codex CLI…'
+                : s.env.codex.ok ? `Found ${s.env.codex.detail}. Leave empty to use \`codex\` from PATH. Its model and sign-in are Codex's own; it works inside the task's folder and asks in the Inbox before reaching outside it.`
+                : 'Not found. Install the Codex CLI and sign in to it, or give its path here. Leave empty to use `codex` from PATH.'
+              }
+            >
+              <Field className="input input-sm w-72" aria-label="Codex CLI path" placeholder="codex" value={v.codexPath} parse={trim} onSave={(codexPath) => save({ codexPath })} />
+            </SettingRow>
+            {/* Without the CLI there is nothing to choose, except the way back to Claude. */}
+            {(s.env.codex?.ok || v.agent !== 'claude') && (
+              <SettingRow title="Agent for new work" description="What new tasks and sessions start with. Either can be picked for a single task or session when you create it.">
+                <Segmented value={v.agent} options={AGENT_OPTIONS} onChange={(agent) => save({ agent })} />
+              </SettingRow>
+            )}
+          </Group>
 
           <Group title="Tasks & pull requests">
             <SettingRow title="Pull request merges" description="Whether agents may run `gh pr merge`. When they merge on their own they may also close a pull request (say, one that another PR carried). Every agent merge is logged and notified; pushes to the default branch stay blocked either way.">
