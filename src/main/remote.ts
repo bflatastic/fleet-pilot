@@ -23,6 +23,7 @@ export interface RemoteHost {
   githubRepos(): Promise<RemoteRepo[]>
   changes(session: string, scope: ChangeScope): Promise<Changes>
   search(query: string): SearchHit[]
+  prDiff(repoId: number, number: number): Promise<Changes>
   /** Session terminals, when the `remoteTerminal` setting lets a phone use them. */
   openTerminal(session: string, place: TerminalPlace, cols: number, rows: number): TerminalInfo
   terminals: { write(id: string, data: unknown): void; resize(id: string, cols: unknown, rows: unknown): void; close(id: string): void }
@@ -214,6 +215,7 @@ export function createRemote(host: RemoteHost, dir: string) {
     if (url.pathname === '/api/transcript') return json(req, res, host.transcript(url.searchParams.get('id') ?? ''))
     if (url.pathname === '/api/githubRepos') return json(req, res, await host.githubRepos())
     if (url.pathname === '/api/search') return json(req, res, host.search(url.searchParams.get('q') ?? ''))
+    if (url.pathname === '/api/prDiff') return json(req, res, await host.prDiff(Number(url.searchParams.get('repo')), Number(url.searchParams.get('number'))))
     if (url.pathname === '/api/changes') return json(req, res, await host.changes(url.searchParams.get('session') ?? '', url.searchParams.get('scope') === 'uncommitted' ? 'uncommitted' : 'all'))
     if (url.pathname.startsWith('/attachments/')) {
       const name = url.pathname.slice('/attachments/'.length)

@@ -22,6 +22,7 @@ const api: Api = {
   attach: (image) => ipcRenderer.invoke('attach', image),
   attachmentUrl: (name) => `attachment:${name}`,
   search: (query) => ipcRenderer.invoke('search', query),
+  prDiff: (repoId, number) => ipcRenderer.invoke('prDiff', repoId, number),
   changes: (session, scope) => ipcRenderer.invoke('changes', session, scope),
   terminal: {
     open: (session, place, cols, rows) => ipcRenderer.invoke('terminal:open', session, place, cols, rows),

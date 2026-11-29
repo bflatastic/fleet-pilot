@@ -434,6 +434,15 @@ export class Engine {
     return git.changes(s.cwd, this.repo(s.repoId)?.defaultBranch ?? null, scope === 'uncommitted' ? 'uncommitted' : 'all')
   }
 
+  /** What a pull request of a registered repository changes, against its base branch. */
+  async prDiff(repoId: Id, number: number): Promise<Changes> {
+    const slug = this.repo(repoId)?.github
+    if (!slug || !Number.isInteger(number)) throw new Error('That repository is not on GitHub')
+    const diff = await github.prDiff(slug, number)
+    const pr = this.state.github[repoId]?.prs.find((p) => p.number === number)
+    return { against: pr?.baseRefName ?? 'its base branch', diff: diff.slice(0, git.DIFF_LIMIT), truncated: diff.length > git.DIFF_LIMIT }
+  }
+
   /** Shells the developer opened in session folders. */
   readonly terminals = new Terminals((e) => this.hooks.onTerminal?.(e))
 

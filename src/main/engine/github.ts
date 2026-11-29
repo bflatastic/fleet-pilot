@@ -93,6 +93,9 @@ export async function listMerged(repo: string, sinceMs: number): Promise<{ numbe
 export const prDetail =async (repo: string, n: number): Promise<PrDetail> =>
   JSON.parse(await gh(['pr', 'view', String(n), '--repo', repo, '--json', 'body,mergeable,additions,deletions,changedFiles,files,reviews,closingIssuesReferences,mergeStateStatus,statusCheckRollup']))
 
+/** What a pull request changes, as GitHub's unified diff. */
+export const prDiff = (repo: string, n: number) => gh(['pr', 'diff', String(n), '--repo', repo])
+
 /** Every repository the account can reach (own, collaborator, organization), most recently pushed first. */
 export async function listRepos(): Promise<RemoteRepo[]> {
   const out = await gh(['api', 'user/repos?per_page=100&sort=pushed', '--paginate', '--jq', '.[] | {slug: .full_name, description, isPrivate: .private, pushedAt: .pushed_at, archived}'])

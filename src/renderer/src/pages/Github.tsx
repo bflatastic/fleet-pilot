@@ -11,6 +11,7 @@ import { checkLabel, checkState, checkUrl, hasConflicts, summarizeChecks } from 
 import type { Id } from '../../../shared/model'
 import { AGENT_LABEL } from '../../../shared/model'
 import { RepoSelect } from '../components/Dialogs'
+import { PullRequestChanges } from '../components/Changes'
 import { Markdown } from '../components/Markdown'
 import { Avatar, Badge, Banner, Card, DetailHeader, EmptyState, LabelChip, PageHeader, Row, SearchInput, Section, Segmented, Spinner, SplitView, TaskBadge } from '../components/ui'
 import { ago, agoIso } from '../lib/format'
@@ -211,6 +212,8 @@ function AgentWork({ s, rid, n, title }: { s: AppState; rid: Id; n: number; titl
 
 function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
   const n = pr.number
+  // The diff is read from GitHub only when asked for: it can be large.
+  const [diff, setDiff] = useState(false)
   const detail = s.prDetails[prKey(rid, n)]
   const ready = detail?.status === 'ready' ? detail.value : null
   const checks = ready?.statusCheckRollup ?? pr.statusCheckRollup ?? []
@@ -308,7 +311,10 @@ function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
               ))}
             </Section>
           )}
-          <Section label={`Changed files (${ready!.files.length})`}>
+          <Section label={`Changed files (${ready!.files.length})`} action={<button className="btn btn-ghost btn-xs" aria-expanded={diff} onClick={() => setDiff(!diff)}>{diff ? 'Hide the diff' : 'Show the diff'}</button>}>
+            {diff ? (
+              <PullRequestChanges repoId={rid} number={pr.number} />
+            ) : (
             <ul className="space-y-0.5 font-mono text-xs">
               {ready!.files.slice(0, 300).map((f) => (
                 <li key={f.path} className="flex gap-2">
@@ -318,6 +324,7 @@ function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
                 </li>
               ))}
             </ul>
+            )}
           </Section>
           {ready!.reviews.length > 0 && (
             <Section label="Reviews">

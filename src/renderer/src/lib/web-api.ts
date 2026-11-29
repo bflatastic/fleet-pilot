@@ -85,6 +85,7 @@ function webApi(): Api {
     },
     attachmentUrl: (name) => `/attachments/${name}`,
     search: (query) => get(`/api/search?q=${encodeURIComponent(query)}`),
+    prDiff: (repoId, number) => get(`/api/prDiff?repo=${repoId}&number=${number}`),
     changes: (session, scope) => get(`/api/changes?session=${encodeURIComponent(session)}&scope=${scope}`),
     terminal: {
       open: async (session, place, cols, rows) => (await (await terminal({ op: 'open', session, place, cols, rows })).json()) as TerminalInfo,

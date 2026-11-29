@@ -288,6 +288,8 @@ export interface Api {
   search(query: string): Promise<SearchHit[]>
   /** What a session changed in its folder. Rejects when the folder is gone or is not a git repository. */
   changes(session: string, scope: ChangeScope): Promise<Changes>
+  /** What a pull request changes, read from GitHub. */
+  prDiff(repoId: Id, number: number): Promise<Changes>
   /** A shell in a session's folder (see src/main/engine/terminal.ts). It keeps running when the page closes. */
   terminal: {
     /** Starts the session's terminal in that place, or joins the one already running. */
