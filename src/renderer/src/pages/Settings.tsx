@@ -8,6 +8,7 @@ import type { AppState, EnvCheck, RemoteStatus } from '../../../shared/api'
 import type { MergePolicy, Settings } from '../../../shared/model'
 import { MERGE_POLICY_LABEL } from '../../../shared/model'
 import { Banner, Card, PageHeader, SettingRow, Segmented, Toggle } from '../components/ui'
+import { dateTime } from '../lib/format'
 import { send, toast } from '../lib/store'
 import { REMOTE } from '../lib/web-api'
 
@@ -273,6 +274,13 @@ export function SettingsPage({ s }: { s: AppState }) {
             <EnvRow name="Claude Code" check={s.env.claude} />
             <EnvRow name="GitHub CLI" check={s.env.gh} />
             <EnvRow name="Git" check={s.env.git} />
+            <div className="flex items-center gap-3 py-2 text-sm">
+              <span className="w-[calc(7rem+27px)] shrink-0 font-medium">Craft Pilot</span>
+              <span className="muted min-w-0 flex-1 truncate text-xs" title="Version, the commit it was built from, and when">
+                {__BUILD__.version}
+                {__BUILD__.commit && <> · <span className="font-mono">{__BUILD__.commit}</span></>} · built {dateTime(Date.parse(__BUILD__.date))}
+              </span>
+            </div>
             <div className="flex items-center gap-3 py-2 text-sm">
               <span className="w-[calc(7rem+27px)] shrink-0 font-medium">Data folder</span>
               <span className="muted min-w-0 flex-1 truncate font-mono text-xs">{s.dataDir}</span>

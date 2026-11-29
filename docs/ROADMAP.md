@@ -4,6 +4,7 @@
 
 ### Unreleased
 
+- Settings shows which build is running: version, commit and build time.
 - Spend at a glance: the Overview shows what sessions cost today and over seven days, and each task
   shows its cost so far.
 - Issues & PRs lists every open pull request (up to 1000 per repository), not just the 100 most
