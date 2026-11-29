@@ -52,7 +52,14 @@ loads a stored image as `attachment:<file>`, the phone as `/attachments/<file>`.
 with untracked files as new files. The page parses it (`shared/diff.ts`). A comment on a line stays
 in the page until the developer sends them all, as one ordinary message to the agent.
 
-**Finding things.** The command palette also searches what was said in any conversation
+A pull request's diff (`Engine.prDiff`, from `gh pr diff`) is shown with the same file list, read only.
+
+**Handing work over.** A session that is not running can be handed to another agent
+(`Engine.handOff`): a new session in the same folder whose first message (`handoffMessage` in
+`core.ts`) quotes the first request and the latest exchange that fits. The task follows the work.
+
+**Finding things.** Sessions can be pinned to the top of the list or archived out of it
+(`sessions.pinned`, `sessions.archived`); a new message brings an archived one back.  The command palette also searches what was said in any conversation
 (`Engine.search`, a `LIKE` over the developer's and the agents' messages) and opens the session at
 that message.
 
