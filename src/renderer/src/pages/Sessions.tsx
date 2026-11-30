@@ -1,19 +1,19 @@
 // Claude Code sessions: live output, conversation history, tool activity and follow-ups.
 
-import { Archive, ArchiveRestore, ArrowRightLeft, ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Pencil, Pin, PinOff, Plus, Repeat, Send, Square, SquareTerminal, Trash2, Wrench, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowRightLeft, Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, Ellipsis, FileDiff, FolderOpen, ListTodo, Maximize2, MessageSquare, Minimize2, Pencil, Pin, PinOff, Plus, Repeat, ScrollText, Send, Square, SquareTerminal, Trash2, Wrench, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState, QueuedMessage, RepeatedMessage } from '../../../shared/api'
 import { splitImages, withoutImages } from '../../../shared/attachments'
 import type { Session, TranscriptEntry } from '../../../shared/model'
-import { AGENT_LABEL, agentChoices, isLive } from '../../../shared/model'
+import { AGENT_LABEL, agentChoices, isLive, SESSION_STATUS_LABEL } from '../../../shared/model'
 import { MAX_PANES, sessionPanes } from '../../../shared/panes'
 import { QuestionCard } from './Inbox'
 import { AttachButton, AttachedImage, PickedImages, useImages } from '../components/Attachments'
 import { SessionChanges } from '../components/Changes'
 import { ActionItems } from '../components/ContextMenu'
 import { Markdown } from '../components/Markdown'
-import { ActionButtons, Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
+import { ActionButtons, Badge, Banner, Chip, Code as CodeBlock, Dot, EmptyState, Kbd, PageHeader, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
 import { bytes, clockSecs, duration, money, shortModel, spend, startOfToday, tokens, used } from '../lib/format'
 import { closeDetail, closePane, confirmThen, openBeside, openDialog, openMenu, openRule, openSession, openTask, send, showSession, toast, ui, useUi, type Action, type Actions, type SessionsView } from '../lib/store'
 import { REMOTE, useMedia } from '../lib/web-api'
@@ -27,8 +27,9 @@ const COPY_ID: Record<Session['agent'], string> = {
 }
 
 /** What can be done to a session: the buttons of its header and the lines of its right-click menu. */
-function sessionActions(s: AppState, x: Session): { tools: Actions; handOver: Action[]; state: Actions; remove: Action | false } {
+function sessionActions(s: AppState, x: Session): { tools: Actions; handOver: Action[]; state: Actions; stop: Action | false; remove: Action | false } {
   const live = isLive(x.status)
+  const stop: Action | false = live && { label: 'Stop', hint: 'Interrupt and stop; send a message later to resume', icon: Square, tone: 'caution', run: () => send({ type: 'stopSession', id: x.id }) }
   return {
     tools: [
       // Not from a phone: the folder would open on the computer.
@@ -66,8 +67,9 @@ function sessionActions(s: AppState, x: Session): { tools: Actions; handOver: Ac
           })),
     state: [
       x.taskId != null && { label: `Task #${x.taskId}`, icon: ListTodo, run: () => openTask(x.taskId!) },
-      live && { label: 'Stop', hint: 'Interrupt and stop; send a message later to resume', icon: Square, tone: 'caution', run: () => send({ type: 'stopSession', id: x.id }) },
+      stop,
     ],
+    stop,
     remove: !live && {
       label: 'Delete',
       hint: 'Delete this conversation from Craft Pilot',
@@ -109,6 +111,8 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
   const wide = useMedia('(min-width: 1024px)')
   const panes = sessionPanes(selected, paneIds).flatMap((id) => s.sessions.find((x) => x.id === id) ?? [])
   const grid = wide && panes.length > 1
+  // The list and its filters step aside for a session shown alone, when asked to (the button in its header).
+  const solo = useUi((u) => u.sessionsFull) && !grid && session != null
   const q = search.toLowerCase()
   const archived = s.sessions.filter((x) => x.archived).length
   // Archived sessions are only in their own list. Pinned ones come first, then the running ones.
@@ -130,7 +134,7 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
           </>
         }
       />
-      <div className="mb-4 flex items-center gap-2">
+      <div className={`mb-4 flex items-center gap-2 ${solo ? 'hidden' : ''}`}>
         <Chip active={show === 'all'} onClick={() => setShow('all')} count={s.sessions.length - archived}>All</Chip>
         <Chip active={show === 'running'} onClick={() => setShow('running')} count={live}>Running</Chip>
         {(archived > 0 || show === 'archived') && <Chip active={show === 'archived'} onClick={() => setShow('archived')} count={archived}>Archived</Chip>}
@@ -213,6 +217,7 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
           ) : null
         }
         bare={grid}
+        solo={solo}
         // The open session is the main thing on this page: the conversation gets most of the width,
         // and with several open the list shrinks to a rail.
         share={grid ? 82 : 70}
@@ -252,62 +257,108 @@ function useTranscript(sessionId: string) {
 const SessionTerminal = lazy(() => import('../components/Terminal'))
 
 type Tab = 'conversation' | 'changes' | 'tools' | 'instructions' | 'terminal'
+const TABS: [Tab, string, Action['icon']][] = [
+  ['conversation', 'Conversation', MessageSquare],
+  ['changes', 'Changes', FileDiff],
+  ['tools', 'Tool activity', Wrench],
+  ['instructions', 'Instructions', ScrollText],
+  ['terminal', 'Terminal', SquareTerminal],
+]
+const TAB_OPTIONS = TABS.map(([tab, label]): [Tab, string] => [tab, label])
 
 function SessionDetail({ s, x }: { s: AppState; x: Session }) {
   const [tab, setTab] = useState<Tab>('conversation')
   // A command picked in the conversation is waiting for this session's terminal.
   const typed = useUi((u) => u.typed?.session === x.id)
   if (typed && tab !== 'terminal') setTab('terminal')
+  const full = useUi((u) => u.sessionsFull)
   const res = s.resources.perSession[x.id]
   const a = sessionActions(s, x)
-  /** `remove`: with the delete button, where there is room for it. */
-  const actions = (remove: Action | false) => (
-    <>
-      <ActionButtons icons small items={[...a.tools, remove]} />
-      {a.handOver.length > 0 && (
-        <div className="dropdown dropdown-end">
-          <button tabIndex={0} className="btn btn-ghost btn-xs btn-square" title="Hand over to another agent" aria-label="Hand over to another agent">
-            <ArrowRightLeft size={14} />
-          </button>
-          <ul tabIndex={0} role="menu" className="dropdown-content menu menu-sm z-10 w-64 rounded-box border hairline bg-base-100 p-1 shadow-xl">
-            <li className="menu-title text-xs">Continue this work in a new session</li>
-            {/* The menu closes when it loses the focus. */}
-            <ActionItems items={a.handOver} before={() => document.activeElement instanceof HTMLElement && document.activeElement.blur()} />
-          </ul>
-        </div>
-      )}
-      <ActionButtons small items={a.state} />
-    </>
-  )
+  const stalled = s.stalled.includes(x.id)
 
   return (
-    <div className="flex h-full flex-col">
-      {/* Everything above the conversation stays on two short rows, so the conversation gets the height. */}
-      <DetailHeader title={x.title} onClose={closeDetail} compact>
-        <SessionBadge status={x.status} />
-        {/* On a phone the numbers keep to one line, and the buttons sit beside them instead of under the tabs. */}
-        <span className="faint min-w-0 text-xs tabular-nums max-md:flex-1 max-md:truncate">
-          {[
-            shortModel(x.model),
-            duration((x.endedAt ?? Date.now()) - x.startedAt),
-            `${x.turns} turns`,
-            // Only Claude Code reports what a session cost.
-            ...(x.agent === 'claude' ? [money(x.costUsd)] : []),
-            `${tokens(x.inputTokens)} in`,
-            `${tokens(x.outputTokens)} out`,
-            ...(res ? [`CPU ${Math.round(res.cpu / s.resources.cores)}%`, bytes(res.memory)] : []),
-          ].join(' · ')}
+    // `data-chat`: on a phone the app's own bars step aside for an open session (styles.css), so the
+    // message box sits at the bottom edge and keeps clear of the home indicator.
+    <div data-chat="" className="flex h-full flex-col max-md:pb-[env(safe-area-inset-bottom)]">
+      {/* One row above the conversation. A phone has back, stop and a menu with everything else in it. */}
+      <div className="mb-3 flex items-center gap-1.5">
+        <button className="btn btn-ghost btn-sm btn-square -ml-2 md:hidden" aria-label="Back to the sessions" onClick={closeDetail}>
+          <ChevronLeft size={22} />
+        </button>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="flex md:hidden">
+              <Dot tone={stalled ? 'warning' : SESSION_TONE[x.status]} pulse={x.status === 'working' && !stalled} />
+            </span>
+            <h2 className="truncate text-[15px] leading-6 font-semibold md:text-[17px]" title={x.title}>
+              {x.title}
+            </h2>
+            <span className="flex shrink-0 max-md:hidden">
+              <SessionBadge status={x.status} />
+            </span>
+          </div>
+          <p className="faint truncate text-xs tabular-nums">
+            <span className="md:hidden">{SESSION_STATUS_LABEL[x.status]} · </span>
+            {[
+              shortModel(x.model),
+              duration((x.endedAt ?? Date.now()) - x.startedAt),
+              `${x.turns} turns`,
+              // Only Claude Code reports what a session cost.
+              ...(x.agent === 'claude' ? [money(x.costUsd)] : []),
+              `${tokens(x.inputTokens)} in`,
+              `${tokens(x.outputTokens)} out`,
+              ...(res ? [`CPU ${Math.round(res.cpu / s.resources.cores)}%`, bytes(res.memory)] : []),
+            ].join(' · ')}
+          </p>
+        </div>
+        <span className="flex shrink-0 items-center gap-1 md:hidden">
+          <ActionButtons icons small items={[a.stop]} />
+          {/* The other views are in the menu too: the row of tabs only shows once one of them is open. */}
+          <button
+            className="btn btn-ghost btn-sm btn-square -mr-2"
+            aria-label="Views and actions"
+            aria-haspopup="menu"
+            onClick={(e) => openMenu(e, [TABS.map(([view, label, icon]) => ({ label, icon: view === tab ? Check : icon, run: () => setTab(view) })), ...sessionMenu(s, x)])}
+          >
+            <Ellipsis size={20} />
+          </button>
         </span>
-        {/* No delete button here: the row is full, and a long press on the session in the list offers it. */}
-        <span className="flex shrink-0 items-center gap-1 md:hidden">{actions(false)}</span>
-      </DetailHeader>
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="flex shrink-0 items-center max-md:hidden">
+          <button
+            className="btn btn-ghost btn-sm btn-square"
+            title={full ? 'Show the session list' : 'Hide the session list: the conversation takes its room'}
+            aria-label={full ? 'Show the session list' : 'Hide the session list'}
+            onClick={() => ui.set({ sessionsFull: !full })}
+          >
+            {full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+          </button>
+          <button className="btn btn-ghost btn-sm btn-square -mr-2" onClick={closeDetail} aria-label="Close">
+            <X size={16} />
+          </button>
+        </span>
+      </div>
+      <div className={`mb-3 flex flex-wrap items-center gap-2 ${tab === 'conversation' ? 'max-md:hidden' : ''}`}>
         {/* Five tabs are wider than a phone: the row scrolls sideways there. */}
         <div className="scroll-thin max-w-full overflow-x-auto">
-          <Segmented<Tab> value={tab} onChange={setTab} options={[['conversation', 'Conversation'], ['changes', 'Changes'], ['tools', 'Tool activity'], ['instructions', 'Instructions'], ['terminal', 'Terminal']]} />
+          <Segmented<Tab> value={tab} onChange={setTab} options={TAB_OPTIONS} />
         </div>
         <span className="flex-1" />
-        <span className="flex items-center gap-2 max-md:hidden">{actions(a.remove)}</span>
+        <span className="flex items-center gap-2 max-md:hidden">
+          <ActionButtons icons small items={[...a.tools, a.remove]} />
+          {a.handOver.length > 0 && (
+            <div className="dropdown dropdown-end">
+              <button tabIndex={0} className="btn btn-ghost btn-xs btn-square" title="Hand over to another agent" aria-label="Hand over to another agent">
+                <ArrowRightLeft size={14} />
+              </button>
+              <ul tabIndex={0} role="menu" className="dropdown-content menu menu-sm z-10 w-64 rounded-box border hairline bg-base-100 p-1 shadow-xl">
+                <li className="menu-title text-xs">Continue this work in a new session</li>
+                {/* The menu closes when it loses the focus. */}
+                <ActionItems items={a.handOver} before={() => document.activeElement instanceof HTMLElement && document.activeElement.blur()} />
+              </ul>
+            </div>
+          )}
+          <ActionButtons small items={a.state} />
+        </span>
       </div>
       {x.error && (
         <div className="mb-3">
@@ -400,6 +451,13 @@ function Transcript({ entries, who, repo, toolsOnly, dense, working, waitingOn }
       found.scrollIntoView({ block: 'center' })
     } else if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight
   }, [list.length, focus])
+  // The box gets shorter when the message box grows or a phone's keyboard opens: the newest message stays in view.
+  useEffect(() => {
+    const el = box.current!
+    const resized = new ResizeObserver(() => stick.current && (el.scrollTop = el.scrollHeight))
+    resized.observe(el)
+    return () => resized.disconnect()
+  }, [])
   // Where the conversation is while it is laid out: whether the agent has spoken in this turn, and when the turn began.
   let turn: { spoke: boolean; began: number | null } = { spoke: false, began: null }
   return (
@@ -668,14 +726,15 @@ function Composer({ x, queued, repeated, dense, entries }: { x: Session; queued:
         </div>
       )}
       <PickedImages images={images} className="px-1 pt-1 pb-2" />
-      {/* In a pane the box is one line that grows with what is typed, with the buttons beside it. */}
+      {/* The box is one line that grows with what is typed, so the conversation keeps the height. In a pane the buttons sit beside it. */}
       <div className={dense ? 'flex items-end gap-1' : ''}>
         <textarea
           {...images.box}
-          className={`min-w-0 resize-none bg-transparent px-2 py-1 text-sm outline-none placeholder:text-faint ${dense ? 'max-h-32 flex-1 [field-sizing:content]' : 'w-full'}`}
-          rows={dense ? 1 : 3}
+          className={`min-w-0 resize-none bg-transparent px-2 py-1 text-sm outline-none placeholder:text-faint [field-sizing:content] ${dense ? 'max-h-32 flex-1' : 'max-h-48 w-full'}`}
+          // Only where the browser cannot size the box by its text: there it stays this tall.
+          rows={dense ? 1 : 2}
           aria-label={`Message to ${x.title}`}
-          placeholder={dense ? (busy ? 'Queue a message…' : 'Send a follow-up…') : busy ? `Queue a message; it is sent when ${who} finishes this turn…` : 'Send a follow-up; the conversation resumes in its folder…'}
+          placeholder={busy ? 'Queue a message…' : 'Send a follow-up…'}
           value={text}
           onChange={(e) => {
             setText(e.target.value)

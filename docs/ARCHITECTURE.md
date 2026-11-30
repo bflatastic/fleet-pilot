@@ -65,6 +65,12 @@ that message. A session that is not running can also be deleted (`deleteSession`
 conversation, timeline, questions and waiting messages go; its folder, its branch and the agent's
 own record stay on disk.
 
+**The open session.** The conversation gets the room: one row above it (title, status, the
+numbers), and a message box one line tall that grows with what is typed. On a phone it is the whole
+screen: the tab bar and the browser page's title bar step aside (`data-chat`, `styles.css`), and
+the other views and every action are in the header's menu. In the window, a button in the header
+hides the session list (`sessionsFull`, kept in `localStorage`).
+
 **Right-click menus.** What can be done to a row is one list of `Action`s (`lib/store.ts`), built
 by a function per kind (`sessionMenu`, `taskMenu`, `githubMenu`, `repoActions`). The detail panel
 shows the list as buttons (`ActionButtons`) and a right click on the row shows it as a menu
