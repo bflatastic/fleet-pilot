@@ -2,7 +2,42 @@
 
 ## Done
 
-### Unreleased
+### v0.4: three agents, phone access, a chat-first session
+
+#### Agents
+
+- Tasks and sessions run with Codex and Gemini (Antigravity CLI) as well as Claude Code, chosen per
+  task. A session that is not running can be handed over to another agent, which starts from the
+  first request and the latest exchange.
+- The Claude plan and its usage against the weekly and 5-hour limits are shown on the Overview. The
+  queue warns near a limit, pauses at it, and can switch to a second Claude account.
+- Two workflows come with directives: Project work (find out where a project stands, then continue
+  it) and New app (start a repository from a description).
+- Images can be attached to messages, tasks, sessions and new apps: a button, paste, or drag and drop.
+
+#### Sessions
+
+- An open session is a chat first: one row above the conversation and a message box that grows with
+  what is typed. On a phone it takes the whole screen, with the other views and every action in the
+  header's menu. In the window, a button hides the session list.
+- Two to four sessions side by side.
+- A terminal in each session's folder, for what only you can do (a login, a password). From a phone
+  it works only with a setting that the phone cannot change.
+- Changes: the session's diff, with comments on lines that go to the agent as one message. Pull
+  requests show their diff too, read only.
+- Sessions can be renamed, pinned, archived and deleted, and the command palette searches every conversation.
+- Right-click menus on sessions, tasks, repositories, pull requests and rules.
+- The conversation is quieter: your messages are bubbles on the right, and a turn that went well
+  ends with one faint line.
+- A message can repeat on a schedule (every 30 minutes to 24 hours), for a recurring check.
+
+#### Housekeeping
+
+- Free disk space: deletes build output from the worktrees of tasks no agent is working in, on
+  request or by itself below a limit.
+- Review sessions can approve waiting CI runs and cover linked pull requests.
+
+#### Earlier in this release
 
 - Agents are no longer stopped at everyday steps in auto mode: committing, pushing the task branch
   and pull request commands are allowed outright, and Claude Code's check is told which repositories
@@ -126,10 +161,7 @@
 
 ## Next
 
-- Markdown rendering for Claude's messages and PR and issue bodies.
-- A diff viewer for a task's branch against its base.
 - PR creation flow from a finished task.
-- Session search across transcripts.
 - Saved filters and bulk actions on Issues & PRs.
 - Auto-update and code signing for the installer.
 
