@@ -92,7 +92,7 @@ export function ActivityPage({ s }: { s: AppState }) {
           )
         ) : !audit.length ? (
           <div className="surface">
-            <EmptyState icon={GitBranch} title="No git actions yet" body="Every git and gh command Craft Pilot runs, and every one an agent runs, is recorded here." />
+            <EmptyState icon={GitBranch} title="No git actions yet" body="Every git and gh command Fleet Pilot runs, and every one an agent runs, is recorded here." />
           </div>
         ) : (
           <div className="space-y-2">
@@ -103,7 +103,7 @@ export function ActivityPage({ s }: { s: AppState }) {
                   <code className="min-w-0 flex-1 truncate font-mono text-[13px]" title={a.command}>
                     {a.command}
                   </code>
-                  <span className="muted text-xs">{a.actor.startsWith('agent:') ? 'Agent' : 'Craft Pilot'}</span>
+                  <span className="muted text-xs">{a.actor.startsWith('agent:') ? 'Agent' : 'Fleet Pilot'}</span>
                   {a.exitCode === 0 ? <Badge tone="success">ok</Badge> : a.exitCode == null ? <Badge tone="info">agent</Badge> : <Badge tone="error">exit {a.exitCode}</Badge>}
                   <span className="faint text-xs">{dateTime(a.at)}</span>
                 </div>

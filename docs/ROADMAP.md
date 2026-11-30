@@ -4,6 +4,9 @@
 
 ### v0.4: three agents, phone access, a chat-first session
 
+The app is now called **Fleet Pilot** (it was Craft Pilot). Data from before the rename is used
+where it is. The installer installs it as a new app, so uninstall Craft Pilot afterwards.
+
 #### Agents
 
 - Tasks and sessions run with Codex and Gemini (Antigravity CLI) as well as Claude Code, chosen per
@@ -42,7 +45,7 @@
 - Agents are no longer stopped at everyday steps in auto mode: committing, pushing the task branch
   and pull request commands are allowed outright, and Claude Code's check is told which repositories
   and steps are expected (its `autoMode` settings). A merge with `--admin` asks first.
-- Phone notifications: a phone running Craft Pilot from its Home Screen can switch on notifications
+- Phone notifications: a phone running Fleet Pilot from its Home Screen can switch on notifications
   (Settings → This device) and is told when Claude needs you, a task finishes or an action is blocked.
 - Settings shows which build is running: version, commit and build time.
 - Spend at a glance: the Overview shows what sessions cost today and over seven days, and each task
@@ -52,7 +55,7 @@
   at a time; search and filters cover all of them.
 - Toasts are for what needs you. Notes about pull requests changing state (failing checks,
   conflicts) stay in Activity and on Issues & PRs instead of popping up.
-- Closing Craft Pilot no longer costs the work in flight: when it starts again, interrupted tasks
+- Closing Fleet Pilot no longer costs the work in flight: when it starts again, interrupted tasks
   and sessions continue by themselves (a setting), and messages queued for a session are kept.
 - Claude's messages, task results, plans and GitHub descriptions render their Markdown (headings,
   lists, tables, code, links) instead of showing raw asterisks and backticks.

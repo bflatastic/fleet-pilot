@@ -8,7 +8,7 @@ export interface CodexConfig extends ChildOptions {
   program: string
   /** The thread to continue; null starts a new one. */
   thread: string | null
-  /** Craft Pilot's rules for a new thread. A resumed thread keeps the ones it started with. */
+  /** Fleet Pilot's rules for a new thread. A resumed thread keeps the ones it started with. */
   instructions: string
 }
 
@@ -19,7 +19,7 @@ const NOT_NEEDED = ['item/agentMessage/delta', 'item/plan/delta', 'item/reasonin
 const textInput = (text: string, images: ImageFile[] = []) => [{ type: 'text', text, text_elements: [] }, ...images.map((i) => ({ type: 'localImage', path: i.path }))]
 /** Told to a new thread, so Codex doesn't try each such command sandboxed first and fail. */
 const SANDBOX_NOTE =
-  "Your sandbox cannot write to git's own folder (the index and commits live there) or reach the network. For git commands that change the repository (add, commit, push) and for gh commands, request approval straight away instead of trying them sandboxed first: Craft Pilot approves the routine ones by itself."
+  "Your sandbox cannot write to git's own folder (the index and commits live there) or reach the network. For git commands that change the repository (add, commit, push) and for gh commands, request approval straight away instead of trying them sandboxed first: Fleet Pilot approves the routine ones by itself."
 
 /** One program-and-arguments line as Codex prints it (POSIX quoting), split back up; null if it isn't well formed. */
 function argv(line: string): string[] | null {
@@ -107,7 +107,7 @@ export class CodexProcess extends RpcChild<Ask> implements Agent {
 
   constructor(private cfg: CodexConfig, onEvent: (e: ProcessEvent) => void) {
     super(cfg.program, ['app-server'], cfg, onEvent)
-    const init = { clientInfo: { name: 'craft_pilot', title: 'Craft Pilot', version: '1' }, capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: NOT_NEEDED } }
+    const init = { clientInfo: { name: 'fleet_pilot', title: 'Fleet Pilot', version: '1' }, capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: NOT_NEEDED } }
     this.call('initialize', init, (_r, error) => {
       if (error) return this.fail(error)
       this.write({ method: 'initialized', params: {} })
@@ -206,7 +206,7 @@ export class CodexProcess extends RpcChild<Ask> implements Agent {
       // Grants nothing: wider permissions for a whole turn are not something the Inbox can show yet.
       case 'item/permissions/requestApproval':
         this.write({ id, result: { permissions: {}, scope: 'turn' } })
-        return this.msg({ kind: 'status', subtype: 'permission_denied', detail: `Codex asked for wider permissions${str(p.reason) ? ` (${str(p.reason)})` : ''}; Craft Pilot does not grant those` })
+        return this.msg({ kind: 'status', subtype: 'permission_denied', detail: `Codex asked for wider permissions${str(p.reason) ? ` (${str(p.reason)})` : ''}; Fleet Pilot does not grant those` })
       case 'mcpServer/elicitation/request':
         return this.write({ id, result: { action: 'decline', content: null, _meta: null } })
       default:

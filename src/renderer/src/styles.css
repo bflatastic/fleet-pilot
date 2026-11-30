@@ -14,7 +14,7 @@
  *   base-100  cards and raised surfaces inside it
  */
 @plugin 'daisyui/theme' {
-  name: 'craft-dark';
+  name: 'fleet-dark';
   default: true;
   prefersdark: true;
   color-scheme: dark;
@@ -49,7 +49,7 @@
 }
 
 @plugin 'daisyui/theme' {
-  name: 'craft-light';
+  name: 'fleet-light';
   default: false;
   prefersdark: false;
   color-scheme: light;
@@ -104,7 +104,7 @@
   --edge: rgb(255 255 255 / 0.03);
   --glow: rgb(255 255 255 / 0.015);
 }
-[data-theme='craft-light'] {
+[data-theme='fleet-light'] {
   --muted-mix: 75%;
   --faint-mix: 65%;
   --sheen: rgb(255 255 255 / 0);

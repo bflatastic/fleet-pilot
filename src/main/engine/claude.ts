@@ -155,7 +155,7 @@ export function parseLine(line: string): Incoming {
   }
 }
 
-/** An image that goes with a message: a file Craft Pilot keeps (see shared/attachments.ts). */
+/** An image that goes with a message: a file Fleet Pilot keeps (see shared/attachments.ts). */
 export interface ImageFile {
   path: string
   mime: string

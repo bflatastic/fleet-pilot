@@ -24,7 +24,7 @@ export function applicableRules(rules: Rule[], repoId: Id | null, workflow: stri
 export function compose(rules: Rule[], vars: Vars): { text: string; used: RuleRef[] } {
   if (!rules.length) return { text: '', used: [] }
   let text =
-    '# Craft Pilot directives\n\nThese directives come from the developer\'s rule set, ordered from general to specific. When two conflict, the more specific one wins.\n'
+    '# Fleet Pilot directives\n\nThese directives come from the developer\'s rule set, ordered from general to specific. When two conflict, the more specific one wins.\n'
   let current: string | null = null
   const used: RuleRef[] = []
   for (const r of rules) {
@@ -40,7 +40,7 @@ export function compose(rules: Rule[], vars: Vars): { text: string; used: RuleRe
 }
 
 export const VARIABLES: [string, string][] = [
-  ['task.id', 'Task number in Craft Pilot'],
+  ['task.id', 'Task number in Fleet Pilot'],
   ['task.title', 'Task title'],
   ['task.source', 'manual, issue or pr'],
   ['task.number', 'GitHub issue / PR number (empty for manual tasks)'],

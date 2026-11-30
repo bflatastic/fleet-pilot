@@ -1,6 +1,7 @@
 // Electron main process: window, IPC bridge to the engine, native dialogs and notifications.
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, Notification, protocol, safeStorage, shell, type MenuItemConstructorOptions } from 'electron'
+import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -19,7 +20,7 @@ let win: BrowserWindow | null = null
 let engine: Engine | null = null
 let remote: ReturnType<typeof createRemote> | null = null
 let remoteOn = false
-const REMOTE_PORT = Number(process.env.CRAFT_PILOT_PORT) || 4747
+const REMOTE_PORT = Number(process.env.FLEET_PILOT_PORT) || 4747
 
 /**
  * Sends to the window while there is one. The engine still reports for a moment after the window
@@ -40,18 +41,20 @@ async function syncRemote(on: boolean) {
   try {
     await remote.listen(REMOTE_PORT)
     // A test instance on its own port must not take over the tailnet address from the real app.
-    engine.setRemote({ port: REMOTE_PORT, ...(await tailnet(REMOTE_PORT, !process.env.CRAFT_PILOT_PORT)), error: null })
+    engine.setRemote({ port: REMOTE_PORT, ...(await tailnet(REMOTE_PORT, !process.env.FLEET_PILOT_PORT)), error: null })
   } catch (e) {
     const busy = (e as NodeJS.ErrnoException).code === 'EADDRINUSE'
     engine.setRemote({ ...REMOTE_OFF, error: busy ? `Port ${REMOTE_PORT} is used by another program. Close it, then turn phone access off and on.` : (e as Error).message })
   }
 }
 
-/** Same folder as the 0.1 (Rust) app on Windows, so existing tasks and rules carry over. */
 function dataDir() {
-  if (process.env.CRAFT_PILOT_DATA) return process.env.CRAFT_PILOT_DATA
-  if (process.platform === 'win32' && process.env.LOCALAPPDATA) return path.join(process.env.LOCALAPPDATA, 'CraftPilot', 'Craft Pilot', 'data')
-  return path.join(app.getPath('userData'), 'data')
+  if (process.env.FLEET_PILOT_DATA) return process.env.FLEET_PILOT_DATA
+  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return path.join(app.getPath('userData'), 'data')
+  // The app was called Craft Pilot until 0.4: a data folder from then is used where it is, so its
+  // tasks, rules and worktrees carry over.
+  const before = path.join(process.env.LOCALAPPDATA, 'CraftPilot', 'Craft Pilot', 'data')
+  return fs.existsSync(before) ? before : path.join(process.env.LOCALAPPDATA, 'FleetPilot', 'Fleet Pilot', 'data')
 }
 
 function applyTheme(theme: AppState['settings']['theme']) {
@@ -68,7 +71,7 @@ function createWindow() {
     minHeight: 660,
     show: false,
     backgroundColor: DARK_BG,
-    title: 'Craft Pilot',
+    title: 'Fleet Pilot',
     // Frameless: the renderer draws the title bar and window controls (see TitleBar.tsx).
     frame: false,
     autoHideMenuBar: true,
@@ -132,7 +135,7 @@ app.whenReady().then(() => {
       unseal: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
     })
   } catch (e) {
-    dialog.showErrorBox('Craft Pilot could not start', String((e as Error).stack ?? e))
+    dialog.showErrorBox('Fleet Pilot could not start', String((e as Error).stack ?? e))
     app.quit()
     return
   }

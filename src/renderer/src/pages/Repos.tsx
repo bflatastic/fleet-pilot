@@ -46,7 +46,7 @@ export function ReposPage({ s }: { s: AppState }) {
               <EmptyState
                 icon={FolderGit2}
                 title="No repositories yet"
-                body="Pick a repository from GitHub and Craft Pilot clones it for you, or point it at a checkout you already have. Agents then work in isolated worktrees next to it."
+                body="Pick a repository from GitHub and Fleet Pilot clones it for you, or point it at a checkout you already have. Agents then work in isolated worktrees next to it."
                 action={<button className="btn btn-primary btn-sm" onClick={() => addRepo(null)}><Plus size={15} /> Add repository</button>}
               />
             </div>
@@ -113,7 +113,7 @@ const repoActions = (r: Repo): Actions => [
     label: 'Remove',
     icon: Trash2,
     tone: 'danger',
-    run: () => confirmThen(`Remove ${r.name}?`, 'Craft Pilot forgets this repository and its rules. Nothing on disk is deleted: the checkout, worktrees and branches stay as they are.', 'Remove repository', true, [{ type: 'removeRepo', id: r.id }]),
+    run: () => confirmThen(`Remove ${r.name}?`, 'Fleet Pilot forgets this repository and its rules. Nothing on disk is deleted: the checkout, worktrees and branches stay as they are.', 'Remove repository', true, [{ type: 'removeRepo', id: r.id }]),
   },
 ]
 

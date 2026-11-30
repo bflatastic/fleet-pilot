@@ -32,10 +32,10 @@ const GROUPS: [string, Page[]][] = [
 
 function applyTheme(theme: AppState['settings']['theme']) {
   const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
-  document.documentElement.dataset.theme = dark ? 'craft-dark' : 'craft-light'
+  document.documentElement.dataset.theme = dark ? 'fleet-dark' : 'fleet-light'
 }
 
-const isDark = () => document.documentElement.dataset.theme !== 'craft-light'
+const isDark = () => document.documentElement.dataset.theme !== 'fleet-light'
 
 const toggleTheme = () => send({ type: 'updateSettings', settings: { theme: isDark() ? 'light' : 'dark' } })
 
@@ -252,7 +252,7 @@ export function App() {
   if (!s) {
     return (
       <div className="grid h-full place-items-center">
-        <Spinner label="Starting Craft Pilot…" />
+        <Spinner label="Starting Fleet Pilot…" />
       </div>
     )
   }

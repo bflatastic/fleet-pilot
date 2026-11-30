@@ -1,6 +1,6 @@
 {
-  "name": "Craft Pilot",
-  "short_name": "Craft Pilot",
+  "name": "Fleet Pilot",
+  "short_name": "Fleet Pilot",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

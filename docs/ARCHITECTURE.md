@@ -1,8 +1,9 @@
 # Architecture
 
-Craft Pilot is an Electron desktop app (TypeScript, React, Tailwind CSS + daisyUI) that orchestrates
-Claude Code sessions across repositories. Everything runs locally: one app, one SQLite file, and
-child processes for `claude`, `git` and `gh`.
+Fleet Pilot is an Electron desktop app (TypeScript, React, Tailwind CSS + daisyUI) that orchestrates
+coding-agent sessions (Claude Code, Codex, Gemini) across repositories. Everything runs locally: one
+app, one SQLite file, and child processes for the agents' CLIs (`claude`, `codex`, `agy`), `git`
+and `gh`. The same interface can be served to the developer's phone.
 
 ## Layout
 
@@ -15,8 +16,12 @@ src/
     rules.ts       Rule composition (global → repo → workflow) and {{templating}}
     attachments.ts Images on a message: how a message names them, and reading them back out
     diff.ts        git's unified diff as files, hunks and numbered lines; the review message
+    commands.ts    Shell commands and the permission rules that cover them
+    markdown.ts    The Markdown reader behind conversations, results and GitHub text
+    panes.ts       Which sessions are shown side by side
   main/            Electron main process
     index.ts       Window, IPC handlers, native dialogs and notifications
+    remote.ts      Phone access: the HTTP server and the Tailscale link
     engine/
       engine.ts    The orchestrator: scheduler, sessions, Inbox, GitHub sync, rules, activity
       core.ts      Pure queue logic: ordering, dependencies, duplicates, transitions, prompts
@@ -26,19 +31,36 @@ src/
       acp.ts       Agent Client Protocol (Gemini through `agy acp`), likewise (GEMINI_INTEGRATION.md)
       rpc.ts       JSON-RPC over stdio, shared by those two drivers
       terminal.ts  Shells the developer opens in session folders (node-pty)
+      push.ts      Web Push: notifications to the developer's phones
       git.ts       git CLI: inspection, worktrees, protected branches, audit log
       github.ts    gh CLI: issues, PRs, checks, approved write operations
       monitor.ts   CPU / memory sampling, including per-session process trees
   preload/         contextBridge: the typed `window.api`
   renderer/        React UI
-    src/lib/       store.ts (state + UI state), format.ts, pages.ts
+    public/        What only the phone page uses: the web app manifest and sw.js (notifications)
+    src/lib/       store.ts (state + UI state), format.ts, pages.ts,
+                   web-api.ts (`window.api` over HTTP, for the phone page)
     src/components ui.tsx (design system), TitleBar (frameless window chrome), CommandPalette,
-                   Dialogs, Toasts, Attachments (picking images and showing them),
+                   Dialogs, Toasts, ContextMenu, Markdown, Usage (Claude plan and limits),
+                   Attachments (picking images and showing them),
                    Terminal (a session's shell on screen; loaded on demand),
                    Changes (a session's diff, with line comments for the agent)
     src/pages/     One file per page
-tests/             Vitest: core logic, integrations, end-to-end engine with a fake CLI
+tests/             Vitest: core logic, integrations, phone access, and the engine end to end
+                   against fake CLIs (fake-claude, fake-codex, fake-agy)
 ```
+
+**Agents.** The engine talks to every agent through one interface (`Agent` in `claude.ts`). Claude
+Code speaks stream-json; Codex (`codex app-server`) and Gemini (`agy acp`) speak JSON-RPC and are
+translated into the same events, so the scheduler, the Inbox and the timeline do not know which
+agent is running. A task and a session carry their agent. Each driver has its contract in `docs/`.
+
+**Phone access.** With the `remoteAccess` setting on, `remote.ts` serves the built renderer and
+the same `Api` over HTTP on the loopback address only; Tailscale Serve forwards the developer's
+own Tailscale address to it. State goes out as server-sent events, at most once a second and only
+the parts that changed. In a browser, `web-api.ts` provides `window.api`, so the pages are the
+same code as in the window, with a phone layout below 768 px. Phones that opt in get Web Push
+notifications (`push.ts`, `sw.js`).
 
 **Attached images.** An image the developer adds to a message is stored once, as a file in
 `<data>/attachments`, and the message names it in Markdown (`![image](attachment:<file>)`). Task
@@ -118,7 +140,8 @@ child processes; it reads `AppState` and sends `Command`s through `window.api`.
 - **Nothing blocks the UI.** git, gh and sampling are async child processes. The renderer only
   renders.
 - **Restart safety.** On startup, sessions that were running are marked stopped and their tasks
-  paused, ready to be resumed.
+  paused, ready to be resumed. With the `resumeOnStart` setting (on by default) they continue by themselves, and
+  messages queued for a session are kept.
 
 ## Key flows
 
@@ -126,14 +149,16 @@ child processes; it reads `AppState` and sends `Command`s through `window.api`.
 dependencies done, a free slot under the concurrency limit, highest priority, then manual
 order. It marks the task Running immediately, so it can't be picked twice. It then prepares a
 worktree (`git fetch` + `git worktree add -b cp/<id>-<slug>`; PR tasks branch from
-`refs/craft-pilot/pr-<n>`), composes rules, and spawns Claude Code.
+`refs/fleet-pilot/pr-<n>`), composes rules, and starts the task's agent.
 
-**Questions.** Every `can_use_tool` control request becomes a `Question`. The session moves to
+**Questions.** Every permission request (Claude Code's `can_use_tool`, an approval from Codex or
+Gemini) and every question an agent asks becomes a `Question`. The session moves to
 Waiting, the task to Blocked, the timeline segment to Blocked, and a Windows notification fires.
 Answering sends the matching `control_response`; if the session has already ended, the
 question expires.
 
-**Completion.** A `result` records cost and Claude's summary. With no pending input the host
+**Completion** (Claude Code; the other drivers report the same events). A `result` records cost
+and Claude's summary. With no pending input the host
 closes stdin and the CLI exits; the exit decides the outcome. Follow-ups resume with `--resume`.
 
 **GitHub.** Issues and PRs (with checks and review state) refresh every N minutes. Changes in
@@ -144,9 +169,13 @@ after a confirmation dialog and are audited.
 
 SQLite tables: `projects`, `repos`, `tasks`, `task_deps`, `task_events`, `sessions` (including
 the rule versions used and the composed instructions), `transcript`, `segments`, `questions`,
-`workflows`, `rules`, `rule_versions`, `activity`, `git_audit`, `kv` (settings). Timestamps are
-Unix milliseconds. The schema is unchanged from 0.1 (Rust), and the app opens the same database
-file on Windows (`%LOCALAPPDATA%\CraftPilot\Craft Pilot\data`).
+`workflows`, `rules`, `rule_versions`, `activity`, `git_audit`, `kv` (settings, queued and
+repeating messages, usage). Timestamps are Unix milliseconds. Schema changes are numbered steps
+(`user_version`), so an older database is brought up to date when it is opened.
+
+The data folder is `%LOCALAPPDATA%\FleetPilot\Fleet Pilot\data` on Windows. The app was called
+Craft Pilot before 0.4: a data folder from then (`CraftPilot\Craft Pilot\data`, with
+`craft-pilot.db`) is used where it is, so nothing has to be moved.
 
 ## Safety model
 
@@ -156,7 +185,7 @@ file on Windows (`%LOCALAPPDATA%\CraftPilot\Craft Pilot\data`).
   - pushes to `main`/`master` are always denied;
   - destructive git operations go to the Inbox for approval;
   - `gh pr merge` follows the **merge policy**: allow (default), ask in the Inbox, or deny.
-- Every git and gh command Craft Pilot runs, and every one an agent runs, is written to `git_audit`.
+- Every git and gh command Fleet Pilot runs, and every one an agent runs, is written to `git_audit`.
 - The renderer is sandboxed from Node: context isolation, a typed preload bridge, a strict CSP,
   and external links open in the default browser.
 

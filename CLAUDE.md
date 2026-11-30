@@ -9,5 +9,5 @@ Claude Code specifics:
   protocol is the contract.
 - After changing protocol handling, run `npm test`. `tests/engine.test.ts` drives the real engine
   against `tests/fake-claude.mjs`.
-- To check the UI, run `npm run dev` with `CRAFT_PILOT_DATA` pointing at a scratch folder, so your
+- To check the UI, run `npm run dev` with `FLEET_PILOT_DATA` pointing at a scratch folder, so your
   real queue doesn't start agents.

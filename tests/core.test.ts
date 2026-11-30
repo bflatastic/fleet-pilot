@@ -110,7 +110,7 @@ describe('rules', () => {
     id, scope, repoId, workflow, name: `r${id}`, enabled: true, position: id, version: 2, body, updatedAt: 0,
   })
   it('renders known variables and keeps unknown ones', () => {
-    expect(render('in {{ repo }} {{nope}} {{', { repo: 'craft' })).toBe('in craft {{nope}} {{')
+    expect(render('in {{ repo }} {{nope}} {{', { repo: 'shop' })).toBe('in shop {{nope}} {{')
   })
   it('filters and orders by scope', () => {
     const rules = [rule(1, 'workflow', null, 'bug-fix', 'w'), rule(2, 'repo', 5, null, 'r5'), rule(3, 'repo', 6, null, 'r6'), rule(4, 'global', null, null, 'g'), rule(5, 'global', null, null, '  ')]

@@ -23,7 +23,7 @@ export const isWaiting = (s: TaskStatus) => s === 'draft' || s === 'queued' || s
 
 export type TaskSource = 'manual' | 'issue' | 'pr'
 
-/** The coding agents Craft Pilot can drive, by what their sessions are called. */
+/** The coding agents Fleet Pilot can drive, by what their sessions are called. */
 export const AGENT_LABEL = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const
 export type AgentKind = keyof typeof AGENT_LABEL
 export const AGENT_OPTIONS = Object.entries(AGENT_LABEL) as [AgentKind, string][]
@@ -60,7 +60,7 @@ export type EntryKind = 'user' | 'assistant' | 'tool_use' | 'tool_result' | 'sys
 export const MERGE_POLICY_LABEL = {
   allow: 'Agents merge on their own',
   ask: 'Ask me in the Inbox',
-  deny: 'Never (I merge in Craft Pilot)',
+  deny: 'Never (I merge in Fleet Pilot)',
 } as const
 export type MergePolicy = keyof typeof MERGE_POLICY_LABEL
 
@@ -281,7 +281,7 @@ export interface GitAudit {
   id: Id
   at: Millis
   repoId: Id | null
-  /** `app` for Craft Pilot, `agent:<session>` for Claude. */
+  /** `app` for Fleet Pilot, `agent:<session>` for Claude. */
   actor: string
   command: string
   cwd: string
@@ -318,7 +318,7 @@ export interface ClaudeAccount {
   limitedUntil: Millis | null
   /** Per window, the warning level (see USAGE_WARN_AT) already announced since it last reset. */
   warned: Record<string, number>
-  /** Craft Pilot is asking Claude Code about this account right now. */
+  /** Fleet Pilot is asking Claude Code about this account right now. */
   checking: boolean
 }
 
@@ -372,7 +372,7 @@ export interface Settings {
   stallMinutes: number
   requireApproval: boolean
   lowPriorityAgents: boolean
-  /** Continue tasks and sessions that closing Craft Pilot cut off, when it starts again. */
+  /** Continue tasks and sessions that closing Fleet Pilot cut off, when it starts again. */
   resumeOnStart: boolean
   notifications: boolean
   schedulerPaused: boolean

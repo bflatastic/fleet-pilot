@@ -129,7 +129,7 @@ const PROJECT_WORKFLOWS: [string, string, string, string][] = [
 ]
 
 const GIT_SAFETY = `- Never commit directly to \`main\` (or \`master\`). You are working in an isolated git worktree on branch \`{{branch}}\`; commit there.
-- Merge a pull request only when its checks pass, it has been tested and nothing crashes, and the workflow directives say to land it. Craft Pilot's merge policy decides whether a merge needs the developer's approval.
+- Merge a pull request only when its checks pass, it has been tested and nothing crashes, and the workflow directives say to land it. Fleet Pilot's merge policy decides whether a merge needs the developer's approval.
 - Preserve existing uncommitted work. Do not reset, clean, stash-drop or force-checkout over changes you did not make.
 - Ask before destructive git operations (force push, branch deletion, history rewrites, \`git reset --hard\`, \`git clean\`).
 - Do not push to remote branches you did not create for this task.`
@@ -490,7 +490,7 @@ export class Store {
     this.run(`UPDATE questions SET status = 'expired', resolved_at = ? WHERE status = 'pending' AND kind != 'blocked'`, t)
     const live = this.all(`SELECT id, task_id FROM sessions WHERE status IN ('starting', 'working', 'waiting')`).map((r) => ({ id: String(r.id), taskId: r.task_id == null ? null : Number(r.task_id) }))
     this.run(
-      `UPDATE sessions SET status = 'stopped', ended_at = ?, error = 'Craft Pilot exited while the session was running'
+      `UPDATE sessions SET status = 'stopped', ended_at = ?, error = 'Fleet Pilot exited while the session was running'
        WHERE status IN ('starting', 'working', 'waiting')`,
       t,
     )

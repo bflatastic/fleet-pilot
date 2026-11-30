@@ -448,7 +448,7 @@ function AddRepo({ s, projectId, ...preset }: { s: AppState; projectId: Id | nul
                 <Banner tone="error" action={<button className="btn btn-xs" onClick={load}><RefreshCw size={12} /> Retry</button>}>
                   Could not load your repositories: {repos.error}
                 </Banner>
-                <p className="muted text-sm">Craft Pilot uses the GitHub CLI's sign-in. Run <code className="font-mono text-xs">gh auth login</code> in a terminal, then retry. You can still type owner/name above, or use a local folder.</p>
+                <p className="muted text-sm">Fleet Pilot uses the GitHub CLI's sign-in. Run <code className="font-mono text-xs">gh auth login</code> in a terminal, then retry. You can still type owner/name above, or use a local folder.</p>
               </div>
             ) : !rows.length ? (
               <p className="muted grid h-full place-items-center text-center text-sm">{all.length ? 'No repository matches. Paste owner/name or a GitHub URL to clone one that is not listed.' : 'Your GitHub account has no repositories yet.'}</p>
@@ -517,7 +517,7 @@ function Merge({ s, d }: { s: AppState; d: Extract<Dialog, { kind: 'merge' }> })
       <p className="muted text-sm">
         {repo?.github} · {d.title}
       </p>
-      <Banner tone="warning">This merges the pull request on GitHub. It cannot be undone from Craft Pilot.</Banner>
+      <Banner tone="warning">This merges the pull request on GitHub. It cannot be undone from Fleet Pilot.</Banner>
       <Field label="Merge method">
         <div className="flex flex-col gap-2">
           {(Object.keys(MERGE_METHOD_LABEL) as MergeMethod[]).map((m) => (

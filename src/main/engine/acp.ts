@@ -9,7 +9,7 @@ export interface AcpConfig extends ChildOptions {
   program: string
   /** The conversation to continue; null starts a new one. */
   thread: string | null
-  /** Craft Pilot's rules for a new conversation. A resumed one keeps the ones it started with. */
+  /** Fleet Pilot's rules for a new conversation. A resumed one keeps the ones it started with. */
   instructions: string
 }
 
@@ -92,7 +92,7 @@ export class AcpProcess extends RpcChild<Ask> implements Agent {
   constructor(private cfg: AcpConfig, onEvent: (e: ProcessEvent) => void) {
     // --sandbox: a command can only read, and has no network, unless it asks to run outside the sandbox.
     super(cfg.program, ['acp', '--sandbox'], cfg, onEvent, { jsonrpc: '2.0' })
-    const init = { protocolVersion: 1, clientCapabilities: { elicitation: { form: {} } }, clientInfo: { name: 'craft_pilot', title: 'Craft Pilot', version: '1' } }
+    const init = { protocolVersion: 1, clientCapabilities: { elicitation: { form: {} } }, clientInfo: { name: 'fleet_pilot', title: 'Fleet Pilot', version: '1' } }
     this.call('initialize', init, (r, error) => (error ? this.fail(error) : this.openSession(r)))
   }
 

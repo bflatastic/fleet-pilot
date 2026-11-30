@@ -292,7 +292,7 @@ describe('engine', () => {
     engines.splice(engines.indexOf(e), 1)
     const again = engine(e.state.dataDir)
     again.start()
-    await waitFor(again, 'session continued', () => again.transcript(sid).some((x) => x.text.startsWith('Working on: Craft Pilot was restarted while you were working')))
+    await waitFor(again, 'session continued', () => again.transcript(sid).some((x) => x.text.startsWith('Working on: Fleet Pilot was restarted while you were working')))
     expect(status(again.state, 'Done job')).toBe('completed')
   })
 
@@ -436,7 +436,7 @@ describe('attached images', () => {
     // Only the formats the agents read, and no path to anything that is not a stored image.
     expect(() => e.attach({ mime: 'image/svg+xml', data: PNG })).toThrow(/PNG, JPEG, GIF and WebP/)
     expect(() => e.attach({ mime: 'image/png', data: '' })).toThrow()
-    expect(e.attachment('../craft-pilot.db')).toBeNull()
+    expect(e.attachment('../fleet-pilot.db')).toBeNull()
 
     e.command({ type: 'createTask', task: newTask(repoId, 'Match the mock', withImages('make it look like this', [name])) })
     await waitFor(e, 'completion', (s) => status(s, 'Match the mock') === 'completed')
@@ -461,6 +461,19 @@ describe('attached images', () => {
     e.command({ type: 'startSession', repoId: null, title: '', prompt: withImages('', [name]), workflow: null, useWorktree: false })
     await waitFor(e, 'session', (s) => s.sessions.length === 1)
     expect(e.state.sessions[0].title).toBe('Image')
+  })
+})
+
+describe('the database file', () => {
+  it('is fleet-pilot.db, or the one from before the rename when the folder has it', () => {
+    const fresh = engine().state.dataDir
+    expect(fs.existsSync(path.join(fresh, 'fleet-pilot.db'))).toBe(true)
+
+    const before = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-data-'))
+    fs.writeFileSync(path.join(before, 'craft-pilot.db'), '')
+    engine(before)
+    expect(fs.statSync(path.join(before, 'craft-pilot.db')).size).toBeGreaterThan(0)
+    expect(fs.existsSync(path.join(before, 'fleet-pilot.db'))).toBe(false)
   })
 })
 

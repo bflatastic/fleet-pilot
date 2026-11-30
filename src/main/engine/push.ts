@@ -1,4 +1,4 @@
-// Web Push: notifications to a phone that opened Craft Pilot from its Home Screen. The message is
+// Web Push: notifications to a phone that opened Fleet Pilot from its Home Screen. The message is
 // encrypted for that browser (RFC 8291, aes128gcm) and handed to the browser vendor's push service,
 // which can deliver it but not read it. The sender identifies itself with a VAPID key (RFC 8292).
 

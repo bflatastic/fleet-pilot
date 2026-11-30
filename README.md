@@ -1,74 +1,193 @@
-# Craft Pilot
+<p align="center"><img src="build/logo.svg" width="72" alt="" /></p>
 
-A desktop command center for running several coding-agent sessions (Claude Code, Codex, Gemini)
-across repositories. Queue
-tasks, review and merge pull requests, fix issues, and answer agent questions from one window,
-without juggling terminals, branches and worktrees.
+<h1 align="center">Fleet Pilot</h1>
 
-Built with Electron, React, TypeScript, Tailwind CSS and daisyUI, with a local SQLite database.
-Near-black neutrals lit by subtle gradients, a teal accent and a custom title bar; dark mode by default.
+<p align="center">
+  A desktop command center for your coding agents.<br />
+  Run Claude Code, Codex and Gemini across your repositories from one window, or from your phone.
+</p>
 
-## What it does
+![The Overview page: active sessions, what needs you, the queue, spend and usage](docs/screenshots/overview.png)
 
-- **Overview.** Active sessions, things that need you, queue, failures, open PRs, CPU/RAM.
-- **Inbox.** Everything waiting on you: tasks to approve, plus questions, permission prompts and
-  plan approvals from every session, answered in place.
-- **Activity.** A feed of everything that happened, plus an audit log of every git and gh command.
-- **Issues & PRs.** Every registered repo in one list, with checks, reviews, conflicts, changed
-  files and agent summaries. **Review with Claude** / **Fix with Claude** in one click; merge,
-  approve, comment and close after you confirm.
-- **Tasks.** A persistent queue with approval, priorities, drag-and-drop order, dependencies,
-  retry, history, and duplicate-import protection.
-- **Sessions.** A chat with each agent: live output, tool activity, the diff with line comments, a
-  terminal in the session's folder, follow-ups (with resume), cost and tokens, and the exact rule
-  versions each session used. Two to four sessions fit side by side. Switch to **Timeline** for one swimlane per
-  session with stages and question markers; zoom, pan, range selection and follow-live.
-- **Repositories.** Pick a repository from GitHub (yours or an organization's) and Craft Pilot
-  clones and registers it, or point it at a checkout you already have.
-- **Rules.** Global, repository and workflow Markdown rules with versions, templates, a composition
-  preview, and CLAUDE.md / AGENTS.md import.
-- **Phone access.** The same interface on your own phone through Tailscale, with notifications when
-  an agent needs you. Off until you turn it on in Settings.
-- **Settings.** Agent options, merge policy, and agent limits: concurrency (default 2), build
-  jobs, low priority, stall warnings, time and budget. Changes save as you make them.
+Fleet Pilot queues work for coding agents and keeps each one in its own git worktree. You hand out
+tasks, answer questions in one inbox, read each agent's diff, and review and merge pull requests,
+without juggling terminals, branches and worktrees. Everything runs on your computer: one app, one
+SQLite file, and the agent command-line tools you already have.
 
-`Ctrl+1` … `Ctrl+9` jump to the pages in sidebar order; `Ctrl+K` opens the command palette.
+## Contents
 
-Agents always work in isolated git worktrees on `cp/…` branches and can't push to `main`.
-Destructive git operations need your approval in the Inbox. Whether agents may merge their own
-PRs is a setting: allowed by default, ask in the Inbox, or never. Every agent merge is logged.
+- [Features](#features)
+- [Screenshots](#screenshots): [desktop](#desktop), [phone](#phone)
+- [Install](#install)
+- [Build from source](#build-from-source)
+- [How your repositories stay safe](#how-your-repositories-stay-safe)
+- [Documentation](#documentation)
+- [License](#license)
 
-## Requirements
+## Features
 
-- Windows 10/11
-- [Claude Code](https://docs.claude.com/en/docs/claude-code) installed and signed in (`claude` on PATH).
-  Codex (`codex`) and Gemini through the Antigravity CLI (`agy`) are optional.
-- Git, and the GitHub CLI signed in (`gh auth login`)
-- Node.js 22.12+ to build
+**Agents**
 
-## Develop
+- **Three agents, one queue.** Claude Code, Codex and Gemini (through the Antigravity CLI), chosen
+  per task or session.
+- **Hand-over.** A session that is not running can be handed to another agent, which starts from
+  the first request and the latest exchange.
+- **Usage and limits.** Your Claude plan and its usage against the weekly and 5-hour limits. The
+  queue warns near a limit, pauses at it, and can switch to a second Claude account.
+- **Limits you set.** How many agents run at once (default 2), a budget and a time limit per
+  session, stall warnings, and low process priority so builds do not freeze your computer.
+
+**Tasks**
+
+- **A persistent queue** with approval, priorities, drag-and-drop order, dependencies, retry and
+  history. Closing the app does not cost the work in flight: it continues when the app starts again.
+- **Tasks from GitHub.** Turn an issue or a pull request into a task in one click, with protection
+  against importing it twice.
+- **Workflows.** Bug fix, feature, PR review, security review, testing, documentation and more.
+  Project work and New app come with directives; the others are yours to write.
+
+**Sessions**
+
+- **A chat with each agent.** Markdown, folded tool calls ("Ran 3 commands, read 2 files"), images
+  you attach, and messages that queue while the agent is busy or repeat on a schedule.
+- **Changes.** The session's diff against the default branch. Comment on lines and send the
+  comments to the agent as one message.
+- **A terminal** in the session's folder, for what only you can do: a login, a password.
+- **Side by side.** Two to four sessions next to each other, or a timeline with one lane per session.
+- **Find things.** Pin, archive, rename and delete sessions; the command palette (`Ctrl+K`)
+  searches every conversation.
+
+**GitHub**
+
+- **Issues and pull requests** of every registered repository in one list, with checks, reviews,
+  conflicts, changed files and the diff.
+- **Review with an agent, fix with an agent**, then merge, approve, comment or close after you
+  confirm.
+- **Add repositories from GitHub.** Pick one your `gh` sign-in can reach and Fleet Pilot clones and
+  registers it, or point it at a checkout you already have.
+
+**Inbox and rules**
+
+- **One inbox** for everything waiting on you: tasks to approve, agents' questions, permission
+  prompts, plan approvals and blocked commands, answered in place.
+- **Rules.** Global, repository and workflow directives in Markdown, with versions, templates, a
+  preview of what an agent will be told, and import from `CLAUDE.md` or `AGENTS.md`. Every session
+  records the rule versions it used.
+- **Activity.** A feed of what happened, and an audit log of every `git` and `gh` command the app
+  or an agent ran.
+
+**Phone**
+
+- **The same interface on your phone** through [Tailscale](https://tailscale.com), with a phone
+  layout: a tab bar, full-screen conversations and dialogs as bottom sheets.
+- **Notifications** when an agent needs you, a task finishes or a command is blocked.
+- Off until you turn it on. The server listens on your computer only; other devices reach it
+  through your own Tailscale network.
+
+## Screenshots
+
+The screenshots show made-up projects.
+
+### Desktop
+
+**A session is a chat first.** One row of status above the conversation, and a message box that
+grows with what you type.
+
+![An open session: the conversation with an agent, tool calls folded into one line](docs/screenshots/session.png)
+
+**Read what the agent changed.** The diff of the session's branch, with comments on lines that go
+back to the agent.
+
+![The Changes tab: a diff of two files](docs/screenshots/changes.png)
+
+**Issues and pull requests across repositories.** Checks, review state and conflicts in the list;
+review with an agent or merge from the panel.
+
+![Issues & PRs: a list of pull requests and one open with its checks](docs/screenshots/pull-requests.png)
+
+**One inbox for every decision.** Tasks to approve, questions with their choices, permission prompts.
+
+![The Inbox: tasks to approve and a question from an agent](docs/screenshots/inbox.png)
+
+**The queue.** What needs approval, what is running, what is next, and what each task cost.
+
+![Tasks: the queue in groups, with one task's details](docs/screenshots/tasks.png)
+
+**Sessions side by side.** Answer one agent while you watch another.
+
+![Two sessions next to each other](docs/screenshots/side-by-side.png)
+
+**Timeline.** One lane per session, with what it was doing and where it waited for you.
+
+![The timeline of the last four hours](docs/screenshots/timeline.png)
+
+**Rules.** What your agents are told, by scope, with every version kept.
+
+![Rules: a repository rule with its version history](docs/screenshots/rules.png)
+
+### Phone
+
+<p align="center">
+  <img src="docs/screenshots/phone-sessions.png" width="32%" alt="Phone: the list of sessions" />
+  <img src="docs/screenshots/phone-chat.png" width="32%" alt="Phone: a conversation on the whole screen" />
+  <img src="docs/screenshots/phone-inbox.png" width="32%" alt="Phone: the Inbox" />
+</p>
+
+## Install
+
+Fleet Pilot runs on Windows 10 and 11.
+
+1. Install the tools it drives, and sign in to them:
+   - [Git](https://git-scm.com) and the [GitHub CLI](https://cli.github.com) (`gh auth login`)
+   - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude` on PATH)
+   - Optional: Codex (`codex`), and the Antigravity CLI (`agy`) for Gemini
+2. Download `Fleet Pilot Setup <version>.exe` from the [releases page](../../releases) and run it.
+   The installer is not code-signed, so Windows SmartScreen may warn on first run: choose
+   "More info", then "Run anyway".
+3. Add a repository, write a task, and approve it.
+
+For phone access, install Tailscale on the computer and the phone, then turn on **Phone access** in
+Settings.
+
+Your data (the SQLite database, session files and worktrees) lives in
+`%LOCALAPPDATA%\FleetPilot\Fleet Pilot\data`. The app was called Craft Pilot before 0.4: a data
+folder from then keeps being used where it is.
+
+## Build from source
+
+Needs Node.js 22.12 or newer.
 
 ```powershell
 npm install
-npm run dev
-```
-
-Data (SQLite database, session files, worktrees) lives in `%LOCALAPPDATA%\CraftPilot\Craft Pilot\data`,
-the same folder as 0.1, so existing tasks and rules carry over. Set `CRAFT_PILOT_DATA` to use a
-different folder.
-
-## Test and package
-
-```powershell
-npm test
+npm run dev        # the app, with hot reload
+npm test           # Vitest: core logic, integrations, the engine against fake CLIs
 npm run typecheck
-npm run dist
+npm run dist       # a Windows installer in dist/
 ```
 
-`npm run dist` writes a Windows installer to `dist/`.
+Set `FLEET_PILOT_DATA` to a scratch folder while developing, so your real queue does not start
+agents.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/CLAUDE_CODE_INTEGRATION.md](docs/CLAUDE_CODE_INTEGRATION.md),
-[docs/ROADMAP.md](docs/ROADMAP.md) and [AGENTS.md](AGENTS.md).
+Built with Electron, React, TypeScript, Tailwind CSS and daisyUI.
+
+## How your repositories stay safe
+
+- Agents work in isolated git worktrees on `cp/…` branches. Your own checkout is never modified.
+- Pushes to `main` or `master` are always denied. Force pushes and deleting remote branches ask
+  first, in the Inbox.
+- Whether agents may merge their own pull requests is a setting: allowed (the default), ask in the
+  Inbox, or never.
+- Merging, approving, commenting and closing from the app happen only after you confirm.
+- Every `git` and `gh` command the app or an agent runs is written to the audit log.
+- A worktree is never removed by force without your confirmation, so uncommitted work is kept.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md): how the app is put together.
+- [Roadmap](docs/ROADMAP.md): what is done and what is next.
+- Agent integrations: [Claude Code](docs/CLAUDE_CODE_INTEGRATION.md),
+  [Codex](docs/CODEX_INTEGRATION.md), [Gemini](docs/GEMINI_INTEGRATION.md).
+- [AGENTS.md](AGENTS.md): rules for coding agents that work on Fleet Pilot itself.
 
 ## License
 

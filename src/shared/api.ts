@@ -150,7 +150,7 @@ export interface RemoteStatus {
   port: number
   /** This computer's Tailscale address, when Tailscale is installed and signed in. */
   url: string | null
-  /** Tailscale forwards that address to Craft Pilot (set up by the app when phone access starts). */
+  /** Tailscale forwards that address to Fleet Pilot (set up by the app when phone access starts). */
   served: boolean
   /** Where to switch HTTPS on for the Tailscale network, when that is what stopped the setup. */
   enableUrl: string | null

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for AI coding agents (Claude Code, Codex, …) working on Craft Pilot itself.
+Guidance for AI coding agents (Claude Code, Codex, …) working on Fleet Pilot itself.
 
 ## Project
 
@@ -22,7 +22,7 @@ npm run build        # production bundles in out/
 npm run dist         # Windows installer in dist/
 ```
 
-Set `CRAFT_PILOT_DATA=<dir>` to run against a throwaway database and worktree folder.
+Set `FLEET_PILOT_DATA=<dir>` to run against a throwaway database and worktree folder.
 
 ## Boundaries
 

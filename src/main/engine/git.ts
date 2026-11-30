@@ -104,7 +104,7 @@ export function isProtected(branch: string, defaultBranch: string): boolean {
   return b === defaultBranch || b === 'main' || b === 'master'
 }
 
-export const prRef = (n: number) => `refs/craft-pilot/pr-${n}`
+export const prRef = (n: number) => `refs/fleet-pilot/pr-${n}`
 
 /** Brings the base for a task branch up to date and returns the ref to branch from. */
 export async function prepareBase(repo: string, defaultBranch: string, pr: number | null, log: GitRun[]): Promise<string> {
