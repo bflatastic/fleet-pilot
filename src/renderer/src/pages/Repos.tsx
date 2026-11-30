@@ -4,9 +4,10 @@ import { FolderGit2, FolderOpen, FolderPlus, GitBranch, Hammer, HardDrive, Impor
 
 import type { AppState } from '../../../shared/api'
 import type { Id, Repo } from '../../../shared/model'
-import { Badge, Banner, DetailHeader, Dot, EmptyState, KeyValues, PageHeader, Row, SESSION_TONE, Section, Spinner, SplitView } from '../components/ui'
+import { ActionButtons, Badge, Banner, DetailHeader, Dot, EmptyState, KeyValues, PageHeader, Row, SESSION_TONE, Section, Spinner, SplitView } from '../components/ui'
 import { ago, bytes } from '../lib/format'
-import { closeDetail, confirmFreeSpace, confirmThen, go, openDialog, openRule, openSession, openTask, send, ui, useUi } from '../lib/store'
+import { closeDetail, confirmFreeSpace, confirmThen, go, openDialog, openRule, openSession, openTask, send, ui, useUi, type Actions } from '../lib/store'
+import { REMOTE } from '../lib/web-api'
 import { isActive, isLive, WORKFLOW_PROJECT } from '../../../shared/model'
 
 const addRepo = (projectId: Id | null) => openDialog({ kind: 'addRepo', projectId })
@@ -95,12 +96,38 @@ export function ReposPage({ s }: { s: AppState }) {
   )
 }
 
+/** What can be done to a repository: the buttons of its detail and the lines of its right-click menu. */
+const repoActions = (r: Repo): Actions => [
+  {
+    label: 'Work on this project',
+    hint: "A task with the Project work workflow: Claude reads where the project stands and carries on. Say what to do, or leave the instructions empty to follow the project's own plan.",
+    icon: Hammer,
+    tone: 'primary',
+    run: () => openDialog({ kind: 'newTask', repoId: r.id, workflow: WORKFLOW_PROJECT, title: `Continue work on ${r.name}` }),
+  },
+  { label: 'New task here', icon: Plus, run: () => openDialog({ kind: 'newTask', repoId: r.id }) },
+  { label: 'New session', icon: SquareTerminal, run: () => openDialog({ kind: 'newSession', repoId: r.id }) },
+  { label: 'Refresh', icon: RefreshCw, run: () => send({ type: 'refreshRepo', id: r.id }) },
+  { label: 'Import rules', hint: 'Import CLAUDE.md, AGENTS.md, copilot instructions and CONTRIBUTING.md as versioned repository rules', icon: Import, run: () => send({ type: 'importRepoRules', repoId: r.id }) },
+  {
+    label: 'Remove',
+    icon: Trash2,
+    tone: 'danger',
+    run: () => confirmThen(`Remove ${r.name}?`, 'Craft Pilot forgets this repository and its rules. Nothing on disk is deleted: the checkout, worktrees and branches stay as they are.', 'Remove repository', true, [{ type: 'removeRepo', id: r.id }]),
+  },
+]
+
 function RepoRow({ s, r, selected }: { s: AppState; r: Repo; selected: boolean }) {
   const live = s.sessions.filter((x) => x.repoId === r.id && isLive(x.status)).length
   const info = s.repoInfo[r.id]
   const dirty = info?.status === 'ready' ? info.value.dirtyFiles : 0
   return (
-    <Row selected={selected} onClick={() => ui.set((u) => ({ selection: { ...u.selection, repo: r.id } }))}>
+    <Row
+      selected={selected}
+      onClick={() => ui.set((u) => ({ selection: { ...u.selection, repo: r.id } }))}
+      // Removing stands apart at the end; the folder opens on the computer, so not from a phone.
+      menu={() => [repoActions(r).slice(0, -1), [!REMOTE && { label: 'Open in Explorer', icon: FolderOpen, run: () => window.api.openPath(r.path) }], repoActions(r).slice(-1)]}
+    >
       <FolderGit2 size={17} className="shrink-0 text-primary" />
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium">{r.name}</div>
@@ -128,19 +155,7 @@ function RepoDetail({ s, r }: { s: AppState; r: Repo }) {
         <button className="desktop-only btn btn-ghost btn-xs btn-square" title="Open in Explorer" onClick={() => window.api.openPath(r.path)}><FolderOpen size={13} /></button>
       </DetailHeader>
       <div className="flex flex-wrap gap-2">
-        <button className="btn btn-sm btn-primary" title="A task with the Project work workflow: Claude reads where the project stands and carries on. Say what to do, or leave the instructions empty to follow the project's own plan." onClick={() => openDialog({ kind: 'newTask', repoId: r.id, workflow: WORKFLOW_PROJECT, title: `Continue work on ${r.name}` })}><Hammer size={14} /> Work on this project</button>
-        <button className="btn btn-sm" onClick={() => openDialog({ kind: 'newTask', repoId: r.id })}><Plus size={14} /> New task here</button>
-        <button className="btn btn-sm" onClick={() => openDialog({ kind: 'newSession', repoId: r.id })}><SquareTerminal size={14} /> New session</button>
-        <button className="btn btn-sm" onClick={() => send({ type: 'refreshRepo', id: r.id })}><RefreshCw size={14} /> Refresh</button>
-        <button className="btn btn-sm" title="Import CLAUDE.md, AGENTS.md, copilot instructions and CONTRIBUTING.md as versioned repository rules" onClick={() => send({ type: 'importRepoRules', repoId: r.id })}>
-          <Import size={14} /> Import rules
-        </button>
-        <button
-          className="btn btn-sm btn-ghost text-error"
-          onClick={() => confirmThen(`Remove ${r.name}?`, 'Craft Pilot forgets this repository and its rules. Nothing on disk is deleted: the checkout, worktrees and branches stay as they are.', 'Remove repository', true, [{ type: 'removeRepo', id: r.id }])}
-        >
-          <Trash2 size={14} /> Remove
-        </button>
+        <ActionButtons items={repoActions(r)} />
       </div>
 
       <Section label="Details">

@@ -61,7 +61,16 @@ A pull request's diff (`Engine.prDiff`, from `gh pr diff`) is shown with the sam
 **Finding things.** Sessions can be pinned to the top of the list or archived out of it
 (`sessions.pinned`, `sessions.archived`); a new message brings an archived one back.  The command palette also searches what was said in any conversation
 (`Engine.search`, a `LIKE` over the developer's and the agents' messages) and opens the session at
-that message.
+that message. A session that is not running can also be deleted (`deleteSession`): its
+conversation, timeline, questions and waiting messages go; its folder, its branch and the agent's
+own record stay on disk.
+
+**Right-click menus.** What can be done to a row is one list of `Action`s (`lib/store.ts`), built
+by a function per kind (`sessionMenu`, `taskMenu`, `githubMenu`, `repoActions`). The detail panel
+shows the list as buttons (`ActionButtons`) and a right click on the row shows it as a menu
+(`Row`'s `menu`, drawn once by `ContextMenu.tsx`), so the two cannot drift apart. A long press
+opens it on Android. On text, the desktop window shows the native cut, copy and paste menu
+(`context-menu` in `main/index.ts`).
 
 **Disk space.** Agents' builds fill the worktree drive. The engine measures it once a minute
 (`AppState.disk`) and the UI warns below 10 GB. `Engine.freeSpace` deletes build output from the

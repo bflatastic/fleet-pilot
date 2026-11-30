@@ -8,9 +8,17 @@ import type { AppState } from '../../../shared/api'
 import type { Id, Rule } from '../../../shared/model'
 import { applicableRules, compose, templateVars, VARIABLES } from '../../../shared/rules'
 import { RepoSelect, WorkflowSelect } from '../components/Dialogs'
-import { BackButton, Badge, Code, EmptyState, Kbd, PageHeader, Row, Section, Spinner, Toggle } from '../components/ui'
+import { ActionButtons, BackButton, Badge, Code, EmptyState, Kbd, PageHeader, Row, Section, Spinner, Toggle } from '../components/ui'
 import { ago, dateTime } from '../lib/format'
-import { confirmThen, openDialog, send, toast, ui, useUi } from '../lib/store'
+import { confirmThen, openDialog, send, toast, ui, useUi, type Action } from '../lib/store'
+
+/** Deleting a rule: the button in its editor and the line in its right-click menu. */
+const deleteRule = (rule: Rule): Action => ({
+  label: 'Delete',
+  icon: Trash2,
+  tone: 'danger',
+  run: () => confirmThen(`Delete “${rule.name}”?`, 'The rule and its version history are deleted. Past sessions keep the text they were started with.', 'Delete rule', true, [{ type: 'deleteRule', id: rule.id }]),
+})
 
 export function RulesPage({ s }: { s: AppState }) {
   const selected = useUi((u) => u.selection.rule)
@@ -35,7 +43,7 @@ export function RulesPage({ s }: { s: AppState }) {
         </button>
       </div>
       {list.map((r) => (
-        <Row key={r.id} selected={selected === r.id && !preview} onClick={() => pick(r.id)} className="py-1.5">
+        <Row key={r.id} selected={selected === r.id && !preview} onClick={() => pick(r.id)} className="py-1.5" menu={() => [[deleteRule(r)]]}>
           <span className={`min-w-0 flex-1 truncate text-sm ${!r.enabled || !r.body.trim() ? 'faint' : ''}`}>{r.name}</span>
           <span className="faint shrink-0 font-mono text-[11px]">{!r.enabled ? 'off' : !r.body.trim() ? 'empty' : `v${r.version}`}</span>
         </Row>
@@ -150,12 +158,7 @@ function Editor({ s, rule, onDirty }: { s: AppState; rule: Rule; onDirty: (d: bo
           >
             <Import size={13} /> Import file…
           </button>
-          <button
-            className="btn btn-ghost btn-xs text-error"
-            onClick={() => confirmThen(`Delete “${rule.name}”?`, 'The rule and its version history are deleted. Past sessions keep the text they were started with.', 'Delete rule', true, [{ type: 'deleteRule', id: rule.id }])}
-          >
-            <Trash2 size={13} /> Delete
-          </button>
+          <ActionButtons small items={[deleteRule(rule)]} />
           <label className="flex cursor-pointer items-center gap-2 text-xs">
             Enabled <Toggle checked={enabled} onChange={setEnabled} />
           </label>

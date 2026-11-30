@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AppState } from '../../shared/api'
 import { activeAccount, interrupts, isLive } from '../../shared/model'
 import { CommandPalette } from './components/CommandPalette'
+import { ContextMenu } from './components/ContextMenu'
 import { Dialogs } from './components/Dialogs'
 import { Toasts } from './components/Toasts'
 import { UsageMeter } from './components/Usage'
@@ -278,6 +279,7 @@ export function App() {
       <TabBar s={s} />
       <CommandPalette s={s} />
       <Dialogs s={s} />
+      <ContextMenu />
       <Toasts className="fixed top-11 right-3 left-3 md:hidden" />
     </div>
   )

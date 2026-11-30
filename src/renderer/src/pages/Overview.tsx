@@ -5,8 +5,10 @@ import { LOW_DISK_BYTES } from '../../../shared/api'
 import { summarizeChecks } from '../../../shared/github'
 import { activeAccount, AGENT_LABEL, isLive, questionSummary } from '../../../shared/model'
 import { ActivityRow } from './Activity'
-import { CheckIcon } from './Github'
+import { CheckIcon, githubMenu } from './Github'
 import { decisionCount } from './Inbox'
+import { sessionMenu } from './Sessions'
+import { taskMenu } from './Tasks'
 import { limitBanner, UsageCard } from '../components/Usage'
 import { Badge, Banner, Card, Dot, EmptyState, PageHeader, Row, SESSION_TONE, Sparkline, Spinner, Stat } from '../components/ui'
 import { ago, bytes, duration, money, spend, startOfToday } from '../lib/format'
@@ -105,7 +107,7 @@ export function OverviewPage({ s }: { s: AppState }) {
                     const stalled = s.stalled.includes(sess.id)
                     const res = s.resources.perSession[sess.id]
                     return (
-                      <Row key={sess.id} onClick={() => openSession(sess.id)}>
+                      <Row key={sess.id} onClick={() => openSession(sess.id)} menu={() => sessionMenu(s, sess)}>
                         <Dot tone={stalled ? 'warning' : SESSION_TONE[sess.status]} pulse={sess.status === 'working' && !stalled} />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-sm font-medium">{sess.title}</div>
@@ -132,7 +134,7 @@ export function OverviewPage({ s }: { s: AppState }) {
                 {(decisions > 0 || failed.length > 0) && (
                   <Card list title="Needs your attention">
                     {drafts.slice(0, 5).map((t) => (
-                      <Row key={t.id} onClick={() => go('inbox')}>
+                      <Row key={t.id} onClick={() => go('inbox')} menu={() => taskMenu(s, t)}>
                         <ListTodo size={15} className="shrink-0 text-info" />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-sm">
@@ -154,7 +156,7 @@ export function OverviewPage({ s }: { s: AppState }) {
                       </Row>
                     ))}
                     {failed.slice(0, 5).map((t) => (
-                      <Row key={t.id} onClick={() => openTask(t.id)}>
+                      <Row key={t.id} onClick={() => openTask(t.id)} menu={() => taskMenu(s, t)}>
                         <CircleX size={15} className="shrink-0 text-error" />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-sm">
@@ -195,7 +197,7 @@ export function OverviewPage({ s }: { s: AppState }) {
                     .sort((a, b) => b.pr.updatedAt.localeCompare(a.pr.updatedAt))
                     .slice(0, 6)
                     .map(({ rid, pr }) => (
-                      <Row key={`${rid}-${pr.number}`} onClick={() => openGithub(rid, pr.number, true)}>
+                      <Row key={`${rid}-${pr.number}`} onClick={() => openGithub(rid, pr.number, true)} menu={() => githubMenu(s, rid, pr, true)}>
                         <CheckIcon sum={summarizeChecks(pr.statusCheckRollup)} />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-sm">{pr.title}</div>

@@ -1,6 +1,6 @@
 // Electron main process: window, IPC bridge to the engine, native dialogs and notifications.
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, Notification, protocol, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, Notification, protocol, safeStorage, shell, type MenuItemConstructorOptions } from 'electron'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -88,6 +88,17 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
+  })
+  // A right click on text offers what it does everywhere: cut, copy and paste in a box, copy for
+  // selected text or a link. Rows bring their own menu (ContextMenu.tsx) and never get here.
+  win.webContents.on('context-menu', (_e, p) => {
+    const items: MenuItemConstructorOptions[] = p.isEditable
+      ? [{ role: 'cut', enabled: p.editFlags.canCut }, { role: 'copy', enabled: p.editFlags.canCopy }, { role: 'paste', enabled: p.editFlags.canPaste }, { type: 'separator' }, { role: 'selectAll' }]
+      : p.selectionText.trim()
+        ? [{ role: 'copy' }]
+        : []
+    if (/^https?:/.test(p.linkURL)) items.push({ label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) })
+    if (items.length) Menu.buildFromTemplate(items).popup()
   })
   win.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith('http://localhost') && !url.startsWith('file://')) e.preventDefault()

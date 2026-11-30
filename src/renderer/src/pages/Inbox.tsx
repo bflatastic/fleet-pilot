@@ -12,6 +12,7 @@ import { Markdown } from '../components/Markdown'
 import { Badge, Card, Chip, Code, EmptyState, PageHeader, Row, SearchInput } from '../components/ui'
 import { ago } from '../lib/format'
 import { openSession, openTask, send } from '../lib/store'
+import { taskMenu } from './Tasks'
 
 export const QUESTION_ICON: Record<QuestionKind, LucideIcon> = { question: CircleHelp, permission: ShieldCheck, plan: FileText, blocked: ShieldAlert }
 
@@ -68,7 +69,7 @@ export function InboxPage({ s }: { s: AppState }) {
                     }
                   >
                     {drafts.map((t) => (
-                      <Row key={t.id} onClick={() => openTask(t.id)}>
+                      <Row key={t.id} onClick={() => openTask(t.id)} menu={() => taskMenu(s, t)}>
                         <ListTodo size={15} className="shrink-0 text-info" aria-hidden />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-sm font-medium">

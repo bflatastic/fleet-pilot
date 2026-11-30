@@ -523,6 +523,43 @@ describe('session list', () => {
     expect(e.state.sessions[0].archived).toBe(false)
     e.command({ type: 'archiveSession', id: 'gone', on: true })
   })
+
+  it('deletes a stopped session with its conversation for good, and refuses one that is running', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-data-'))
+    const e = engine(dir)
+    e.command({ type: 'updateSettings', settings: { claudePath: FAKE, notifications: false, githubRefreshMinutes: 0 } })
+    e.start()
+    e.command({ type: 'startSession', repoId: null, title: 'Done with', prompt: 'plain work', workflow: null, useWorktree: false })
+    await waitFor(e, 'the first to end', (s) => s.sessions[0]?.status === 'ended')
+    const id = e.state.sessions[0].id
+    expect(e.transcript(id).length).toBeGreaterThan(0)
+    expect(e.state.segments.some((g) => g.sessionId === id)).toBe(true)
+    e.command({ type: 'repeatMessage', session: id, text: 'again', everyMinutes: 60 })
+
+    e.command({ type: 'startSession', repoId: null, title: 'Still busy', prompt: 'HANG', workflow: null, useWorktree: false })
+    await waitFor(e, 'the second to work', (s) => s.sessions[0]?.status === 'working')
+    const busy = e.state.sessions[0].id
+    e.command({ type: 'deleteSession', id: busy })
+    expect(e.state.activity[0].message).toBe('Stop a session before deleting it')
+
+    e.command({ type: 'deleteSession', id })
+    e.command({ type: 'deleteSession', id: 'gone' })
+    expect(e.state.sessions.map((x) => x.id)).toEqual([busy])
+    expect(e.transcript(id)).toEqual([])
+    expect(e.state.segments.some((g) => g.sessionId === id)).toBe(false)
+    expect(e.state.repeated).toEqual({})
+
+    // Stopped, the other one can go too; neither comes back with the next start.
+    e.command({ type: 'stopSession', id: busy })
+    await waitFor(e, 'the second to stop', (s) => s.sessions[0]?.status === 'stopped')
+    e.command({ type: 'deleteSession', id: busy })
+    e.stop()
+    engines.splice(0)
+    const again = engine(dir)
+    expect(again.state.sessions).toEqual([])
+    expect(again.transcript(id)).toEqual([])
+    expect(again.state.repeated).toEqual({})
+  })
 })
 
 describe('disk space', () => {

@@ -270,7 +270,7 @@ export type Command =
   | { type: 'repeatMessage'; session: string; text: string; everyMinutes: number }
   | { type: 'removeRepeated'; session: string; id: number }
   | { type: 'renameSession'; id: string; title: string }
-  | { type: 'stopSession'; id: string }
+  | { type: 'stopSession' | 'deleteSession'; id: string }
   /** Start a session of another agent in this session's folder, told what was said so far. A task goes with it. */
   | { type: 'handOff'; session: string; agent: AgentKind }
   /** Keep a session at the top of the list, or put it out of the list. */
