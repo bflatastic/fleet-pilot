@@ -41,7 +41,7 @@ function items(s: AppState): Item[] {
   ]
   PAGES.forEach((p, i) => out.push({ icon: PAGE_META[p].icon, title: `Go to ${PAGE_META[p].label}`, hint: `Ctrl ${i + 1}`, kind: 'Page', run: () => go(p) }))
   for (const t of s.tasks.slice(-200).reverse()) out.push({ icon: ListTodo, title: `#${t.id} ${t.title}`, hint: TASK_STATUS_LABEL[t.status], kind: 'Task', run: () => openTask(t.id) })
-  for (const x of s.sessions.slice(0, 60)) out.push({ icon: SquareTerminal, title: x.title, hint: SESSION_STATUS_LABEL[x.status], kind: 'Session', run: () => openSession(x.id) })
+  for (const x of s.sessions.filter((x) => !x.archived).slice(0, 60)) out.push({ icon: SquareTerminal, title: x.title, hint: SESSION_STATUS_LABEL[x.status], kind: 'Session', run: () => openSession(x.id) })
   for (const r of s.repos) out.push({ icon: FolderGit2, title: r.name, hint: r.github ?? '', kind: 'Repository', run: () => openRepo(r.id) })
   for (const [rid, g] of Object.entries(s.github)) {
     const repo = s.repos.find((r) => r.id === Number(rid))?.name ?? ''

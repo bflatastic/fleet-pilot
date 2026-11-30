@@ -1,7 +1,8 @@
 // Pure logic: queue ordering, dependencies, duplicates, transitions, rule composition, prompts.
 // No I/O here, so everything is unit-tested in tests/core.test.ts.
 
-import type { Id, Repo, Task, TaskSource, TaskStatus } from '../../shared/model'
+import { withoutImages } from '../../shared/attachments'
+import type { Id, Repo, Task, TaskSource, TaskStatus, TranscriptEntry } from '../../shared/model'
 import { isTerminal } from '../../shared/model'
 
 export const now = () => Date.now()
@@ -142,4 +143,36 @@ export function isGitCommand(cmd: string): boolean {
     .split(/[&;|\n]/)
     .map((p) => p.trim())
     .some((p) => p.startsWith('git ') || p.startsWith('gh ') || p === 'git')
+}
+
+/** How much of a conversation goes along when another agent takes the work over, in all and per message. */
+const HANDOFF_BUDGET = 16_000
+const HANDOFF_EACH = 3_000
+
+/**
+ * What an agent that takes over a session is told: the first request in full, then as much of the
+ * latest exchange as fits. Tool calls and images are left out: the folder holds the work itself.
+ */
+export function handoffMessage(entries: Pick<TranscriptEntry, 'kind' | 'text'>[], from: string): string {
+  const said = entries
+    .filter((e) => e.kind === 'user' || e.kind === 'assistant')
+    .map((e) => ({ who: e.kind === 'user' ? 'Developer' : from, text: truncate(withoutImages(e.text).trim(), HANDOFF_EACH) }))
+    .filter((m) => m.text)
+  const [first, ...rest] = said
+  const recent: typeof said = []
+  let room = HANDOFF_BUDGET - (first?.text.length ?? 0)
+  for (const m of rest.reverse()) {
+    if (m.text.length > room) break
+    room -= m.text.length
+    recent.unshift(m)
+  }
+  const skipped = rest.length - recent.length
+  const quote = (m: (typeof said)[number]) => `**${m.who}:**\n${m.text}`
+  return [
+    `You are taking over this work from ${from}, another coding agent, in the same folder. This is what was said so far.`,
+    ...(first ? [quote(first)] : []),
+    ...(skipped ? [`(${skipped === 1 ? 'One message is' : `${skipped} messages are`} left out here.)`] : []),
+    ...recent.map(quote),
+    'Carry on from here. Look at the state of the folder first (`git status`, `git log`): the work done so far is there.',
+  ].join('\n\n')
 }

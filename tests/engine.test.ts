@@ -464,6 +464,67 @@ describe('attached images', () => {
   })
 })
 
+describe('repeating messages', () => {
+  it('sends a message to a session again when it is due, and stops when told', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-data-'))
+    const e = engine(dir)
+    e.command({ type: 'updateSettings', settings: { claudePath: FAKE, notifications: false, githubRefreshMinutes: 0 } })
+    e.start()
+    e.command({ type: 'startSession', repoId: null, title: 'Watch', prompt: 'first look', workflow: null, useWorktree: false })
+    await waitFor(e, 'first turn', (s) => s.sessions[0]?.status === 'ended')
+    const id = e.state.sessions[0].id
+    const said = (text: string) => e.transcript(id).filter((x) => x.kind === 'user' && x.text === text).length
+
+    e.command({ type: 'repeatMessage', session: id, text: 'check the pull requests', everyMinutes: 120 })
+    const [made] = e.state.repeated[id]
+    expect(made).toMatchObject({ text: 'check the pull requests', everyMinutes: 120 })
+    expect(made.next - Date.now()).toBeGreaterThan(119 * 60_000)
+    // Not sent before it is due.
+    await new Promise((r) => setTimeout(r, 1200))
+    expect(said('check the pull requests')).toBe(0)
+    // Due: it is sent on the next tick, and counted from then for the time after.
+    made.next = Date.now() - 1
+    await waitFor(e, 'the repeat', () => said('check the pull requests') === 1)
+    expect(e.state.repeated[id][0].next - Date.now()).toBeGreaterThan(119 * 60_000)
+    await waitFor(e, 'its turn', (s) => s.sessions[0].status === 'ended')
+
+    // What is asked for outside the limits is not taken, and it is kept across a restart.
+    e.command({ type: 'repeatMessage', session: id, text: 'too often', everyMinutes: 1 })
+    e.command({ type: 'repeatMessage', session: id, text: '  ', everyMinutes: 60 })
+    e.command({ type: 'repeatMessage', session: 'gone', text: 'nobody', everyMinutes: 60 })
+    expect(e.state.repeated[id]).toHaveLength(1)
+    e.stop()
+    engines.splice(0)
+    const again = engine(dir)
+    expect(again.state.repeated[id]).toMatchObject([{ text: 'check the pull requests', everyMinutes: 120 }])
+    again.command({ type: 'removeRepeated', session: id, id: again.state.repeated[id][0].id })
+    expect(again.state.repeated).toEqual({})
+
+    again.command({ type: 'renameSession', id, title: '  PR watch  ' })
+    again.command({ type: 'renameSession', id, title: '   ' })
+    expect(again.state.sessions[0].title).toBe('PR watch')
+  })
+})
+
+describe('session list', () => {
+  it('pins and archives a session, and a new message brings an archived one back', async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Old work', 'plain work') })
+    await waitFor(e, 'completion', (s) => status(s, 'Old work') === 'completed')
+    const id = e.state.sessions[0].id
+    expect(e.state.sessions[0]).toMatchObject({ pinned: false, archived: false })
+    e.command({ type: 'pinSession', id, on: true })
+    expect(e.state.sessions[0].pinned).toBe(true)
+    // Archived is done with: it does not stay pinned.
+    e.command({ type: 'archiveSession', id, on: true })
+    expect(e.state.sessions[0]).toMatchObject({ pinned: false, archived: true })
+    e.command({ type: 'sendMessage', session: id, text: 'one more thing' })
+    await waitFor(e, 'its answer', () => e.transcript(id).some((x) => x.text === 'Working on: one more thing'))
+    expect(e.state.sessions[0].archived).toBe(false)
+    e.command({ type: 'archiveSession', id: 'gone', on: true })
+  })
+})
+
 describe('disk space', () => {
   it('deletes only ignored build folders, and only where no agent is working', async () => {
     const { e, repoId } = await setup({ requireApproval: false })
@@ -618,6 +679,31 @@ describe('engine with Codex', () => {
     await waitFor(e, 'completion', (s) => status(s, 'Optional') === 'completed')
     expect(e.state.questions[0]).toMatchObject({ kind: 'question', status: 'expired' })
     expect(e.state.sessions[0].status).toBe('ended')
+  })
+
+  it('hands a session over from Claude to Codex, in the same folder and with what was said', async () => {
+    const { e, repoId, log } = await codex({ agent: 'claude' })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Half done', 'Add the export button') })
+    await waitFor(e, 'completion', (s) => status(s, 'Half done') === 'completed')
+    const old = e.state.sessions[0]
+    expect(old.agent).toBe('claude')
+    e.command({ type: 'handOff', session: old.id, agent: 'codex' })
+    await waitFor(e, 'the new session', (s) => s.sessions.length === 2 && s.sessions[0].status === 'ended')
+    const next = e.state.sessions[0]
+    expect(next).toMatchObject({ agent: 'codex', cwd: old.cwd, taskId: old.taskId, title: old.title })
+    expect(next.id).not.toBe(old.id)
+    // The task goes with the work; the old session stays as it was.
+    expect(e.state.tasks[0]).toMatchObject({ agent: 'codex', sessionId: next.id })
+    expect(e.state.sessions[1]).toMatchObject({ id: old.id, agent: 'claude', status: 'ended' })
+    const told = received(log).find((m) => m.method === 'turn/start')!.params!.input[0].text as string
+    expect(told).toMatch(/^You are taking over this work from Claude, another coding agent, in the same folder\./)
+    expect(told).toContain('**Developer:**\n# Task: Half done')
+    expect(told).toContain('Add the export button')
+    expect(told).toContain('**Claude:**\nWorking on: # Task: Half done')
+    expect(e.state.activity.some((a) => a.message === '#1 Half done handed over from Claude to Codex')).toBe(true)
+    // Not to the agent it already is, and not while it runs.
+    e.command({ type: 'handOff', session: next.id, agent: 'codex' })
+    expect(e.state.sessions).toHaveLength(2)
   })
 
   it('hands Codex an attached image as a local file', async () => {

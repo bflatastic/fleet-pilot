@@ -443,6 +443,8 @@ describe('store', () => {
     raw.exec("DELETE FROM rules WHERE workflow IN ('project-work', 'new-app'); DELETE FROM workflows WHERE key = 'new-app'; UPDATE workflows SET name = 'My project flow' WHERE key = 'project-work'; PRAGMA user_version = 1")
     // It also predates the choice of agent: every session in it was Claude's.
     raw.exec("ALTER TABLE tasks DROP COLUMN agent; ALTER TABLE sessions DROP COLUMN agent; ALTER TABLE sessions DROP COLUMN thread")
+    // And pinning and archiving sessions.
+    raw.exec("ALTER TABLE sessions DROP COLUMN pinned; ALTER TABLE sessions DROP COLUMN archived")
     raw.exec("INSERT INTO sessions(id, title, cwd, model, status, started_at, last_activity) VALUES ('old', 't', '.', 'm', 'ended', 1, 1)")
     raw.prepare("INSERT INTO rules(scope, workflow, name, enabled, position, version, body, updated_at) VALUES ('workflow', 'project-work', 'Mine', 1, 500, 1, 'my own way', 0)").run()
     raw.close()
@@ -450,7 +452,7 @@ describe('store', () => {
     expect(s.workflows().find((w) => w.key === 'project-work')!.name).toBe('My project flow')
     expect(s.rules().filter((r) => r.workflow === 'project-work').map((r) => r.body)).toEqual(['my own way'])
     expect(s.rules().filter((r) => r.workflow === 'new-app').map((r) => r.body.slice(0, 31))).toEqual(['- This repository is new and ne'])
-    expect(s.sessions(10)).toMatchObject([{ id: 'old', agent: 'claude', thread: null }])
+    expect(s.sessions(10)).toMatchObject([{ id: 'old', agent: 'claude', thread: null, pinned: false, archived: false }])
     s.close()
     // Opening it again adds nothing more.
     const again = new Store(file)
@@ -468,10 +470,10 @@ describe('store', () => {
     const s = new Store()
     s.upsertSession({
       id: 'abc', taskId: null, repoId: null, title: 't', cwd: '.', model: '', status: 'working', startedAt: 1, endedAt: null, lastActivity: 1,
-      costUsd: 0.5, inputTokens: 1, outputTokens: 2, turns: 1, instructions: '', rulesUsed: [{ ruleId: 1, version: 3, name: 'x' }], pid: 42, error: null, agent: 'codex', thread: 'thr_1',
+      costUsd: 0.5, inputTokens: 1, outputTokens: 2, turns: 1, instructions: '', rulesUsed: [{ ruleId: 1, version: 3, name: 'x' }], pid: 42, error: null, agent: 'codex', thread: 'thr_1', pinned: true, archived: false,
     })
     expect(s.recoverAfterRestart()).toEqual([{ id: 'abc', taskId: null }])
-    expect(s.sessions(10)[0]).toMatchObject({ status: 'stopped', rulesUsed: [{ version: 3 }], agent: 'codex', thread: 'thr_1' })
+    expect(s.sessions(10)[0]).toMatchObject({ status: 'stopped', rulesUsed: [{ version: 3 }], agent: 'codex', thread: 'thr_1', pinned: true, archived: false })
     expect(s.settings().mergePolicy).toBe('allow')
     // Databases from the Rust app: snake_case settings and rule refs.
     s.saveSettings({ max_concurrent: 3, theme: 'light', bogus: 1 } as never)

@@ -16,6 +16,7 @@ import {
   slugify,
   taskMessage,
   templateVars,
+  handoffMessage,
   truncate,
   VARIABLES,
   wouldCycle,
@@ -32,6 +33,21 @@ function task(id: number, status: TaskStatus, priority = 1, position = id * 10):
 }
 
 describe('text helpers', () => {
+  it('tells an agent that takes over what was said: the first request, then the latest that fits', () => {
+    const say = (kind: 'user' | 'assistant' | 'tool_use', text: string) => ({ kind, text })
+    const short = handoffMessage([say('user', 'Fix the login\n\n![image](attachment:' + 'ab'.repeat(16) + '.png)'), say('tool_use', 'Bash: npm test'), say('assistant', 'Done, tests pass.')], 'Claude')
+    expect(short).toBe(
+      'You are taking over this work from Claude, another coding agent, in the same folder. This is what was said so far.\n\n**Developer:**\nFix the login\n\n**Claude:**\nDone, tests pass.\n\nCarry on from here. Look at the state of the folder first (`git status`, `git log`): the work done so far is there.',
+    )
+    // A long conversation keeps its first request and its end; the middle is counted, not quoted.
+    const long = handoffMessage([say('user', 'The first request'), ...Array.from({ length: 12 }, (_, i) => say(i % 2 ? 'user' : 'assistant', `message ${i} ${'x'.repeat(2500)}`))], 'Codex')
+    expect(long).toContain('**Developer:**\nThe first request')
+    expect(long).toContain('message 11 ')
+    expect(long).not.toContain('message 0 ')
+    expect(long).toMatch(/\(\d+ messages are left out here\.\)/)
+    expect(long.length).toBeLessThan(17_000)
+    expect(handoffMessage([], 'Claude')).toMatch(/^You are taking over[^]*Carry on from here/)
+  })
   it('slugifies', () => {
     expect(slugify('Fix login crash!', 40)).toBe('fix-login-crash')
     expect(slugify('  ##  ', 40)).toBe('task')

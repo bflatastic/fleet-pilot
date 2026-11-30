@@ -248,17 +248,19 @@ function NewSession({ s, repoId }: { s: AppState; repoId?: Id | null }) {
   )
 }
 
-function TextDialog({ title, label, placeholder, confirm, onSubmit, rows = 0, required = true, children }: {
+/** `initial`: what the box starts with, for a name that is being changed. */
+function TextDialog({ title, label, placeholder, confirm, onSubmit, rows = 0, required = true, initial = '', children }: {
   title: string
   label: string
   placeholder?: string
+  initial?: string
   confirm: string
   onSubmit: (v: string) => void
   rows?: number
   required?: boolean
   children?: ReactNode
 }) {
-  const [v, setV] = useState('')
+  const [v, setV] = useState(initial)
   const ok = !required || v.trim().length > 0
   const submit = () => {
     if (!ok) return
@@ -604,6 +606,8 @@ export function Dialogs({ s }: { s: AppState }) {
       return <AddRepo s={s} projectId={d.projectId} source={d.source} />
     case 'newProject':
       return <TextDialog title="New project" label="Name" placeholder="e.g. Website" confirm="Create" onSubmit={(name) => send({ type: 'addProject', name })} />
+    case 'renameSession':
+      return <TextDialog title="Rename session" label="Name" initial={d.title} confirm="Rename" onSubmit={(title) => send({ type: 'renameSession', id: d.id, title })} />
     case 'newWorkflow':
       return <TextDialog title="New workflow" label="Name" placeholder="e.g. Release prep" confirm="Create" onSubmit={(name) => send({ type: 'addWorkflow', name, description: '' })} />
     case 'newRule': {

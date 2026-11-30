@@ -148,6 +148,10 @@ export interface Session {
   rulesUsed: RuleRef[]
   pid: number | null
   error: string | null
+  /** Kept at the top of the list. */
+  pinned: boolean
+  /** Out of the list until looked for; a new message brings it back. */
+  archived: boolean
 }
 
 export interface Segment {

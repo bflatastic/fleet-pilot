@@ -139,6 +139,8 @@ export interface AppState {
   stalled: string[]
   /** Messages waiting for a busy session, per session id, oldest first. Kept across restarts. */
   queued: Record<string, QueuedMessage[]>
+  /** Messages that repeat, per session id. Kept across restarts. */
+  repeated: Record<string, RepeatedMessage[]>
   githubWrites: string[]
 }
 
@@ -206,6 +208,18 @@ export interface QueuedMessage {
   at: Millis
 }
 
+/** A message sent to a session again and again: a recurring check, say. */
+export interface RepeatedMessage {
+  id: number
+  text: string
+  everyMinutes: number
+  /** When it is due next. It is sent then, or as soon after as the session is free. */
+  next: Millis
+}
+
+/** How often a message may repeat: from every five minutes to once a week. */
+export const REPEAT_MINUTES = { min: 5, max: 7 * 24 * 60 }
+
 export const prKey = (repoId: Id, number: number) => `${repoId}:${number}`
 
 export interface NewTask {
@@ -252,7 +266,15 @@ export type Command =
   /** Deliver a queued message immediately; Claude folds it into the running turn. */
   | { type: 'sendQueuedNow'; session: string; id: number }
   | { type: 'removeQueued'; session: string; id: number }
+  /** From now on send `text` to the session every so often (the first time one interval from now). */
+  | { type: 'repeatMessage'; session: string; text: string; everyMinutes: number }
+  | { type: 'removeRepeated'; session: string; id: number }
+  | { type: 'renameSession'; id: string; title: string }
   | { type: 'stopSession'; id: string }
+  /** Start a session of another agent in this session's folder, told what was said so far. A task goes with it. */
+  | { type: 'handOff'; session: string; agent: AgentKind }
+  /** Keep a session at the top of the list, or put it out of the list. */
+  | { type: 'pinSession' | 'archiveSession'; id: string; on: boolean }
   | { type: 'answer'; questionId: Id; answer: Answer }
   | { type: 'addRule'; scope: RuleScope; repoId: Id | null; workflow: string | null; name: string; body: string }
   | { type: 'saveRule'; id: Id; name: string; enabled: boolean; body: string; note: string }
@@ -288,6 +310,8 @@ export interface Api {
   search(query: string): Promise<SearchHit[]>
   /** What a session changed in its folder. Rejects when the folder is gone or is not a git repository. */
   changes(session: string, scope: ChangeScope): Promise<Changes>
+  /** What a pull request changes, read from GitHub. */
+  prDiff(repoId: Id, number: number): Promise<Changes>
   /** A shell in a session's folder (see src/main/engine/terminal.ts). It keeps running when the page closes. */
   terminal: {
     /** Starts the session's terminal in that place, or joins the one already running. */

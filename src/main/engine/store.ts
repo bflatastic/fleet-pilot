@@ -30,7 +30,7 @@ import type {
   TranscriptEntry,
   Workflow,
 } from '../../shared/model'
-import type { QueuedMessage } from '../../shared/api'
+import type { QueuedMessage, RepeatedMessage } from '../../shared/api'
 import { DEFAULT_SETTINGS, WORKFLOW_NEW_APP, WORKFLOW_PROJECT } from '../../shared/model'
 import { now } from './core'
 
@@ -137,7 +137,7 @@ const GIT_SAFETY = `- Never commit directly to \`main\` (or \`master\`). You are
 const TASK_COLS =
   'id, title, description, repo_id, workflow, source, source_number, source_url, priority, position, status, assigned_session, session_id, branch, worktree, attempts, error, result, created_at, updated_at, started_at, finished_at, agent'
 const SESSION_COLS =
-  'id, task_id, repo_id, title, cwd, model, status, started_at, ended_at, last_activity, cost_usd, input_tokens, output_tokens, turns, instructions, rules_used, pid, error, agent, thread'
+  'id, task_id, repo_id, title, cwd, model, status, started_at, ended_at, last_activity, cost_usd, input_tokens, output_tokens, turns, instructions, rules_used, pid, error, agent, thread, pinned, archived'
 const marks = (cols: string) => cols.split(', ').map(() => '?').join(', ')
 const QUESTION_COLS =
   'id, session_id, task_id, repo_id, kind, tool_name, request_id, input, context, created_at, status, answer, resolved_at'
@@ -199,6 +199,8 @@ const sessionRow = (r: Row): Session => ({
   })),
   pid: n(r.pid),
   error: s(r.error),
+  pinned: Number(r.pinned) === 1,
+  archived: Number(r.archived) === 1,
   agent: r.agent as AgentKind,
   thread: s(r.thread),
 })
@@ -335,6 +337,13 @@ export class Store {
           PRAGMA user_version = 3`)
       })
     }
+    if (version < 4) {
+      this.tx(() => {
+        this.db.exec(`ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+          PRAGMA user_version = 4`)
+      })
+    }
   }
 
   // ----- projects & repos -----------------------------------------------------------
@@ -422,9 +431,10 @@ export class Store {
        cwd = excluded.cwd, model = excluded.model, status = excluded.status, ended_at = excluded.ended_at,
        last_activity = excluded.last_activity, cost_usd = excluded.cost_usd, input_tokens = excluded.input_tokens,
        output_tokens = excluded.output_tokens, turns = excluded.turns, instructions = excluded.instructions,
-       rules_used = excluded.rules_used, pid = excluded.pid, error = excluded.error, thread = excluded.thread`,
+       rules_used = excluded.rules_used, pid = excluded.pid, error = excluded.error, thread = excluded.thread,
+       pinned = excluded.pinned, archived = excluded.archived`,
       x.id, x.taskId, x.repoId, x.title, x.cwd, x.model, x.status, x.startedAt, x.endedAt, x.lastActivity, x.costUsd,
-      x.inputTokens, x.outputTokens, x.turns, x.instructions, JSON.stringify(x.rulesUsed), x.pid, x.error, x.agent, x.thread,
+      x.inputTokens, x.outputTokens, x.turns, x.instructions, JSON.stringify(x.rulesUsed), x.pid, x.error, x.agent, x.thread, b(x.pinned), b(x.archived),
     )
   }
   /** What the developer and the agents wrote that contains `text` (letter case aside), newest first. */
@@ -614,6 +624,9 @@ export class Store {
   /** Messages queued for busy sessions, so closing the app doesn't lose them. */
   queued = () => this.kv<Record<string, QueuedMessage[]>>('queued', {})
   saveQueued = (x: Record<string, QueuedMessage[]>) => this.setKv('queued', x)
+  /** Messages that repeat, per session. */
+  repeated = () => this.kv<Record<string, RepeatedMessage[]>>('repeated', {})
+  saveRepeated = (x: Record<string, RepeatedMessage[]>) => this.setKv('repeated', x)
   saveSettings(x: Settings) {
     this.run("INSERT INTO kv(key, value) VALUES ('settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(x))
   }

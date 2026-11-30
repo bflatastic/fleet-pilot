@@ -12,8 +12,8 @@ import path from 'node:path'
 
 import { IMAGE_EXT, MAX_IMAGE_BYTES, imageMime, isAttachment, splitImages, withoutImages, type NewImage } from '../../shared/attachments'
 import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '../../shared/commands'
-import type { Answer, AppState, Changes, ChangeScope, Command, NewTask, SearchHit, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
-import { prKey } from '../../shared/api'
+import type { Answer, AppState, Changes, ChangeScope, Command, NewTask, RepeatedMessage, SearchHit, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
+import { prKey, REPEAT_MINUTES } from '../../shared/api'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
 import { describeWriteOp, parseRepoSlug, hasConflicts, mergePrs, summarizeChecks, writeOpArgs } from '../../shared/github'
 import type {
@@ -60,6 +60,7 @@ import {
   reorder,
   resetText,
   slugify,
+  handoffMessage,
   taskMessage,
   templateVars,
   truncate,
@@ -361,9 +362,10 @@ export class Engine {
       remote: REMOTE_OFF,
       stalled: [],
       queued: this.store.queued(),
+      repeated: this.store.repeated(),
       githubWrites: [],
     }
-    this.queueSeq = Math.max(0, ...Object.values(this.state.queued).flat().map((m) => m.id))
+    this.queueSeq = Math.max(0, ...[this.state.queued, this.state.repeated].flatMap((x) => Object.values(x).flat()).map((m) => m.id))
     if (recovered.length > 0) {
       const next = settings.resumeOnStart ? 'continuing them now' : 'resume them from Tasks'
       this.log('system', settings.resumeOnStart ? 'info' : 'warning', `${recovered.length} session(s) were interrupted when Craft Pilot last closed; ${next}`)
@@ -432,6 +434,15 @@ export class Engine {
     const s = this.session(sessionId)
     if (!s || !fs.existsSync(s.cwd)) return Promise.reject(new Error(s ? `The folder is gone: ${s.cwd}` : 'That session no longer exists'))
     return git.changes(s.cwd, this.repo(s.repoId)?.defaultBranch ?? null, scope === 'uncommitted' ? 'uncommitted' : 'all')
+  }
+
+  /** What a pull request of a registered repository changes, against its base branch. */
+  async prDiff(repoId: Id, number: number): Promise<Changes> {
+    const slug = this.repo(repoId)?.github
+    if (!slug || !Number.isInteger(number)) throw new Error('That repository is not on GitHub')
+    const diff = await github.prDiff(slug, number)
+    const pr = this.state.github[repoId]?.prs.find((p) => p.number === number)
+    return { against: pr?.baseRefName ?? 'its base branch', diff: diff.slice(0, git.DIFF_LIMIT), truncated: diff.length > git.DIFF_LIMIT }
   }
 
   /** Shells the developer opened in session folders. */
@@ -693,6 +704,7 @@ export class Engine {
     this.resumeLimited()
     this.schedule()
     this.checkLiveSessions()
+    this.sendRepeated()
     if (this.ticks % 2 === 0) void this.sampleResources()
     if (this.ticks % 30 === 0) this.autoRefreshGithub()
     if (this.ticks % 60 === 1) void this.sampleDisk()
@@ -860,10 +872,31 @@ export class Engine {
         return this.sendMessage(c.session, c.text)
       case 'sendQueuedNow':
         return this.sendQueuedNow(c.session, c.id)
+      case 'repeatMessage': {
+        const every = Math.round(Number(c.everyMinutes))
+        if (!this.session(c.session) || !String(c.text ?? '').trim() || !(every >= REPEAT_MINUTES.min && every <= REPEAT_MINUTES.max)) return
+        return this.setRepeated(c.session, [...(this.state.repeated[c.session] ?? []), { id: ++this.queueSeq, text: c.text, everyMinutes: every, next: now() + every * 60_000 }])
+      }
+      case 'removeRepeated':
+        return this.setRepeated(c.session, (this.state.repeated[c.session] ?? []).filter((m) => m.id !== c.id))
+      case 'renameSession': {
+        const title = String(c.title ?? '').trim().slice(0, 200)
+        return void (title && this.updateSession(c.id, (x) => (x.title = title)))
+      }
       case 'removeQueued':
         return this.setQueue(c.session, (this.state.queued[c.session] ?? []).filter((m) => m.id !== c.id))
       case 'stopSession':
         return this.stopSession(c.id, 'user')
+      case 'handOff':
+        return this.handOff(c.session, c.agent)
+      case 'pinSession':
+        return void this.updateSession(c.id, (x) => (x.pinned = c.on === true))
+      case 'archiveSession':
+        // An archived session is done with: it is not also kept at the top.
+        return void this.updateSession(c.id, (x) => {
+          x.archived = c.on === true
+          if (x.archived) x.pinned = false
+        })
       case 'answer':
         return this.answer(c.questionId, c.answer)
       case 'addRule':
@@ -1179,6 +1212,28 @@ export class Engine {
 
   // ----- sessions -----------------------------------------------------------------------
 
+  /**
+   * Another agent takes a session's work over: a new session in the same folder, told what was said
+   * so far. The old session stays as it was; its task, if it has one, now belongs to the new one.
+   */
+  private handOff(sid: string, agent: AgentKind) {
+    const s = this.session(sid)
+    if (!s || agent === s.agent || !(agent in AGENT_LABEL)) return
+    if (this.live.has(sid)) return this.log('error', 'error', `Stop ${s.title} before handing it over`, this.sessionRefs(sid))
+    const task = this.task(s.taskId)
+    const sessionId = randomUUID()
+    // A task's session runs with the task's agent.
+    if (task) this.updateTask(task.id, (t) => (t.agent = agent))
+    try {
+      this.launch({ sessionId, resume: false, taskId: s.taskId, repoId: s.repoId, cwd: s.cwd, title: s.title, message: handoffMessage(this.transcript(sid), AGENT_LABEL[s.agent]), workflow: task?.workflow ?? null, branch: task?.branch ?? null, agent })
+    } catch (e) {
+      if (task) this.updateTask(task.id, (t) => (t.agent = s.agent))
+      return this.log('error', 'error', `Could not hand ${s.title} over to ${AGENT_LABEL[agent]}: ${(e as Error).message}`, this.sessionRefs(sid))
+    }
+    if (task) this.updateTask(task.id, (t) => (t.sessionId = sessionId))
+    this.log('session', 'info', `${s.title} handed over from ${AGENT_LABEL[s.agent]} to ${AGENT_LABEL[agent]}`, this.sessionRefs(sessionId))
+  }
+
   private sessionRefs(sid: string): Refs {
     const s = this.session(sid)
     return { session: sid, task: s?.taskId, repo: s?.repoId }
@@ -1247,10 +1302,10 @@ export class Engine {
 
     const t = now()
     const session: Session = existing
-      ? { ...existing, status: 'starting', endedAt: null, error: null, pid: proc.pid, lastActivity: t, taskId: spec.taskId ?? existing.taskId }
+      ? { ...existing, status: 'starting', endedAt: null, error: null, pid: proc.pid, lastActivity: t, taskId: spec.taskId ?? existing.taskId, archived: false }
       : {
           id: sid, agent, thread: null, taskId: spec.taskId, repoId: spec.repoId, title: spec.title, cwd: spec.cwd, model: agent === 'claude' ? s.model || 'default' : 'default', status: 'starting',
-          startedAt: t, endedAt: null, lastActivity: t, costUsd: 0, inputTokens: 0, outputTokens: 0, turns: 0, instructions, rulesUsed, pid: proc.pid, error: null,
+          startedAt: t, endedAt: null, lastActivity: t, costUsd: 0, inputTokens: 0, outputTokens: 0, turns: 0, instructions, rulesUsed, pid: proc.pid, error: null, pinned: false, archived: false,
         }
     this.live.set(sid, {
       proc, generation, pending: new Map(), segment: null,
@@ -1734,6 +1789,29 @@ export class Engine {
     this.setQueue(sid, queue.filter((m) => m !== msg))
     if (live) this.deliver(sid, live, msg.text)
     else this.sendMessage(sid, msg.text)
+  }
+
+  private setRepeated(sid: string, list: RepeatedMessage[]) {
+    if (list.length) this.state.repeated[sid] = list
+    else delete this.state.repeated[sid]
+    this.store.saveRepeated(this.state.repeated)
+    this.changed()
+  }
+
+  /** Sends the repeating messages that are due, each to a session that is free: one that works gets it when it is done. */
+  private sendRepeated() {
+    const t = now()
+    for (const [sid, list] of Object.entries(this.state.repeated)) {
+      if (!this.session(sid)) {
+        this.setRepeated(sid, [])
+        continue
+      }
+      const due = list.find((m) => m.next <= t)
+      if (!due || this.live.has(sid)) continue
+      // From now, not from when it was due: a session that was busy for hours does not get a backlog.
+      this.setRepeated(sid, list.map((m) => (m === due ? { ...m, next: t + m.everyMinutes * 60_000 } : m)))
+      this.sendMessage(sid, due.text)
+    }
   }
 
   private setQueue(sid: string, list: QueuedMessage[]) {

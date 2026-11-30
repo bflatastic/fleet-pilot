@@ -82,6 +82,7 @@ export type Dialog =
   | { kind: 'close'; repoId: Id; number: number; isPr: boolean }
   | { kind: 'addRepo'; projectId: Id | null; source?: RepoSource }
   | { kind: 'newProject' }
+  | { kind: 'renameSession'; id: string; title: string }
   | { kind: 'newWorkflow' }
   | { kind: 'newRule'; scope: 'global' | 'repo' | 'workflow'; repoId: Id | null; workflow: string | null }
   | { kind: 'shortcuts' }

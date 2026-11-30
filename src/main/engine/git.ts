@@ -148,7 +148,7 @@ export const samePath = (a: string, b: string) => {
 }
 
 /** More of a diff than this is not worth sending to a page; the rest is left out and said so. */
-const DIFF_LIMIT = 1_500_000
+export const DIFF_LIMIT = 1_500_000
 
 /**
  * What a checkout changed, as one unified diff: everything since its branch left `base` (`all`), or
