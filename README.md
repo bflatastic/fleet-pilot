@@ -141,7 +141,8 @@ Fleet Pilot runs on Windows 10 and 11.
    - [Git](https://git-scm.com) and the [GitHub CLI](https://cli.github.com) (`gh auth login`)
    - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude` on PATH)
    - Optional: Codex (`codex`), and the Antigravity CLI (`agy`) for Gemini
-2. Download `Fleet Pilot Setup <version>.exe` from the [releases page](../../releases) and run it.
+2. Download the installer, `Fleet.Pilot.Setup.<version>.exe`, from the [releases page](../../releases)
+   and run it.
    The installer is not code-signed, so Windows SmartScreen may warn on first run: choose
    "More info", then "Run anyway".
 3. Add a repository, write a task, and approve it.
