@@ -1,20 +1,20 @@
 # Codex integration
 
-How Craft Pilot drives the OpenAI Codex CLI. Verified against Codex CLI 0.172.0 on Windows 11
+How Fleet Pilot drives the OpenAI Codex CLI. Verified against Codex CLI 0.172.0 on Windows 11
 (November 2026), signed in with ChatGPT: a task that edits and commits, an Inbox approval, a
 declined approval, a resumed thread, a message steered into a running turn, and an interrupt.
 `tests/fake-codex.mjs` is shaped after what that version sent.
 
 ## Interface choice
 
-| Mode | How | Fit for Craft Pilot |
+| Mode | How | Fit for Fleet Pilot |
 | --- | --- | --- |
 | Interactive TUI | `codex` in a terminal | No: needs a terminal. |
 | One-shot | `codex exec --json "prompt"` | Partly: one prompt per process, and an approval request cannot be answered. |
 | **App server** | `codex app-server` | **Yes.** JSON-RPC over stdio: threads, turns, approvals, interrupts. |
 
 Each session is one `codex app-server` child process holding one thread. Sign-in and the model are
-Codex's own (`~/.codex`); Craft Pilot passes neither. `codex app-server generate-ts --out <dir>`
+Codex's own (`~/.codex`); Fleet Pilot passes neither. `codex app-server generate-ts --out <dir>`
 prints the exact message types of the installed version.
 
 ## One engine, several drivers
@@ -58,7 +58,7 @@ before a command reaches outside it. Outside means the network, and also git's o
 a worktree's index and commits live in the main checkout (passing that folder as a writable root
 did not lift this). So `git add`, `git commit`, `git push` and every `gh` command ask.
 
-Craft Pilot answers those requests with the same rules it hands Claude Code (`guardRules`, also
+Fleet Pilot answers those requests with the same rules it hands Claude Code (`guardRules`, also
 the source of `gitGuard`'s settings file):
 
 - **allow** → accepted without a card: commits, pushes of the task branch, the routine `gh pr`

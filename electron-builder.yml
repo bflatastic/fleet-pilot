@@ -1,5 +1,5 @@
-appId: dev.craftpilot.app
-productName: Craft Pilot
+appId: dev.fleetpilot.app
+productName: Fleet Pilot
 directories:
   output: dist
   buildResources: build

@@ -77,7 +77,7 @@ export function OverviewPage({ s }: { s: AppState }) {
             <EmptyState
               icon={FolderGit2}
               title="Register your first repository"
-              body="Craft Pilot works on local Git checkouts. Add one to import its issues and pull requests and run Claude Code sessions in isolated worktrees."
+              body="Fleet Pilot works on local Git checkouts. Add one to import its issues and pull requests and run Claude Code sessions in isolated worktrees."
               action={
                 <button className="btn btn-primary btn-sm" onClick={() => go('repos')}>
                   <Plus size={15} /> Add repository

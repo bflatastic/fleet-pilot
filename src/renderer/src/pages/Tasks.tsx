@@ -55,7 +55,7 @@ export function taskMenu(s: AppState, t: Task): [Actions, Actions] {
         label: 'Delete',
         icon: Trash2,
         tone: 'danger',
-        run: () => confirmThen(`Delete task #${id}?`, 'The task and its history are removed from Craft Pilot. Its worktree, branch and session transcripts stay on disk.', 'Delete task', true, [{ type: 'deleteTask', id }]),
+        run: () => confirmThen(`Delete task #${id}?`, 'The task and its history are removed from Fleet Pilot. Its worktree, branch and session transcripts stay on disk.', 'Delete task', true, [{ type: 'deleteTask', id }]),
       },
     ],
   ]

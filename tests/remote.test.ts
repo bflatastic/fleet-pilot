@@ -41,7 +41,7 @@ describe('phone access: server', () => {
 
   async function start() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-remote-'))
-    fs.writeFileSync(path.join(dir, 'index.html'), '<title>Craft Pilot</title>')
+    fs.writeFileSync(path.join(dir, 'index.html'), '<title>Fleet Pilot</title>')
     fs.writeFileSync(path.join(dir, '..', 'cp-remote-secret.json'), '{}')
     const commands: Command[] = []
     const entry = { id: 1, sessionId: 's1', text: 'hello' } as unknown as TranscriptEntry
@@ -92,7 +92,7 @@ describe('phone access: server', () => {
 
   it('serves the UI, but no file outside its folder', async () => {
     const { origin } = await start()
-    expect(await (await fetch(origin)).text()).toContain('Craft Pilot')
+    expect(await (await fetch(origin)).text()).toContain('Fleet Pilot')
     expect((await fetch(`${origin}/..%2fcp-remote-secret.json`)).status).toBe(404)
     expect((await fetch(`${origin}/%2e%2e%5ccp-remote-secret.json`)).status).toBe(404)
     expect((await fetch(`${origin}/missing.js`)).status).toBe(404)

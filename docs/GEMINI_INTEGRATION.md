@@ -1,6 +1,6 @@
 # Gemini integration
 
-How Craft Pilot drives Gemini. Since June 2026 Google's terminal agent is the Antigravity CLI
+How Fleet Pilot drives Gemini. Since June 2026 Google's terminal agent is the Antigravity CLI
 (`agy`), which replaced the Gemini CLI for personal accounts. Its `agy acp` command is an
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP) server, an interface that code editors
 use too.
@@ -12,14 +12,14 @@ for what is left.
 
 ## Interface choice
 
-| Mode | How | Fit for Craft Pilot |
+| Mode | How | Fit for Fleet Pilot |
 | --- | --- | --- |
 | Interactive TUI | `agy` in a terminal | No: needs a terminal. |
 | Headless | one prompt on the command line | Partly: one prompt per process, and a permission request cannot be answered. |
 | **ACP server** | `agy acp` | **Yes.** JSON-RPC 2.0 over stdio: sessions, prompts, permission requests, cancelling. |
 
 Each session is one `agy acp --sandbox` child process holding one ACP session. Sign-in and the
-model are the CLI's own (`~/.gemini/antigravity-cli`); Craft Pilot passes neither. Signing in to
+model are the CLI's own (`~/.gemini/antigravity-cli`); Fleet Pilot passes neither. Signing in to
 the Antigravity app signs the CLI in too; otherwise run `agy` once in a terminal.
 
 ## One engine, three drivers
@@ -88,7 +88,7 @@ mode approves commands outside the sandbox itself (a push to `main` ran without 
 would skip the rules above.
 
 The developer's own Antigravity permission rules (`~/.gemini/antigravity-cli/settings.json`) apply
-before any of this: what they allow or deny never reaches Craft Pilot.
+before any of this: what they allow or deny never reaches Fleet Pilot.
 
 ## What differs from Claude Code
 

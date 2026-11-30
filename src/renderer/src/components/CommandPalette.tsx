@@ -34,7 +34,7 @@ function items(s: AppState): Item[] {
       title: 'Toggle theme',
       hint: 'Ctrl Shift L',
       kind: 'Action',
-      run: () => send({ type: 'updateSettings', settings: { theme: document.documentElement.dataset.theme === 'craft-light' ? 'dark' : 'light' } }),
+      run: () => send({ type: 'updateSettings', settings: { theme: document.documentElement.dataset.theme === 'fleet-light' ? 'dark' : 'light' } }),
     },
     { icon: PanelLeftClose, title: 'Toggle sidebar', hint: 'Ctrl B', kind: 'Action', run: () => ui.set((u) => ({ sidebarCollapsed: !u.sidebarCollapsed })) },
     { icon: Keyboard, title: 'Keyboard shortcuts', hint: 'F1', kind: 'Action', run: () => openDialog({ kind: 'shortcuts' }) },

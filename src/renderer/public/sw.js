@@ -7,10 +7,10 @@ self.addEventListener('push', (event) => {
   } catch {
     // Not ours: show the generic title below.
   }
-  event.waitUntil(self.registration.showNotification(message.title || 'Craft Pilot', { body: message.body || '', icon: './apple-touch-icon.png' }))
+  event.waitUntil(self.registration.showNotification(message.title || 'Fleet Pilot', { body: message.body || '', icon: './apple-touch-icon.png' }))
 })
 
-// Tapping a notification brings Craft Pilot to the front, or opens it.
+// Tapping a notification brings Fleet Pilot to the front, or opens it.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   event.waitUntil(self.clients.matchAll({ type: 'window' }).then((open) => (open[0] ? open[0].focus() : self.clients.openWindow('./'))))

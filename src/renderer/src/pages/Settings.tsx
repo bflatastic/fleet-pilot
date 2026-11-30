@@ -108,7 +108,7 @@ function PhoneSetup({ remote }: { remote: RemoteStatus }) {
             </>
           ) : (
             <>
-              Craft Pilot could not set up the link in Tailscale. Run this once in a new terminal on this computer, then turn phone access off and on.
+              Fleet Pilot could not set up the link in Tailscale. Run this once in a new terminal on this computer, then turn phone access off and on.
               <CopyLine text={`tailscale serve --bg ${remote.port}`} />
             </>
           )}
@@ -127,8 +127,8 @@ function PhoneSetup({ remote }: { remote: RemoteStatus }) {
 const PUSH_HELP: Record<PushState, string> = {
   on: 'This device gets a notification when Claude needs you or a task finishes.',
   off: 'Get a notification on this device when Claude needs you or a task finishes.',
-  unsupported: 'Not available in this browser. On an iPhone, open Craft Pilot from its Home Screen icon first.',
-  denied: "Blocked for Craft Pilot in this device's settings. Allow notifications there, then come back.",
+  unsupported: 'Not available in this browser. On an iPhone, open Fleet Pilot from its Home Screen icon first.',
+  denied: "Blocked for Fleet Pilot in this device's settings. Allow notifications there, then come back.",
 }
 
 /** Phone only: notifications are switched on per device, from that device. */
@@ -168,7 +168,7 @@ function AddAccount() {
     <div className="py-3">
       <div className="text-sm font-medium">Add another account</div>
       <div className="faint mt-0.5 text-xs leading-relaxed">
-        In a terminal on this computer, run the command below and sign in with the other Claude account. Paste the token it prints here. Craft Pilot keeps it encrypted with your Windows sign-in.
+        In a terminal on this computer, run the command below and sign in with the other Claude account. Paste the token it prints here. Fleet Pilot keeps it encrypted with your Windows sign-in.
       </div>
       <CopyLine text="claude setup-token" />
       <form
@@ -218,7 +218,7 @@ function ClaudeAccounts({ s }: { s: AppState }) {
               {a.checking ? <span className="loading loading-spinner loading-xs" /> : <RefreshCw size={14} />}
             </button>
             {a.id !== DEFAULT_ACCOUNT.id && (
-              <button className="btn btn-ghost btn-sm btn-square" title="Remove this account from Craft Pilot" aria-label={`Remove ${a.name}`} onClick={() => send({ type: 'removeAccount', id: a.id })}>
+              <button className="btn btn-ghost btn-sm btn-square" title="Remove this account from Fleet Pilot" aria-label={`Remove ${a.name}`} onClick={() => send({ type: 'removeAccount', id: a.id })}>
                 <X size={14} />
               </button>
             )}
@@ -329,10 +329,10 @@ export function SettingsPage({ s }: { s: AppState }) {
             <SettingRow title="Require approval" description="New tasks wait in the Inbox for your approval before they can run. Starting from Issues & PRs counts as approval.">
               <Toggle label="Require approval" checked={v.requireApproval}onChange={(requireApproval) => save({ requireApproval })} />
             </SettingRow>
-            <SettingRow title="Worktree folder" description="Where isolated worktrees are created. Empty uses Craft Pilot's data folder.">
+            <SettingRow title="Worktree folder" description="Where isolated worktrees are created. Empty uses Fleet Pilot's data folder.">
               <Field className="input input-sm w-72" aria-label="Worktree folder" placeholder="default" value={v.worktreeRoot} parse={trim} onSave={(worktreeRoot) => save({ worktreeRoot })} />
             </SettingRow>
-            <SettingRow title="Free disk space by itself" description="When the worktree disk has less than this free, Craft Pilot deletes build output (target, node_modules and the like) from the worktrees of tasks no agent is working in. Your files, uncommitted work and .env files stay. Off: it only warns, and you free space from Repositories.">
+            <SettingRow title="Free disk space by itself" description="When the worktree disk has less than this free, Fleet Pilot deletes build output (target, node_modules and the like) from the worktrees of tasks no agent is working in. Your files, uncommitted work and .env files stay. Off: it only warns, and you free space from Repositories.">
               {range('freeSpaceBelowGb', 'Free disk space by itself', 0, 200, 5, (n) => (n ? `Below ${n} GB` : 'Off'))}
             </SettingRow>
             <SettingRow title="Always-allowed commands" description="Commands you chose to always allow from a blocked action in the Inbox. Agents run them without Claude Code's safety check; pushes to main stay blocked.">
@@ -372,7 +372,7 @@ export function SettingsPage({ s }: { s: AppState }) {
             <SettingRow title="Run agents at low priority" description="Agents and the builds they start run below normal priority, so the desktop stays responsive.">
               <Toggle label="Run agents at low priority" checked={v.lowPriorityAgents}onChange={(lowPriorityAgents) => save({ lowPriorityAgents })} />
             </SettingRow>
-            <SettingRow title="Continue after a restart" description="When Craft Pilot starts, tasks and sessions that closing it cut off carry on by themselves. Off: they wait, paused, until you resume them.">
+            <SettingRow title="Continue after a restart" description="When Fleet Pilot starts, tasks and sessions that closing it cut off carry on by themselves. Off: they wait, paused, until you resume them.">
               <Toggle label="Continue after a restart" checked={v.resumeOnStart} onChange={(resumeOnStart) => save({ resumeOnStart })} />
             </SettingRow>
             <SettingRow title="Stall warning after" description="Warn when a working session produces no output for this long. 0 disables.">
@@ -403,8 +403,8 @@ export function SettingsPage({ s }: { s: AppState }) {
           {/* Set up on the computer; a phone that turned it off would cut its own connection. */}
           {!REMOTE && (
             <Group title="Phone access">
-              <SettingRow title="Use Craft Pilot from your phone" description="Opens Craft Pilot in your phone's browser through Tailscale, a private network between your own devices. Craft Pilot sets up the link in Tailscale for you. Nothing is opened to the internet, and this computer has to be on.">
-                <Toggle label="Use Craft Pilot from your phone" checked={v.remoteAccess} onChange={(remoteAccess) => save({ remoteAccess })} />
+              <SettingRow title="Use Fleet Pilot from your phone" description="Opens Fleet Pilot in your phone's browser through Tailscale, a private network between your own devices. Fleet Pilot sets up the link in Tailscale for you. Nothing is opened to the internet, and this computer has to be on.">
+                <Toggle label="Use Fleet Pilot from your phone" checked={v.remoteAccess} onChange={(remoteAccess) => save({ remoteAccess })} />
               </SettingRow>
               {v.remoteAccess && <PhoneSetup remote={s.remote} />}
               {v.remoteAccess && (
@@ -420,7 +420,7 @@ export function SettingsPage({ s }: { s: AppState }) {
             <EnvRow name="GitHub CLI" check={s.env.gh} />
             <EnvRow name="Git" check={s.env.git} />
             <div className="flex items-center gap-3 py-2 text-sm">
-              <span className="w-[calc(7rem+27px)] shrink-0 font-medium">Craft Pilot</span>
+              <span className="w-[calc(7rem+27px)] shrink-0 font-medium">Fleet Pilot</span>
               <span className="muted min-w-0 flex-1 truncate text-xs" title="Version, the commit it was built from, and when">
                 {__BUILD__.version}
                 {__BUILD__.commit && <> · <span className="font-mono">{__BUILD__.commit}</span></>} · built {dateTime(Date.parse(__BUILD__.date))}

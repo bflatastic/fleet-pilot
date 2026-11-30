@@ -435,7 +435,7 @@ describe('store', () => {
     expect(body('bug-fix')).toBe('')
   })
   it('adds the project workflows to an existing database without touching the developer\'s own', () => {
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cp-store-')), 'craft-pilot.db')
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cp-store-')), 'fleet-pilot.db')
     // A database from before these workflows, where the developer already made one called "Project work".
     const old = new Store(file)
     old.close()

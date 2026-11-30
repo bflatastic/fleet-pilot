@@ -56,7 +56,7 @@ export function TitleBar({ dark, onToggleTheme }: { dark: boolean; onToggleTheme
         {!collapsed && (
           <div className="flex items-center gap-2">
             <Logo />
-            <span className="text-[13px] font-semibold tracking-tight max-md:hidden">Craft Pilot</span>
+            <span className="text-[13px] font-semibold tracking-tight max-md:hidden">Fleet Pilot</span>
           </div>
         )}
         <IconButton className="max-md:hidden" title={collapsed ? 'Expand sidebar (Ctrl B)' : 'Collapse sidebar (Ctrl B)'} onClick={toggleSidebar}>

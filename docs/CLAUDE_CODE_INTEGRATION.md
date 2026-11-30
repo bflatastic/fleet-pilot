@@ -1,19 +1,19 @@
 # Claude Code integration
 
-How Craft Pilot drives the locally installed Claude Code CLI, and why. Verified against Claude Code
+How Fleet Pilot drives the locally installed Claude Code CLI, and why. Verified against Claude Code
 2.1.331 on Windows 11 (November 2026).
 
 ## Interface choice
 
 Claude Code offers three ways to run it:
 
-| Mode | How | Fit for Craft Pilot |
+| Mode | How | Fit for Fleet Pilot |
 | --- | --- | --- |
 | Interactive TUI | `claude` in a terminal | No: needs a terminal, can't be parsed reliably. |
 | One-shot print | `claude -p "prompt" --output-format json` | Partly: no way to answer permission prompts mid-run. |
 | **Streaming SDK host** | `claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio` | **Yes.** It is the interface the Agent SDK uses. |
 
-Craft Pilot uses the streaming host mode. Each session is one child process with these flags:
+Fleet Pilot uses the streaming host mode. Each session is one child process with these flags:
 
 ```
 claude -p --input-format stream-json --output-format stream-json --verbose
@@ -56,7 +56,7 @@ No separate model API key is needed: the CLI uses whatever authentication Claude
   Older CLIs describe one window at the top level instead (`rateLimitType`, `utilization`). This is
   where the usage bars come from; the plan name comes from `claude auth status` (`planTier`,
   `subscriptionType`). The docs list the event without these fields: they were read off CLI 2.1.331.
-- Other control requests (`hook_callback`, …) must still be answered; Craft Pilot replies with an error.
+- Other control requests (`hook_callback`, …) must still be answered; Fleet Pilot replies with an error.
 
 ## Questions, permissions and plans
 
@@ -152,12 +152,12 @@ isolated worktrees on `cp/…` branches, they enforce the default git rules.
    When a job ends, Claude starts a turn on its own (for example to merge once CI is green), and
    that turn may need to ask; stdin closes when a turn ends with nothing left running.
    A message written mid-turn is picked up at Claude's next step and folded into that turn: one
-   `result` answers every message echoed before it. Craft Pilot queues messages sent while a
+   `result` answers every message echoed before it. Fleet Pilot queues messages sent while a
    session is busy and writes the next one when the turn ends; "Send now" writes it immediately.
    Follow-up messages restart it with `--resume <session id>`, so conversations persist without
    holding a process (and a concurrency slot) open while idle.
 5. Stop and pause send `interrupt`, close stdin, and kill the process tree after 5 s if needed.
-   Quitting Craft Pilot kills running agents the same way. The conversation stays resumable.
+   Quitting Fleet Pilot kills running agents the same way. The conversation stays resumable.
 6. Stall warnings only fire when nothing is running: a foreground command or a background job
    (waiting for CI, say) is silent by design. The session view shows what it is waiting on.
 
@@ -184,8 +184,8 @@ isolated worktrees on `cp/…` branches, they enforce the default git rules.
 ## Notes and limits
 
 - `--system-prompt-snapshot` (on by default) means a resumed session keeps the rules it started
-  with. Craft Pilot records those rule versions per session.
-- `total_cost_usd` and `usage` in `result` are per process, so Craft Pilot adds them to the
+  with. Fleet Pilot records those rule versions per session.
+- `total_cost_usd` and `usage` in `result` are per process, so Fleet Pilot adds them to the
   session's earlier totals when a session is resumed.
 - `claude.exe` is a native executable on Windows; for an unusual install, set the CLI path in Settings.
 - Implementation: `src/main/engine/claude.ts` (protocol, args, process) and `engine.ts` (lifecycle).

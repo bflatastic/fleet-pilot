@@ -1,4 +1,4 @@
-// Images the developer attaches to a message. Craft Pilot keeps each one as a file in its data
+// Images the developer attaches to a message. Fleet Pilot keeps each one as a file in its data
 // folder, and the message names it in Markdown (`![image](attachment:<file>)`). So a task's
 // instructions, a queued message and the conversation history carry their images as plain text;
 // only on the way to the agent do they become images again.

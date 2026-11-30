@@ -72,13 +72,13 @@ function sessionActions(s: AppState, x: Session): { tools: Actions; handOver: Ac
     stop,
     remove: !live && {
       label: 'Delete',
-      hint: 'Delete this conversation from Craft Pilot',
+      hint: 'Delete this conversation from Fleet Pilot',
       icon: Trash2,
       tone: 'danger',
       run: () =>
         confirmThen(
           `Delete “${x.title}”?`,
-          'The conversation is removed from Craft Pilot for good: its messages, its timeline and its answered questions. Archive it instead to keep it out of the way. Its folder, its branch and the agent’s own record of the conversation stay on disk.',
+          'The conversation is removed from Fleet Pilot for good: its messages, its timeline and its answered questions. Archive it instead to keep it out of the way. Its folder, its branch and the agent’s own record of the conversation stay on disk.',
           'Delete session',
           true,
           [{ type: 'deleteSession', id: x.id }],
