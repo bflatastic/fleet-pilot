@@ -287,10 +287,10 @@ export function BackButton({ onClick }: { onClick: () => void }) {
   )
 }
 
-/** Detail panel header with title and close button (on a phone, a back button instead). `compact` leaves less room below. */
-export function DetailHeader({ title, onClose, children, compact = false }: { title: string; onClose: () => void; children?: ReactNode; compact?: boolean }) {
+/** Detail panel header with title and close button (on a phone, a back button instead). */
+export function DetailHeader({ title, onClose, children }: { title: string; onClose: () => void; children?: ReactNode }) {
   return (
-    <div className={compact ? 'mb-3' : 'mb-6'}>
+    <div className="mb-6">
       <BackButton onClick={onClose} />
       <div className="flex items-start gap-3">
         <h2 className="min-w-0 flex-1 pt-0.5 text-[17px] leading-6 font-semibold break-words">{title}</h2>
@@ -307,8 +307,9 @@ export function DetailHeader({ title, onClose, children, compact = false }: { ti
  * List with an optional resizable detail panel on the right. Width persists per page. On a phone
  * the detail takes over the page (`data-detail`, see styles.css). `share` is the least the detail
  * takes of the width, in percent. `bare`: the detail brings its own panels, so it gets no surface.
+ * `solo`: the open detail takes the list's room too.
  */
-export function SplitView({ id, list, detail, share = 50, bare = false }: { id: string; list: ReactNode; detail: ReactNode | null; share?: number; bare?: boolean }) {
+export function SplitView({ id, list, detail, share = 50, bare = false, solo = false }: { id: string; list: ReactNode; detail: ReactNode | null; share?: number; bare?: boolean; solo?: boolean }) {
   const key = `split:${id}`
   const [width, setWidth] = useState(() => Number(localStorage.getItem(key)) || 520)
   const drag = useRef<{ x: number; w: number } | null>(null)
@@ -329,13 +330,15 @@ export function SplitView({ id, list, detail, share = 50, bare = false }: { id: 
       window.removeEventListener('pointerup', up)
     }
   }, [key, width])
+  // Beside an open detail the list shows from tablet width up, or not at all.
+  const beside = solo ? 'hidden' : 'max-md:hidden'
   return (
     <div className="flex min-h-0 flex-1 gap-0" data-detail={detail ? '' : undefined}>
-      <div className={`page-scroll scroll-thin -mx-2 min-w-0 flex-1 overflow-y-auto px-2 ${detail ? 'max-md:hidden' : ''}`}>{list}</div>
+      <div className={`page-scroll scroll-thin -mx-2 min-w-0 flex-1 overflow-y-auto px-2 ${detail ? beside : ''}`}>{list}</div>
       {detail && (
         <>
           <div
-            className="group flex w-4 shrink-0 cursor-col-resize justify-center max-md:hidden"
+            className={`group flex w-4 shrink-0 cursor-col-resize justify-center ${beside}`}
             onPointerDown={(e) => {
               // Start from the width on screen: the `share` floor can make it wider than the saved width.
               drag.current = { x: e.clientX, w: (e.currentTarget.nextElementSibling as HTMLElement).offsetWidth }
@@ -346,7 +349,7 @@ export function SplitView({ id, list, detail, share = 50, bare = false }: { id: 
           >
             <span className="h-full w-0.5 rounded-full transition-colors group-hover:bg-primary/50" />
           </div>
-          <aside className={bare ? "min-h-0 shrink-0" : "surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in max-md:-mx-4 max-md:-mb-6 max-md:!w-auto max-md:flex-1 max-md:animate-none max-md:rounded-none max-md:border-0 max-md:p-4"} style={{ width: `max(${width}px, ${share}%)` }}>
+          <aside className={`${bare ? "min-h-0 shrink-0" : "surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in max-md:-mx-4 max-md:-mb-6 max-md:!w-auto max-md:flex-1 max-md:animate-none max-md:rounded-none max-md:border-0 max-md:p-4"} ${solo ? 'flex-1' : ''}`} style={solo ? undefined : { width: `max(${width}px, ${share}%)` }}>
             {detail}
           </aside>
         </>

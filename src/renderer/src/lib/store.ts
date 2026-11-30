@@ -112,6 +112,8 @@ interface UiState {
   toasts: Toast[]
   sidebarCollapsed: boolean
   sessionsView: SessionsView
+  /** The open session takes the session list's room too. */
+  sessionsFull: boolean
   /** Sessions shown side by side on the Sessions page (see shared/panes.ts). */
   sessionPanes: string[]
   /** A message to show in its conversation: found by search. */
@@ -138,6 +140,7 @@ export const ui = createStore<UiState>({
   toasts: [],
   sidebarCollapsed: saved.sidebarCollapsed ?? false,
   sessionsView: saved.sessionsView === 'timeline' ? 'timeline' : 'list',
+  sessionsFull: saved.sessionsFull === true,
   sessionPanes: [],
   focusEntry: null,
   typed: null,
@@ -145,9 +148,9 @@ export const ui = createStore<UiState>({
 })
 
 ui.subscribe(() => {
-  const { page, sidebarCollapsed, sessionsView } = ui.get()
+  const { page, sidebarCollapsed, sessionsView, sessionsFull } = ui.get()
   try {
-    localStorage.setItem('ui', JSON.stringify({ page, sidebarCollapsed, sessionsView }))
+    localStorage.setItem('ui', JSON.stringify({ page, sidebarCollapsed, sessionsView, sessionsFull }))
   } catch {
     // Storage is a convenience only.
   }
