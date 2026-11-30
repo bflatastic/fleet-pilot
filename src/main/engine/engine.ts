@@ -887,6 +887,8 @@ export class Engine {
         return this.setQueue(c.session, (this.state.queued[c.session] ?? []).filter((m) => m.id !== c.id))
       case 'stopSession':
         return this.stopSession(c.id, 'user')
+      case 'deleteSession':
+        return this.deleteSession(c.id)
       case 'handOff':
         return this.handOff(c.session, c.agent)
       case 'pinSession':
@@ -1325,6 +1327,26 @@ export class Engine {
     if (i >= 0) this.state.sessions[i] = x
     else this.state.sessions.unshift(x)
     this.changed()
+  }
+
+  /**
+   * Forgets a session that is not running: its conversation, timeline, questions and waiting
+   * messages. Its folder, its branch and the agent's own record of the conversation stay on disk.
+   */
+  // shortcut: pictures sent in the conversation stay in the attachments folder; clear them here if that folder grows.
+  private deleteSession(sid: string) {
+    const x = this.session(sid)
+    if (!x) return
+    if (this.live.has(sid) || isLive(x.status)) return this.log('session', 'warning', 'Stop a session before deleting it')
+    for (const place of ['task', 'project']) this.terminals.close(`${sid}:${place}`)
+    this.store.deleteSession(sid)
+    this.transcripts.delete(sid)
+    this.state.sessions = this.state.sessions.filter((s) => s.id !== sid)
+    this.state.segments = this.state.segments.filter((g) => g.sessionId !== sid)
+    this.state.questions = this.state.questions.filter((q) => q.sessionId !== sid)
+    this.setQueue(sid, [])
+    this.setRepeated(sid, [])
+    this.log('manual', 'info', `Deleted session: ${x.title}`)
   }
 
   private updateSession(sid: string, f: (s: Session) => void): Session | undefined {

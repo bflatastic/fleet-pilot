@@ -1,7 +1,7 @@
 // Issues and pull requests across every registered repository, with one-click agent workflows.
 // Every GitHub write goes through a confirmation dialog.
 
-import { CircleCheck, CircleDot, CircleX, Clock, ExternalLink, GitMerge, GitPullRequest, MessageSquare, Play, Plus, RefreshCw, Tag, ThumbsUp, X } from 'lucide-react'
+import { CircleCheck, CircleDot, CircleX, Clock, Copy, ExternalLink, GitMerge, GitPullRequest, MessageSquare, Play, Plus, RefreshCw, Tag, ThumbsUp, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import type { AppState } from '../../../shared/api'
@@ -13,9 +13,9 @@ import { AGENT_LABEL } from '../../../shared/model'
 import { RepoSelect } from '../components/Dialogs'
 import { PullRequestChanges } from '../components/Changes'
 import { Markdown } from '../components/Markdown'
-import { Avatar, Badge, Banner, Card, DetailHeader, EmptyState, LabelChip, PageHeader, Row, SearchInput, Section, Segmented, Spinner, SplitView, TaskBadge } from '../components/ui'
+import { ActionButtons, Avatar, Badge, Banner, Card, DetailHeader, EmptyState, LabelChip, PageHeader, Row, SearchInput, Section, Segmented, Spinner, SplitView, TaskBadge } from '../components/ui'
 import { ago, agoIso } from '../lib/format'
-import { closeDetail, go, openDialog, openGithub, openTask, send, toast, ui, useUi } from '../lib/store'
+import { closeDetail, go, openDialog, openGithub, openTask, send, toast, ui, useUi, type Action, type Actions } from '../lib/store'
 
 export function CheckIcon({ sum }: { sum: CheckSummary }) {
   const title = `${sum.passed} passed · ${sum.failed} failed · ${sum.pending} pending`
@@ -38,6 +38,96 @@ function ReviewBadge({ decision }: { decision: string | null }) {
 /** Workflow key if the developer still has it configured. */
 const workflow = (s: AppState, key: string) => (s.workflows.some((w) => w.key === key) ? key : null)
 const agentTasks = (s: AppState, repo: Id, n: number) => s.tasks.filter((t) => t.repoId === repo && t.sourceNumber === n).sort((a, b) => b.createdAt - a.createdAt)
+
+const Busy = () => <span className="loading loading-spinner loading-xs" />
+const onGithub = (url: string): Action => ({ label: 'Open on GitHub', icon: ExternalLink, tone: 'ghost', run: () => window.api.openExternal(url) })
+
+/**
+ * What can be done to a pull request, in two groups: work for an agent, then what is written to
+ * GitHub (each asks first). The buttons of its detail and the lines of its right-click menu.
+ */
+function prActions(s: AppState, rid: Id, pr: PullRequest): [Actions, Actions] {
+  const n = pr.number
+  const merging = s.githubWrites.some((w) => w.endsWith(`PR #${n}`) && w.includes('merge'))
+  const canMerge = !pr.isDraft && !hasConflicts(pr) && !merging
+  return [
+    [
+      {
+        label: `Review with ${AGENT_LABEL[s.settings.agent]}`,
+        hint: 'Creates an approved PR-review task that starts right away',
+        icon: Play,
+        tone: 'primary',
+        run: () => {
+          send({ type: 'importFromGithub', repoId: rid, number: n, isPr: true, workflow: workflow(s, 'pr-review'), startNow: true })
+          toast('info', `Queued a review of PR #${n}`)
+        },
+      },
+      {
+        label: 'Create task',
+        icon: Plus,
+        run: () => {
+          send({ type: 'importFromGithub', repoId: rid, number: n, isPr: true, workflow: null, startNow: false })
+          toast('info', `Created a task for PR #${n}`)
+        },
+      },
+      onGithub(pr.url),
+    ],
+    [
+      { label: merging ? 'Merging…' : 'Merge…', hint: canMerge ? undefined : 'Drafts and conflicting PRs cannot be merged here', icon: merging ? Busy : GitMerge, tone: 'caution', disabled: !canMerge, run: () => openDialog({ kind: 'merge', repoId: rid, number: n, title: pr.title }) },
+      { label: 'Approve…', icon: ThumbsUp, run: () => openDialog({ kind: 'approve', repoId: rid, number: n }) },
+      { label: 'Comment…', icon: MessageSquare, run: () => openDialog({ kind: 'comment', repoId: rid, number: n, isPr: true }) },
+      { label: 'Close…', icon: X, tone: 'ghost', run: () => openDialog({ kind: 'close', repoId: rid, number: n, isPr: true }) },
+    ],
+  ]
+}
+
+/** The same for an issue. */
+function issueActions(s: AppState, rid: Id, issue: Issue): [Actions, Actions] {
+  const n = issue.number
+  return [
+    [
+      {
+        label: `Fix with ${AGENT_LABEL[s.settings.agent]}`,
+        hint: 'Creates an approved bug-fix task that starts right away',
+        icon: Play,
+        tone: 'primary',
+        run: () => {
+          send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: workflow(s, 'bug-fix'), startNow: true })
+          toast('info', `Queued a fix for #${n}`)
+        },
+      },
+      { label: 'Triage', hint: 'Runs the issue-triage workflow', icon: Tag, run: () => send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: workflow(s, 'issue-triage'), startNow: true }) },
+      {
+        label: 'Create task',
+        icon: Plus,
+        run: () => {
+          send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: null, startNow: false })
+          toast('info', `Created a task for #${n}`)
+        },
+      },
+    ],
+    [
+      onGithub(issue.url),
+      { label: 'Comment…', icon: MessageSquare, run: () => openDialog({ kind: 'comment', repoId: rid, number: n, isPr: false }) },
+      { label: 'Close…', icon: X, tone: 'ghost', run: () => openDialog({ kind: 'close', repoId: rid, number: n, isPr: false }) },
+    ],
+  ]
+}
+
+/** The right-click menu of a pull request or an issue: its actions, and its link to copy. */
+export const githubMenu = (s: AppState, rid: Id, item: Issue | PullRequest, isPr: boolean): Actions[] => [
+  ...(isPr ? prActions(s, rid, item as PullRequest) : issueActions(s, rid, item as Issue)),
+  [
+    {
+      label: 'Copy link',
+      icon: Copy,
+      run: () => {
+        window.api.copy(item.url)
+        toast('info', 'Link copied')
+      },
+    },
+  ],
+]
 
 export function GithubPage({ s }: { s: AppState }) {
   const sel = useUi((u) => u.selection.github)
@@ -163,7 +253,7 @@ function ItemRow({ s, rid, item, isPr, selected }: { s: AppState; rid: Id; item:
   const pr = isPr ? (item as PullRequest) : null
   const task = agentTasks(s, rid, item.number)[0]
   return (
-    <Row selected={selected} onClick={() => openGithub(rid, item.number, isPr)}>
+    <Row selected={selected} onClick={() => openGithub(rid, item.number, isPr)} menu={() => githubMenu(s, rid, item, isPr)}>
       {pr ? <CheckIcon sum={summarizeChecks(pr.statusCheckRollup)} /> : <CircleDot size={15} className="shrink-0 text-success" />}
       <div className="min-w-0 flex-1">
         <div className={`truncate text-sm font-medium ${pr?.isDraft ? 'opacity-60' : ''}`}>{item.title}</div>
@@ -218,8 +308,7 @@ function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
   const ready = detail?.status === 'ready' ? detail.value : null
   const checks = ready?.statusCheckRollup ?? pr.statusCheckRollup ?? []
   const sum = summarizeChecks(checks)
-  const merging = s.githubWrites.some((w) => w.endsWith(`PR #${n}`) && w.includes('merge'))
-  const canMerge = !pr.isDraft && !hasConflicts(pr) && !merging
+  const [work, writes] = prActions(s, rid, pr)
   const mentioned = s.github[rid]?.issues.filter((i) => pr.body.includes(`#${i.number}`) || pr.title.includes(`#${i.number}`)) ?? []
 
   return (
@@ -242,36 +331,10 @@ function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
         {pr.labels.map((l) => <LabelChip key={l.name} name={l.name} color={l.color} />)}
       </div>
       <div className="flex flex-wrap gap-2">
-        <button
-          className="btn btn-sm btn-primary"
-          title="Creates an approved PR-review task that starts right away"
-          onClick={() => {
-            send({ type: 'importFromGithub', repoId: rid, number: n, isPr: true, workflow: workflow(s, 'pr-review'), startNow: true })
-            toast('info', `Queued a review of PR #${n}`)
-          }}
-        >
-          <Play size={14} /> Review with {AGENT_LABEL[s.settings.agent]}
-        </button>
-        <button className="btn btn-sm" onClick={() => { send({ type: 'importFromGithub', repoId: rid, number: n, isPr: true, workflow: null, startNow: false }); toast('info', `Created a task for PR #${n}`) }}>
-          <Plus size={14} /> Create task
-        </button>
-        <button className="btn btn-sm btn-ghost" onClick={() => window.api.openExternal(pr.url)}>
-          <ExternalLink size={14} /> GitHub
-        </button>
+        <ActionButtons items={work} />
       </div>
       <div className="mt-2 flex flex-wrap gap-2">
-        <button className="btn btn-sm btn-error btn-soft" disabled={!canMerge} title={canMerge ? '' : 'Drafts and conflicting PRs cannot be merged here'} onClick={() => openDialog({ kind: 'merge', repoId: rid, number: n, title: pr.title })}>
-          {merging ? <span className="loading loading-spinner loading-xs" /> : <GitMerge size={14} />} {merging ? 'Merging…' : 'Merge…'}
-        </button>
-        <button className="btn btn-sm" onClick={() => openDialog({ kind: 'approve', repoId: rid, number: n })}>
-          <ThumbsUp size={14} /> Approve…
-        </button>
-        <button className="btn btn-sm" onClick={() => openDialog({ kind: 'comment', repoId: rid, number: n, isPr: true })}>
-          <MessageSquare size={14} /> Comment…
-        </button>
-        <button className="btn btn-sm btn-ghost" onClick={() => openDialog({ kind: 'close', repoId: rid, number: n, isPr: true })}>
-          <X size={14} /> Close…
-        </button>
+        <ActionButtons items={writes} />
       </div>
 
       <AgentWork s={s} rid={rid} n={n} title="Agent reviews & work" />
@@ -365,6 +428,7 @@ function PrDetail({ s, rid, pr }: { s: AppState; rid: Id; pr: PullRequest }) {
 function IssueDetail({ s, rid, issue }: { s: AppState; rid: Id; issue: Issue }) {
   const n = issue.number
   const related = s.github[rid]?.prs.filter((pr) => pr.title.includes(`#${n}`) || pr.body.includes(`#${n}`)) ?? []
+  const [work, writes] = issueActions(s, rid, issue)
   return (
     <div>
       <DetailHeader title={issue.title} onClose={closeDetail}>
@@ -379,33 +443,10 @@ function IssueDetail({ s, rid, issue }: { s: AppState; rid: Id; issue: Issue }) 
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        <button
-          className="btn btn-sm btn-primary"
-          title="Creates an approved bug-fix task that starts right away"
-          onClick={() => {
-            send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: workflow(s, 'bug-fix'), startNow: true })
-            toast('info', `Queued a fix for #${n}`)
-          }}
-        >
-          <Play size={14} /> Fix with {AGENT_LABEL[s.settings.agent]}
-        </button>
-        <button className="btn btn-sm" title="Runs the issue-triage workflow" onClick={() => send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: workflow(s, 'issue-triage'), startNow: true })}>
-          <Tag size={14} /> Triage
-        </button>
-        <button className="btn btn-sm" onClick={() => { send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: null, startNow: false }); toast('info', `Created a task for #${n}`) }}>
-          <Plus size={14} /> Create task
-        </button>
+        <ActionButtons items={work} />
       </div>
       <div className="mt-2 flex flex-wrap gap-2">
-        <button className="btn btn-sm btn-ghost" onClick={() => window.api.openExternal(issue.url)}>
-          <ExternalLink size={14} /> GitHub
-        </button>
-        <button className="btn btn-sm" onClick={() => openDialog({ kind: 'comment', repoId: rid, number: n, isPr: false })}>
-          <MessageSquare size={14} /> Comment…
-        </button>
-        <button className="btn btn-sm btn-ghost" onClick={() => openDialog({ kind: 'close', repoId: rid, number: n, isPr: false })}>
-          <X size={14} /> Close…
-        </button>
+        <ActionButtons items={writes} />
       </div>
       <AgentWork s={s} rid={rid} n={n} title="Agent work" />
       {related.length > 0 && (

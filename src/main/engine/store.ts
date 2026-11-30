@@ -424,6 +424,13 @@ export class Store {
   sessions(limit: number): Session[] {
     return this.all(`SELECT ${SESSION_COLS} FROM sessions ORDER BY started_at DESC LIMIT ?`, limit).map(sessionRow)
   }
+  /** A session and what hangs on it. Tasks and the activity log may still name it: to them it is gone. */
+  deleteSession(id: string) {
+    this.tx(() => {
+      for (const table of ['transcript', 'segments', 'questions']) this.run(`DELETE FROM ${table} WHERE session_id = ?`, id)
+      this.run('DELETE FROM sessions WHERE id = ?', id)
+    })
+  }
   upsertSession(x: Session) {
     this.run(
       `INSERT INTO sessions(${SESSION_COLS}) VALUES (${marks(SESSION_COLS)})

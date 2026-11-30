@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Level, SegmentState, SessionStatus, TaskStatus } from '../../../shared/model'
 import { SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../../shared/model'
 import { PAGE_META } from '../lib/pages'
-import { useUi } from '../lib/store'
+import { actions, openMenu, useUi, type Action, type Actions } from '../lib/store'
 
 export type Tone = 'primary' | 'info' | 'success' | 'warning' | 'error' | 'neutral' | 'ghost'
 
@@ -355,14 +355,15 @@ export function SplitView({ id, list, detail, share = 50, bare = false }: { id: 
   )
 }
 
-/** Selectable list row. */
-export function Row({ selected, onClick, children, className = '', ...rest }: { selected?: boolean; onClick?: () => void; children: ReactNode; className?: string } & React.HTMLAttributes<HTMLDivElement>) {
+/** Selectable list row. `menu`: what a right click on it offers, in groups. */
+export function Row({ selected, onClick, children, className = '', menu, ...rest }: { selected?: boolean; onClick?: () => void; children: ReactNode; className?: string; menu?: () => Actions[] } & React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
       role="button"
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(e) => e.key === 'Enter' && onClick?.()}
+      onContextMenu={menu && ((e) => openMenu(e, menu()))}
       className={`relative flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-3 py-2 outline-none transition-colors ${
         selected ? 'bg-base-content/8' : 'hover:bg-base-content/5'
       } focus-visible:ring-2 focus-visible:ring-primary/70 ${className}`}
@@ -372,6 +373,27 @@ export function Row({ selected, onClick, children, className = '', ...rest }: { 
       {children}
     </div>
   )
+}
+
+const ACTION_TONE: Record<NonNullable<Action['tone']>, string> = { primary: 'btn-primary', ghost: 'btn-ghost', caution: 'btn-error btn-soft', danger: 'btn-ghost text-error' }
+
+/**
+ * Actions as the buttons of a detail panel: the same list its row's right-click menu shows.
+ * `small` for a tight header; `icons` for squares with only the icon, the label as the tooltip.
+ */
+export function ActionButtons({ items, small = false, icons = false }: { items: Actions; small?: boolean; icons?: boolean }) {
+  return actions(items).map((a) => (
+    <button
+      key={a.label}
+      className={`btn ${small ? 'btn-xs' : 'btn-sm'} ${icons ? `btn-ghost btn-square ${a.tone === 'danger' ? 'text-error' : ''}` : a.tone ? ACTION_TONE[a.tone] : ''}`}
+      title={a.hint ?? (icons ? a.label : undefined)}
+      aria-label={icons ? a.label : undefined}
+      disabled={a.disabled}
+      onClick={a.run}
+    >
+      <a.icon size={small && !icons ? 13 : 14} /> {!icons && a.label}
+    </button>
+  ))
 }
 
 /** `label` names the switch for screen readers when no <label> wraps it. */

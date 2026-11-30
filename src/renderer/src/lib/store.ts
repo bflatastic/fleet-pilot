@@ -1,7 +1,7 @@
 // Renderer state: the engine's AppState (pushed from main) plus local UI state (page,
 // selection, dialogs, toasts). Both use useSyncExternalStore, so only subscribers re-render.
 
-import { useSyncExternalStore } from 'react'
+import { useSyncExternalStore, type ComponentType, type MouseEvent } from 'react'
 import { flushSync } from 'react-dom'
 
 import type { AppState, Command } from '../../../shared/api'
@@ -87,6 +87,23 @@ export type Dialog =
   | { kind: 'newRule'; scope: 'global' | 'repo' | 'workflow'; repoId: Id | null; workflow: string | null }
   | { kind: 'shortcuts' }
 
+/**
+ * Something that can be done to a row: a button in its detail panel and a line in its right-click
+ * menu, so the two never drift apart. `tone` is how the button stands out (in a menu, `danger`
+ * and `caution` are red); `hint` is the longer tooltip.
+ */
+export interface Action {
+  label: string
+  icon: ComponentType<{ size?: number }>
+  run: () => void
+  tone?: 'primary' | 'ghost' | 'caution' | 'danger'
+  hint?: string
+  disabled?: boolean
+}
+/** A list written with conditions inline: `live && { … }`. */
+export type Actions = (Action | false | null | undefined)[]
+export const actions = (list: Actions) => list.filter((a): a is Action => !!a)
+
 interface UiState {
   page: Page
   selection: Selection
@@ -101,6 +118,8 @@ interface UiState {
   focusEntry: Id | null
   /** A command waiting to be typed into a session's terminal, which opens for it. */
   typed: { session: string; command: string } | null
+  /** The open right-click menu: where, its groups of lines, and the row it belongs to. */
+  menu: { x: number; y: number; groups: Action[][]; opener: HTMLElement } | null
 }
 
 const saved = (() => {
@@ -122,6 +141,7 @@ export const ui = createStore<UiState>({
   sessionPanes: [],
   focusEntry: null,
   typed: null,
+  menu: null,
 })
 
 ui.subscribe(() => {
@@ -229,6 +249,18 @@ export const openGithub = (repoId: Id, number: number, isPr: boolean) => {
   select('github', { github: [repoId, number, isPr] })
   if (isPr) send({ type: 'loadPrDetail', repoId, number })
 }
+/** Opens a right-click menu at the pointer. With nothing to offer, the click is left alone. */
+export const openMenu = (e: MouseEvent<HTMLElement>, groups: Actions[]) => {
+  const shown = groups.map(actions).filter((g) => g.length)
+  if (!shown.length) return
+  e.preventDefault()
+  e.stopPropagation()
+  // Opened from the keyboard (Shift+F10) there may be no pointer position: it opens at the row.
+  const box = e.currentTarget.getBoundingClientRect()
+  const at = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: box.left + 24, y: box.bottom - 4 }
+  ui.set({ menu: { ...at, groups: shown, opener: e.currentTarget } })
+}
+export const closeMenu = () => ui.set({ menu: null })
 export const openDialog = (dialog: Dialog) => ui.set({ dialog })
 export const closeDialog = () => ui.set({ dialog: null })
 export const confirmThen = (title: string, body: string, confirm: string, danger: boolean, commands: Command[]) =>

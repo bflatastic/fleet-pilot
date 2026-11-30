@@ -1,6 +1,6 @@
 // Claude Code sessions: live output, conversation history, tool activity and follow-ups.
 
-import { Archive, ArchiveRestore, ArrowRightLeft, ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Pencil, Pin, PinOff, Plus, Repeat, Send, Square, SquareTerminal, Wrench, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowRightLeft, ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, FolderOpen, ListTodo, Maximize2, Pencil, Pin, PinOff, Plus, Repeat, Send, Square, SquareTerminal, Trash2, Wrench, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState, QueuedMessage, RepeatedMessage } from '../../../shared/api'
@@ -11,10 +11,11 @@ import { MAX_PANES, sessionPanes } from '../../../shared/panes'
 import { QuestionCard } from './Inbox'
 import { AttachButton, AttachedImage, PickedImages, useImages } from '../components/Attachments'
 import { SessionChanges } from '../components/Changes'
+import { ActionItems } from '../components/ContextMenu'
 import { Markdown } from '../components/Markdown'
-import { Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
+import { ActionButtons, Badge, Banner, Chip, Code as CodeBlock, DetailHeader, Dot, EmptyState, Kbd, PageHeader, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
 import { bytes, clockSecs, duration, money, shortModel, spend, startOfToday, tokens, used } from '../lib/format'
-import { closeDetail, closePane, openBeside, openDialog, openRule, openSession, openTask, send, showSession, toast, ui, useUi, type SessionsView } from '../lib/store'
+import { closeDetail, closePane, confirmThen, openBeside, openDialog, openMenu, openRule, openSession, openTask, send, showSession, toast, ui, useUi, type Action, type Actions, type SessionsView } from '../lib/store'
 import { REMOTE, useMedia } from '../lib/web-api'
 import { SessionTimeline } from './Timeline'
 
@@ -23,6 +24,71 @@ const COPY_ID: Record<Session['agent'], string> = {
   claude: 'Copy the Claude Code session id (for claude --resume)',
   codex: 'Copy the Codex thread id (for codex resume)',
   gemini: 'Copy the Gemini conversation id',
+}
+
+/** What can be done to a session: the buttons of its header and the lines of its right-click menu. */
+function sessionActions(s: AppState, x: Session): { tools: Actions; handOver: Action[]; state: Actions; remove: Action | false } {
+  const live = isLive(x.status)
+  return {
+    tools: [
+      // Not from a phone: the folder would open on the computer.
+      !REMOTE && { label: 'Open working directory', hint: `Open working directory: ${x.cwd}`, icon: FolderOpen, run: () => window.api.openPath(x.cwd) },
+      {
+        label: 'Copy session id',
+        hint: COPY_ID[x.agent],
+        icon: Copy,
+        run: () => {
+          window.api.copy(x.thread ?? x.id)
+          toast('info', 'Session id copied')
+        },
+      },
+      { label: 'Rename', icon: Pencil, run: () => openDialog({ kind: 'renameSession', id: x.id, title: x.title }) },
+      !x.archived && { label: x.pinned ? 'Unpin' : 'Pin to the top of the list', icon: x.pinned ? PinOff : Pin, run: () => send({ type: 'pinSession', id: x.id, on: !x.pinned }) },
+      !live && {
+        label: x.archived ? 'Bring back to the list' : 'Archive',
+        hint: x.archived ? undefined : 'Archive: out of the list, kept and searchable',
+        icon: x.archived ? ArchiveRestore : Archive,
+        run: () => send({ type: 'archiveSession', id: x.id, on: !x.archived }),
+      },
+    ],
+    // The agents that could take this work over: the others whose CLI is found.
+    handOver: live
+      ? []
+      : agentChoices(s.env, x.agent)
+          .filter(([a]) => a !== x.agent)
+          .map(([agent, label]) => ({
+            label: `Hand over to ${label}`,
+            icon: ArrowRightLeft,
+            run: () => {
+              send({ type: 'handOff', session: x.id, agent })
+              toast('info', `Handed over to ${label}: its session is at the top of the list`)
+            },
+          })),
+    state: [
+      x.taskId != null && { label: `Task #${x.taskId}`, icon: ListTodo, run: () => openTask(x.taskId!) },
+      live && { label: 'Stop', hint: 'Interrupt and stop; send a message later to resume', icon: Square, tone: 'caution', run: () => send({ type: 'stopSession', id: x.id }) },
+    ],
+    remove: !live && {
+      label: 'Delete',
+      hint: 'Delete this conversation from Craft Pilot',
+      icon: Trash2,
+      tone: 'danger',
+      run: () =>
+        confirmThen(
+          `Delete “${x.title}”?`,
+          'The conversation is removed from Craft Pilot for good: its messages, its timeline and its answered questions. Archive it instead to keep it out of the way. Its folder, its branch and the agent’s own record of the conversation stay on disk.',
+          'Delete session',
+          true,
+          [{ type: 'deleteSession', id: x.id }],
+        ),
+    },
+  }
+}
+
+/** A session's right-click menu. `first`: lines for where it is clicked, above the rest. */
+export function sessionMenu(s: AppState, x: Session, first: Actions = []): Actions[] {
+  const a = sessionActions(s, x)
+  return [first, a.state, a.tools, a.handOver, [a.remove]]
 }
 
 export function SessionsPage({ s }: { s: AppState }) {
@@ -95,6 +161,7 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
                     selected={open}
                     className="group"
                     onClick={() => showSession(x.id)}
+                    menu={() => sessionMenu(s, x, [wide && selected != null && !open && { label: 'Open beside the open sessions', icon: Columns2, run: () => openBeside(x.id) }])}
                     // Ctrl+click adds the session beside the open ones, like the button on the row.
                     onClickCapture={(e) => {
                       if (!e.ctrlKey && !e.metaKey) return
@@ -192,65 +259,24 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
   const typed = useUi((u) => u.typed?.session === x.id)
   if (typed && tab !== 'terminal') setTab('terminal')
   const res = s.resources.perSession[x.id]
-  // The agents that could take this work over: the others whose CLI is found.
-  const others = isLive(x.status) ? [] : agentChoices(s.env, x.agent).filter(([a]) => a !== x.agent)
-  const actions = (
+  const a = sessionActions(s, x)
+  /** `remove`: with the delete button, where there is room for it. */
+  const actions = (remove: Action | false) => (
     <>
-      <button className="desktop-only btn btn-ghost btn-xs btn-square" title={`Open working directory: ${x.cwd}`} aria-label="Open working directory" onClick={() => window.api.openPath(x.cwd)}><FolderOpen size={14} /></button>
-      <button
-        className="btn btn-ghost btn-xs btn-square"
-        title={COPY_ID[x.agent]}
-        aria-label={COPY_ID[x.agent]}
-        onClick={() => {
-          window.api.copy(x.thread ?? x.id)
-          toast('info', 'Session id copied')
-        }}
-      >
-        <Copy size={14} />
-      </button>
-      <button className="btn btn-ghost btn-xs btn-square" title="Rename" aria-label="Rename" onClick={() => openDialog({ kind: 'renameSession', id: x.id, title: x.title })}>
-        <Pencil size={14} />
-      </button>
-      {!x.archived && (
-        <button className="btn btn-ghost btn-xs btn-square" title={x.pinned ? 'Unpin' : 'Pin to the top of the list'} aria-label={x.pinned ? 'Unpin' : 'Pin to the top of the list'} aria-pressed={x.pinned} onClick={() => send({ type: 'pinSession', id: x.id, on: !x.pinned })}>
-          {x.pinned ? <PinOff size={14} /> : <Pin size={14} />}
-        </button>
-      )}
-      {!isLive(x.status) && (
-        <button className="btn btn-ghost btn-xs btn-square" title={x.archived ? 'Bring back to the list' : 'Archive: out of the list, kept and searchable'} aria-label={x.archived ? 'Bring back to the list' : 'Archive'} onClick={() => send({ type: 'archiveSession', id: x.id, on: !x.archived })}>
-          {x.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
-        </button>
-      )}
-      {others.length > 0 && (
+      <ActionButtons icons small items={[...a.tools, remove]} />
+      {a.handOver.length > 0 && (
         <div className="dropdown dropdown-end">
           <button tabIndex={0} className="btn btn-ghost btn-xs btn-square" title="Hand over to another agent" aria-label="Hand over to another agent">
             <ArrowRightLeft size={14} />
           </button>
-          <ul tabIndex={0} className="dropdown-content menu menu-sm z-10 w-64 rounded-box border hairline bg-base-100 p-1 shadow-xl">
-            <li className="menu-title text-xs">Continue this work in a new session with</li>
-            {others.map(([agent, label]) => (
-              <li key={agent}>
-                <button
-                  onClick={() => {
-                    send({ type: 'handOff', session: x.id, agent })
-                    toast('info', `Handed over to ${label}: its session is at the top of the list`)
-                    // The menu closes when it loses the focus.
-                    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-                  }}
-                >
-                  {label}
-                </button>
-              </li>
-            ))}
+          <ul tabIndex={0} role="menu" className="dropdown-content menu menu-sm z-10 w-64 rounded-box border hairline bg-base-100 p-1 shadow-xl">
+            <li className="menu-title text-xs">Continue this work in a new session</li>
+            {/* The menu closes when it loses the focus. */}
+            <ActionItems items={a.handOver} before={() => document.activeElement instanceof HTMLElement && document.activeElement.blur()} />
           </ul>
         </div>
       )}
-      {x.taskId != null && <button className="btn btn-xs" onClick={() => openTask(x.taskId!)}><ListTodo size={13} /> Task #{x.taskId}</button>}
-      {isLive(x.status) && (
-        <button className="btn btn-xs btn-error btn-soft" title="Interrupt and stop; send a message later to resume" onClick={() => send({ type: 'stopSession', id: x.id })}>
-          <Square size={12} /> Stop
-        </button>
-      )}
+      <ActionButtons small items={a.state} />
     </>
   )
 
@@ -272,7 +298,8 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
             ...(res ? [`CPU ${Math.round(res.cpu / s.resources.cores)}%`, bytes(res.memory)] : []),
           ].join(' · ')}
         </span>
-        <span className="flex shrink-0 items-center gap-1 md:hidden">{actions}</span>
+        {/* No delete button here: the row is full, and a long press on the session in the list offers it. */}
+        <span className="flex shrink-0 items-center gap-1 md:hidden">{actions(false)}</span>
       </DetailHeader>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {/* Five tabs are wider than a phone: the row scrolls sideways there. */}
@@ -280,7 +307,7 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
           <Segmented<Tab> value={tab} onChange={setTab} options={[['conversation', 'Conversation'], ['changes', 'Changes'], ['tools', 'Tool activity'], ['instructions', 'Instructions'], ['terminal', 'Terminal']]} />
         </div>
         <span className="flex-1" />
-        <span className="flex items-center gap-2 max-md:hidden">{actions}</span>
+        <span className="flex items-center gap-2 max-md:hidden">{actions(a.remove)}</span>
       </div>
       {x.error && (
         <div className="mb-3">
@@ -330,7 +357,7 @@ function SessionPane({ s, x, active, className }: { s: AppState; x: Session; act
   return (
     // A click anywhere in a pane gives it the focus: list clicks then replace this pane.
     <section className={`surface flex min-h-0 min-w-0 flex-col p-3 animate-in ${active ? 'outline-1 -outline-offset-1 outline-primary/60' : ''} ${className}`} onPointerDownCapture={() => active || showSession(x.id)}>
-      <div className="mb-2 flex items-center gap-1.5">
+      <div className="mb-2 flex items-center gap-1.5" onContextMenu={(e) => openMenu(e, sessionMenu(s, x))}>
         <Dot tone={stalled ? 'warning' : SESSION_TONE[x.status]} pulse={x.status === 'working' && !stalled} />
         <h2 className="ml-1 min-w-0 flex-1 truncate text-sm font-semibold" title={`${x.title} · ${shortModel(x.model)} · ${x.turns} turns · ${used(x)}`}>
           {x.title}
