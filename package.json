@@ -1,7 +1,7 @@
 {
   "name": "fleet-pilot",
   "productName": "Fleet Pilot",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Desktop command center for Claude Code sessions, tasks, worktrees and GitHub PRs",
   "private": true,
   "license": "MIT",
