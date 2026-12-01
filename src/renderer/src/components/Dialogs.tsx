@@ -7,7 +7,7 @@ import type { AppState, Loadable } from '../../../shared/api'
 import { BATCH_MAX, REPEAT_MINUTES } from '../../../shared/api'
 import { MERGE_METHOD_LABEL, parseRepoSlug, type MergeMethod, type RemoteRepo } from '../../../shared/github'
 import type { AgentKind, AgentProfile, Id, Workflow } from '../../../shared/model'
-import { AGENT_EFFORTS, AGENT_LABEL, agentChoices, CLAUDE_MODELS, isTerminal, WORKFLOW_FIX } from '../../../shared/model'
+import { AGENT_EFFORTS, AGENT_LABEL, agentChoices, CLAUDE_MODELS, isTerminal, WORKFLOW_TRIAGE } from '../../../shared/model'
 import { agoIso, priorityLabel } from '../lib/format'
 import { closeDialog, go, send, useUi, type Dialog, type RepoSource } from '../lib/store'
 import { REMOTE } from '../lib/web-api'
@@ -346,7 +346,7 @@ function NonStopDialog({ s, repoId }: { s: AppState; repoId: Id }) {
   const now = s.nonStop[repoId]
   const repo = s.repos.find((r) => r.id === repoId)
   const usual = (key: string) => (s.workflows.some((w) => w.key === key) ? key : '')
-  const [issues, setIssues] = useState(now ? (now.issues === false ? OFF : now.issues) : usual(WORKFLOW_FIX))
+  const [issues, setIssues] = useState(now ? (now.issues === false ? OFF : now.issues) : usual(WORKFLOW_TRIAGE))
   const [prs, setPrs] = useState(now ? (now.prs === false ? OFF : now.prs) : usual('pr-review'))
   const kind = (v: string) => (v === OFF ? false : v)
   const save = (on: boolean) => {
