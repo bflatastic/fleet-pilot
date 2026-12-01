@@ -1,6 +1,6 @@
 // The contract between the engine (main process) and the UI (renderer).
 
-import type { NewImage } from './attachments'
+import type { NewAttachment } from './attachments'
 import type { Issue, PrDetail, PullRequest, RemoteRepo, WriteOp } from './github'
 import type {
   Activity,
@@ -322,10 +322,12 @@ export interface Api {
   onState(cb: (s: AppState) => void): () => void
   transcript(sessionId: string): Promise<TranscriptEntry[]>
   onTranscript(cb: (e: TranscriptEntry) => void): () => void
-  /** Stores an image to attach and resolves with its name, which the message then carries (see shared/attachments.ts). */
-  attach(image: NewImage): Promise<string>
+  /** Stores an image or file to attach and resolves with its name, which the message then carries (see shared/attachments.ts). */
+  attach(a: NewAttachment): Promise<string>
   /** Where the page loads a stored image from. */
   attachmentUrl(name: string): string
+  /** An attached file: shown in its folder on the computer, downloaded on a phone. */
+  openAttachment(name: string): void
   /** Messages in any conversation that contain `query` (three letters or more), newest first. */
   search(query: string): Promise<SearchHit[]>
   /** What a session changed in its folder. Rejects when the folder is gone or is not a git repository. */

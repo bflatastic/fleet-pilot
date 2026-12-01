@@ -49,7 +49,7 @@ export function dayLabel(ms: number): string {
 
 export function bytes(b: number): string {
   const gb = 1024 ** 3
-  return b >= gb ? `${(b / gb).toFixed(1)} GB` : `${Math.round(b / 1024 ** 2)} MB`
+  return b >= gb ? `${(b / gb).toFixed(1)} GB` : b >= 1024 ** 2 ? `${Math.round(b / 1024 ** 2)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`
 }
 
 /**

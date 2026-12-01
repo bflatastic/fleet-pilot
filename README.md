@@ -59,7 +59,7 @@ SQLite file, and the agent command-line tools you already have.
 **Sessions**
 
 - **A chat with each agent.** Markdown, folded tool calls ("Ran 3 commands, read 2 files"), images
-  you attach, and messages that queue while the agent is busy or repeat on a schedule.
+  and files you attach (on a phone: from the camera, the photo library or Files), and messages that queue while the agent is busy or repeat on a schedule.
 - **Changes.** The session's diff against the default branch. Comment on lines and send the
   comments to the agent as one message.
 - **A terminal** in the session's folder, for what only you can do: a login, a password.
@@ -236,7 +236,8 @@ Built with Electron, React, TypeScript, Tailwind CSS and daisyUI.
 
 ## How your repositories stay safe
 
-- Agents work in isolated git worktrees on `cp/…` branches. Your own checkout is never modified.
+- Agents work in isolated git worktrees, each on a branch named for the work: `bug/12-login-crash`,
+  `feat/…`, `docs/…`, `chore/…`. Your own checkout is never modified.
 - Pushes to `main` or `master` are always denied. Force pushes and deleting remote branches ask
   first, in the Inbox.
 - Whether agents may merge their own pull requests is a setting: allowed (the default), ask in the

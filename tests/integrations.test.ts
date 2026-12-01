@@ -16,10 +16,10 @@ import { keyFile } from '../src/main/secret'
 import { Store } from '../src/main/engine/store'
 import { allowPrefixes, commandParts, isRulePrefix, looksLikeCommand } from '../src/shared/commands'
 import { mergePrs, parseRepoSlug, type PullRequest } from '../src/shared/github'
-import { imageMime, isAttachment, splitImages, withImages, withoutImages } from '../src/shared/attachments'
+import { fileLabel, fileMark, imageMark, imageMime, isAttachment, splitImages, storedFileName, withAttachments, withFilePaths, withImages, withoutImages } from '../src/shared/attachments'
 import { parseDiff, reviewMessage } from '../src/shared/diff'
 import { parseInline, parseMarkdown } from '../src/shared/markdown'
-import { interrupts, isLimited, planLabel, usageLevel, usageWindows } from '../src/shared/model'
+import { interrupts, isLimited, isTaskBranch, planLabel, taskBranch, usageLevel, usageWindows } from '../src/shared/model'
 import { closeOnePane, openInNewPane, sessionPanes, showInPane } from '../src/shared/panes'
 import { spend } from '../src/renderer/src/lib/format'
 import { isTransient } from '../src/main/engine/github'
@@ -143,6 +143,24 @@ describe('claude protocol', () => {
     // A session in the developer's own checkout may be on main.
     expect(allow('main')).toBe(false)
     expect(allow(null)).toBe(false)
+    expect(allow('bug/12-login-crash')).toBe(true)
+    // One of the developer's own branches that happens to share a prefix is not a task's.
+    expect(allow('feat/login')).toBe(false)
+  })
+  it('names task branches for the kind of work, and pushes only the own one without asking', () => {
+    expect(taskBranch(12, 'login-crash', 'bug-fix', null)).toBe('bug/12-login-crash')
+    expect(taskBranch(3, 'dark-mode', 'feature', null)).toBe('feat/3-dark-mode')
+    expect(taskBranch(4, 'readme', 'documentation', null)).toBe('docs/4-readme')
+    expect(taskBranch(5, 'bump-deps', 'maintenance', null)).toBe('chore/5-bump-deps')
+    expect(taskBranch(6, 'misc', null, null)).toBe('task/6-misc')
+    expect(taskBranch(7, 'ignored', 'pr-review', 2714)).toBe('pr/2714-7')
+    for (const b of ['bug/12-login-crash', 'feat/3-dark-mode', 'pr/2714-7', 'task/6-misc', 'cp/2-fix', 'cp/pr-9-4']) expect([b, isTaskBranch(b)]).toEqual([b, true])
+    for (const b of ['feat/login', 'bug/fix-it', 'main', 'release/1.0']) expect([b, isTaskBranch(b)]).toEqual([b, false])
+
+    const allow = (branch: string) => JSON.parse(gitGuard({ merge: 'allow', branch })).permissions.allow as string[]
+    expect(allow('bug/12-login-crash')).toEqual(expect.arrayContaining(['Bash(git push -u origin bug/12-login-crash)', 'Bash(git push origin bug/12-login-crash *)', 'Bash(git push origin *:refs/heads/bug/12-login-crash)']))
+    // Another branch with the same prefix is not this session's to push.
+    expect(allow('bug/12-login-crash').some((r) => r.includes('bug/13') || r.includes('bug/*'))).toBe(false)
   })
   it('tells auto mode which repositories and steps are expected', () => {
     const guard = (merge: 'allow' | 'ask', auto: boolean) => JSON.parse(gitGuard({ merge, auto, repos: ['acme/editor', 'acme/libs'] })) as { autoMode?: { environment: string[]; allow: string[] } }
@@ -559,6 +577,22 @@ describe('attached images', () => {
     expect([a, b].map(isAttachment)).toEqual([true, true])
     expect(['../x.png', 'x.png', `${a}/../y`, `${'0a'.repeat(16)}.svg`].map(isAttachment)).toEqual([false, false, false, false])
     expect([a, b].map(imageMime)).toEqual(['image/png', 'image/jpeg'])
+  })
+  it('keeps a file under its own name, made safe, and tells the agent where to read it', () => {
+    const id = '7e'.repeat(16)
+    const stored = storedFileName(id, '../Q3 report (final).pdf')
+    expect(stored).toBe(`${id}-_Q3_report_final_.pdf`)
+    expect(storedFileName(id, '..')).toBe(`${id}-file`)
+    expect([stored, `${id}-notes.txt`].map(isAttachment)).toEqual([true, true])
+    expect([`${id}-a/b`, `${id}-`, `${id}x.txt`].map(isAttachment)).toEqual([false, false, false])
+    expect(fileLabel(stored)).toBe('_Q3_report_final_.pdf')
+
+    const message = withAttachments('read this', [fileMark('Q3 report.pdf', stored), imageMark(a)])
+    expect(message).toBe(`read this\n\n[Q3 report.pdf](attachment:${stored})\n![image](attachment:${a})`)
+    // The agent gets the file's path in the words and the image as an image.
+    expect(splitImages(withFilePaths(message, (n) => `/data/attachments/${n}`))).toEqual({ text: `read this\n\n[Attached file "Q3 report.pdf": /data/attachments/${stored}]\n[Image #1]`, images: [a] })
+    expect(withoutImages(message)).toBe('read this\n\nQ3 report.pdf')
+    expect(parseInline(`see [Q3 report.pdf](attachment:${stored})`)).toEqual(['see ', { t: 'file', name: stored, label: 'Q3 report.pdf' }])
   })
 })
 

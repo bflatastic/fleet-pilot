@@ -200,8 +200,9 @@ child processes; it reads `AppState` and sends `Command`s through `window.api`.
 **Task → session.** The scheduler picks the next runnable task (`core.nextRunnable`): approved,
 dependencies done, a free slot under the concurrency limit, highest priority, then manual
 order. It marks the task Running immediately, so it can't be picked twice. It then prepares a
-worktree (`git fetch` + `git worktree add -b cp/<id>-<slug>`; PR tasks branch from
-`refs/fleet-pilot/pr-<n>`), composes rules, and starts the task's agent.
+worktree (`git fetch` + `git worktree add -b <kind>/<id>-<slug>`, the kind from the workflow:
+`bug/`, `feat/`, `docs/`, `chore/`, `test/`, … (`shared/model.ts` `taskBranch`); PR tasks branch
+from `refs/fleet-pilot/pr-<n>` onto `pr/<n>-<id>`), composes rules, and starts the task's agent.
 
 **Questions.** Every permission request (Claude Code's `can_use_tool`, an approval from Codex or
 Gemini) and every question an agent asks becomes a `Question`. The session moves to
@@ -231,7 +232,8 @@ Craft Pilot before 0.4: a data folder from then (`CraftPilot\Craft Pilot\data`, 
 
 ## Safety model
 
-- Agents work in isolated worktrees on `cp/…` branches; the main checkout is never modified.
+- Agents work in isolated worktrees on task branches named for the work (`bug/…`, `feat/…`); the
+  main checkout is never modified.
 - Worktree removal is never forced without explicit confirmation, so uncommitted work is preserved.
 - Session permission rules (`engine.gitGuard`):
   - pushes to `main`/`master` are always denied;

@@ -297,6 +297,27 @@ export const WORKFLOW_TRIAGE = 'issue-triage'
 export const WORKFLOW_FIX = 'bug-fix'
 export const WORKFLOW_FEATURE = 'feature'
 
+/** A task branch says what the work is: `bug/12-login-crash`, `feat/…`. Other workflows use `task/`. */
+const BRANCH_PREFIX: Record<string, string> = {
+  [WORKFLOW_FIX]: 'bug',
+  [WORKFLOW_FEATURE]: 'feat',
+  [WORKFLOW_NEW_APP]: 'feat',
+  [WORKFLOW_TRIAGE]: 'triage',
+  [WORKFLOW_PROJECT]: 'work',
+  documentation: 'docs',
+  maintenance: 'chore',
+  testing: 'test',
+  'security-review': 'security',
+}
+
+/** The branch a task works on: by its workflow, or `pr/<number>-<id>` for a pull request's. */
+export const taskBranch = (id: number, slug: string, workflow: string | null, pr: number | null) =>
+  pr != null ? `pr/${pr}-${id}` : `${BRANCH_PREFIX[workflow ?? ''] ?? 'task'}/${id}-${slug}`
+
+/** A branch Fleet Pilot made for a task (see `taskBranch`; `cp/…` before 0.8), not one of yours that shares a prefix. */
+export const isTaskBranch = (b: string | null | undefined) => !!b && TASK_BRANCH.test(b)
+const TASK_BRANCH = new RegExp(`^(${[...new Set(Object.values(BRANCH_PREFIX))].join('|')}|task|pr|cp)/(pr-)?\\d+-`)
+
 export interface Workflow {
   key: string
   name: string

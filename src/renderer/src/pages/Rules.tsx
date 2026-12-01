@@ -261,7 +261,7 @@ function Composition({ s }: { s: AppState }) {
   const [workflow, setWorkflow] = useState<string | null>(null)
   const composed = useMemo(() => {
     const repo = s.repos.find((r) => r.id === repoId) ?? null
-    return compose(applicableRules(s.rules, repoId, workflow), templateVars(null, repo, 'cp/123-example', '<worktree path>', workflow))
+    return compose(applicableRules(s.rules, repoId, workflow), templateVars(null, repo, 'bug/123-example', '<worktree path>', workflow))
   }, [s.rules, s.repos, repoId, workflow])
   return (
     <div>
