@@ -1,7 +1,7 @@
 // Issues and pull requests across every registered repository, with one-click agent workflows.
 // Every GitHub write goes through a confirmation dialog.
 
-import { CircleCheck, CircleDot, CircleX, Clock, Copy, ExternalLink, GitMerge, GitPullRequest, Layers, MessageSquare, Play, Plus, RefreshCw, Tag, ThumbsUp, X } from 'lucide-react'
+import { CircleCheck, CircleDot, CircleX, Clock, Copy, ExternalLink, GitMerge, GitPullRequest, Infinity as NonStop, Layers, MessageSquare, Play, Plus, RefreshCw, Tag, ThumbsUp, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import type { AppState } from '../../../shared/api'
@@ -15,6 +15,7 @@ import { PullRequestChanges } from '../components/Changes'
 import { Markdown } from '../components/Markdown'
 import { ActionButtons, Avatar, Badge, Banner, Card, DetailHeader, EmptyState, LabelChip, PageHeader, Row, SearchInput, Section, Segmented, Spinner, SplitView, TaskBadge } from '../components/ui'
 import { ago, agoIso } from '../lib/format'
+import { nonStopBanner } from './Overview'
 import { closeDetail, go, openDialog, openGithub, openTask, send, toast, ui, useUi, type Action, type Actions } from '../lib/store'
 
 export function CheckIcon({ sum }: { sum: CheckSummary }) {
@@ -165,6 +166,7 @@ export function GithubPage({ s }: { s: AppState }) {
     ui.set((u) => ({ selection: { ...u.selection, github: null } }))
   }
   const selected = sel ? s.github[sel[0]]?.[sel[2] ? 'prs' : 'issues'].find((x) => x.number === sel[1]) : undefined
+  const nonStop = nonStopBanner(s)
 
   return (
     <>
@@ -214,10 +216,19 @@ export function GithubPage({ s }: { s: AppState }) {
             >
               <Layers size={14} /> One agent for these
             </button>
+            <button
+              className={`btn btn-sm ${repo != null && s.nonStop[repo] ? 'btn-success btn-soft' : ''}`}
+              disabled={repo == null}
+              title={repo == null ? 'Pick a repository first' : 'Keep working through its issues and pull requests until you stop it'}
+              onClick={() => repo != null && openDialog({ kind: 'nonStop', repoId: repo })}
+            >
+              <NonStop size={14} /> {repo != null && s.nonStop[repo] ? 'Non-stop: on' : 'Work non-stop'}
+            </button>
             <div className="ml-auto max-md:w-full">
               <SearchInput value={search} onChange={setSearch} placeholder="Search title, #number, author" className="w-64 max-md:w-full" />
             </div>
           </div>
+          {nonStop && <div className="mb-2">{nonStop}</div>}
           {Object.entries(s.github)
             .filter(([rid, g]) => g.error && inScope([rid, g]))
             .map(([rid, g]) => (

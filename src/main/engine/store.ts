@@ -10,6 +10,7 @@ import type {
   GitAudit,
   Id,
   Level,
+  NonStop,
   Project,
   Question,
   QuestionKind,
@@ -653,6 +654,8 @@ export class Store {
   /** Scheduled scripts. One cut off by closing the app is not running any more. */
   scripts = () => this.kv<Script[]>('scripts', []).map((x) => ({ ...x, running: false }))
   saveScripts = (x: Script[]) => this.setKv('scripts', x)
+  nonStop = () => this.kv<Record<Id, NonStop>>('nonStop', {})
+  saveNonStop = (x: Record<Id, NonStop>) => this.setKv('nonStop', x)
   saveSettings(x: Settings) {
     this.run("INSERT INTO kv(key, value) VALUES ('settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(x))
   }

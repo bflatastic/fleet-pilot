@@ -19,6 +19,20 @@ function greeting() {
   return `${h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'}. Here's what your agents are up to.`
 }
 
+/** Which repositories are worked on non-stop, with a way to stop. Shown on Overview and Issues & PRs. */
+export function nonStopBanner(s: AppState) {
+  const ids = Object.keys(s.nonStop).map(Number)
+  const names = ids.map((id) => s.repos.find((r) => r.id === id)?.name).filter(Boolean)
+  if (!names.length) return null
+  const stop = () => ids.forEach((repoId) => send({ type: 'setNonStop', repoId, issues: false, prs: false }))
+  return (
+    <Banner key="n" tone="success" action={<button className="btn btn-xs btn-ghost" onClick={stop}>Stop</button>}>
+      Working non-stop on {names.join(', ')}: open issues and pull requests become tasks as agents free up, {s.settings.maxConcurrent} at a time.
+      {s.settings.schedulerPaused && ' Waiting while the queue is paused.'}
+    </Banner>
+  )
+}
+
 export function EnvironmentBanners({ s }: { s: AppState }) {
   const other = s.settings.agent === 'claude' ? null : s.env[s.settings.agent]
   const items = [
@@ -33,6 +47,7 @@ export function EnvironmentBanners({ s }: { s: AppState }) {
       </Banner>
     ),
     s.env.git?.ok === false && <Banner key="t" tone="error">Git unavailable: {s.env.git.detail}</Banner>,
+    nonStopBanner(s),
     s.settings.schedulerPaused && (
       <Banner key="p" tone="info" action={<button className="btn btn-xs btn-ghost" onClick={() => send({ type: 'setSchedulerPaused', paused: false })}>Resume</button>}>
         The queue is paused. Running sessions continue, but no new tasks start.

@@ -10,6 +10,7 @@ import type {
   GitAudit,
   Id,
   Millis,
+  NonStop,
   Project,
   Question,
   Repo,
@@ -145,6 +146,8 @@ export interface AppState {
   repeated: Record<string, RepeatedMessage[]>
   /** Commands that run on a schedule. Kept across restarts. */
   scripts: Script[]
+  /** Repositories worked on non-stop, by id. Kept across restarts. */
+  nonStop: Record<Id, NonStop>
   githubWrites: string[]
 }
 
@@ -300,6 +303,8 @@ export type Command =
   | { type: 'importFromGithub'; repoId: Id; number: number; isPr: boolean; workflow: string | null; startNow: boolean }
   /** One task, started now, for many issues or pull requests of a repository, read from one file. */
   | { type: 'batchTask'; repoId: Id; numbers: number[]; isPr: boolean; workflow: string | null }
+  /** Work on a repository's issues and pull requests until told to stop; both `false` stops. */
+  | { type: 'setNonStop'; repoId: Id; issues: string | false; prs: string | false }
   | { type: 'githubWrite'; repoId: Id; op: WriteOp }
   /** `token` is what `claude setup-token` printed for that account. It is stored encrypted and never sent back. */
   | { type: 'addAccount'; name: string; token: string }

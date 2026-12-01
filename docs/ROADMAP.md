@@ -2,6 +2,13 @@
 
 ## Done
 
+### v0.6: non-stop work
+
+- A repository can be worked on non-stop (Issues & PRs → Work non-stop): its open issues and pull
+  requests become tasks as agents free up, newest and oldest in turns, until you stop it. New ones
+  are found within two minutes. An item already worked on is taken again only when it changes on
+  GitHub, and drafts are left alone.
+
 ### v0.5: a coder and a reviewer, batch tasks, scheduled scripts
 
 - A workflow can name who does its work and who reviews it, each an agent with its own model and

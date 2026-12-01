@@ -46,6 +46,8 @@ SQLite file, and the agent command-line tools you already have.
   history. Closing the app does not cost the work in flight: it continues when the app starts again.
 - **Tasks from GitHub.** Turn an issue or a pull request into a task in one click, with protection
   against importing it twice, or hand a whole list to one agent, which reads it from one file.
+- **Non-stop work.** Turn it on for a repository and its open issues and pull requests become
+  tasks as agents free up, new ones within minutes and the backlog too, until you stop it.
 - **Scheduled scripts.** Commands that run in a repository on a schedule, without an agent: keeping
   pull request branches up to date, say.
 - **Workflows.** Bug fix, feature, PR review, security review, testing, documentation and more.

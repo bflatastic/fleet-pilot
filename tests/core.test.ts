@@ -14,6 +14,8 @@ import {
   isGitCommand,
   mergeNotice,
   nextRunnable,
+  nextUp,
+  NONSTOP_COOLDOWN,
   openDependencies,
   render,
   reorder,
@@ -208,5 +210,31 @@ describe('digest', () => {
     expect(text.startsWith('# 1 issue in a/b\n\n## #3 Crash\n')).toBe(true)
     expect(text.length).toBeLessThan(1000)
     expect(batchMessage('1 issue', 'C:/d/a.md')).toContain('\n\n`C:/d/a.md`\n\n')
+  })
+})
+
+describe('non-stop work', () => {
+  const at = Date.parse('2026-12-01T12:00:00Z')
+  const item = (number: number, isPr: boolean, updatedAt = '2026-11-01T00:00:00Z') => ({ number, isPr, updatedAt })
+  const done = (id: number, n: number, source: 'issue' | 'pr', finishedAt: number, status: TaskStatus = 'completed') => ({ ...task(id, status), source, sourceNumber: n, finishedAt })
+  it('takes newest and oldest in turns, pull requests and issues too', () => {
+    const items = [1, 2, 3, 4].map((n) => item(n, false)).concat([5, 6, 7].map((n) => item(n, true)))
+    expect(nextUp(items, [], 1, at, 7).map((x) => x.number)).toEqual([7, 4, 5, 1, 6, 3, 2])
+    expect(nextUp(items, [], 1, at, 2).map((x) => x.number)).toEqual([7, 4])
+  })
+  it('skips what a task is on, and what one finished until it changes and the cooldown passes', () => {
+    const items = [item(1, false), item(2, false, '2026-12-01T11:59:00Z'), item(3, true, '2026-12-01T11:00:00Z'), item(4, false)]
+    const tasks = [
+      { ...task(1, 'running'), source: 'issue' as const, sourceNumber: 1 },
+      // Changed since its task, but that ended only five minutes ago.
+      done(2, 2, 'issue', at - 5 * 60_000),
+      // Changed since its task, which ended long enough ago.
+      done(3, 3, 'pr', at - NONSTOP_COOLDOWN - 2 * 3600_000, 'failed'),
+      // Not changed since its task.
+      done(4, 4, 'issue', at - 2 * NONSTOP_COOLDOWN),
+      // Another repository's task on the same number does not count.
+      { ...done(5, 1, 'issue', 0), repoId: 2 },
+    ]
+    expect(nextUp(items, tasks, 1, at, 10).map((x) => x.number)).toEqual([3])
   })
 })

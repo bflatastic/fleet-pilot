@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { AppState, NewTask } from '../src/shared/api'
 import { withImages } from '../src/shared/attachments'
 import type { Settings, TaskStatus } from '../src/shared/model'
-import { questionChoices } from '../src/shared/model'
+import { isTerminal, questionChoices } from '../src/shared/model'
 import { Engine } from '../src/main/engine/engine'
 import { tempRepo } from './helpers'
 
@@ -517,6 +517,32 @@ describe('repeating messages', () => {
     again.command({ type: 'renameSession', id, title: '   ' })
     expect(again.state.sessions[0].title).toBe('PR watch')
   })
+})
+
+describe('non-stop work', () => {
+  it('turns open issues and pull requests into approved tasks as slots free up, until stopped', async () => {
+    const { e, repoId } = await setup({ requireApproval: true, maxConcurrent: 1 })
+    const base = { body: 'b', author: null, labels: [], updatedAt: '2026-11-30T00:00:00Z' }
+    const issue = (number: number) => ({ ...base, number, title: `Issue ${number}`, state: 'OPEN', url: `u/${number}`, assignees: [], createdAt: '' })
+    const pr = (number: number, isDraft = false) => ({
+      ...base, number, title: `PR ${number}`, url: `u/${number}`, headRefName: 'x', baseRefName: 'main', isDraft, mergeable: 'MERGEABLE', reviewDecision: null, statusCheckRollup: [], additions: 1, deletions: 0, changedFiles: 1,
+    })
+    e.state.github[repoId] = { issues: [issue(1), issue(2)], prs: [pr(3), pr(4, true)], loading: false, error: null, fetchedAt: 1 }
+    e.command({ type: 'setNonStop', repoId, issues: 'bug-fix', prs: 'pr-review' })
+    expect(e.state.nonStop[repoId]).toEqual({ issues: 'bug-fix', prs: 'pr-review' })
+    // One slot, plus one task ready to go.
+    await waitFor(e, 'the first two', (s) => s.tasks.length === 2)
+    expect(e.state.tasks.map((t) => t.sourceNumber)).toEqual([3, 2])
+    expect(e.state.tasks[0]).toMatchObject({ source: 'pr', workflow: 'pr-review' })
+    expect(e.state.tasks.every((t) => t.status !== 'draft')).toBe(true)
+    await waitFor(e, 'the rest, as slots free up', (s) => s.tasks.length === 3 && s.tasks.every((t) => isTerminal(t.status)))
+    expect(e.state.tasks.find((t) => t.sourceNumber === 1)).toMatchObject({ workflow: 'bug-fix', status: 'completed' })
+    // A draft is left alone, and what was done is not taken again.
+    await new Promise((r) => setTimeout(r, 5500))
+    expect(e.state.tasks).toHaveLength(3)
+    e.command({ type: 'setNonStop', repoId, issues: false, prs: false })
+    expect(e.state.nonStop).toEqual({})
+  }, 90_000)
 })
 
 describe('scheduled scripts', () => {
