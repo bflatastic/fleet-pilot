@@ -2,6 +2,12 @@
 
 ## Done
 
+### v0.7.2: a notifications menu on phones
+
+- On a phone, what needs you no longer pops up over the page: it waits behind a bell in the title
+  bar, which counts what is new. A tap on an entry opens its session or task. Toasts for your own
+  actions still show.
+
 ### v0.7.1: more agents at once
 
 - Concurrent agents goes up to the number of CPU cores (at least 16), instead of stopping at 8.
