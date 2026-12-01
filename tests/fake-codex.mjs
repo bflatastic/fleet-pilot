@@ -6,6 +6,8 @@
 // QUESTION asks the developer a question and waits, TIMEOUT asks one that
 // Codex withdraws by itself after the turn, FAIL ends the turn with an error, HANG does nothing
 // until interrupted. A message steered into a running turn is acknowledged with "Also noted".
+// Asked to review (Fleet Pilot's review message), it asks for changes in round 1 and approves
+// after that, or in every round with $FAKE_CODEX_PICKY set.
 // A resumed thread reports token totals that include its earlier runs, like the real one.
 import fs from 'node:fs'
 import readline from 'node:readline'
@@ -54,6 +56,9 @@ function finish(turnId, status, error = null) {
 async function runTurn(turnId, text) {
   const scope = { threadId: thread, turnId }
   notify('turn/started', { threadId: thread, turn: { id: turnId, status: 'inProgress', items: [], error: null } })
+  // A review message is no test script: its words (CHANGES) would read as keywords.
+  const review = !text.startsWith('Review the commits') ? null : text.includes('(round 1 of') ? 'first' : 'again'
+  if (review) text = ''
   if (text.includes('HANG')) return
   const thinking = { type: 'reasoning', id: `${turnId}-think`, summary: [], content: [] }
   notify('item/started', { item: thinking, ...scope })
@@ -84,6 +89,10 @@ async function runTurn(turnId, text) {
   total.inputTokens += 10
   total.outputTokens += 20
   notify('thread/tokenUsage/updated', { ...scope, tokenUsage: { total: { ...total }, last: { inputTokens: 10, outputTokens: 20 }, modelContextWindow: null } })
+  if (review) {
+    const pick = review === 'first' || process.env.FAKE_CODEX_PICKY ? 'src/a.ts:3 drops the error.\n\nCHANGES REQUESTED' : 'Nothing left to change.\n\nAPPROVED'
+    say(turnId, pick)
+  }
   if (text.includes('FAIL')) finish(turnId, 'failed', { message: 'it broke', codexErrorInfo: null, additionalDetails: null })
   else finish(turnId, 'completed')
   if (optional != null) setTimeout(() => notify('serverRequest/resolved', { threadId: thread, requestId: optional }), 100)

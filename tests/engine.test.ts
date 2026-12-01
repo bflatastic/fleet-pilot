@@ -519,6 +519,36 @@ describe('repeating messages', () => {
   })
 })
 
+describe('scheduled scripts', () => {
+  it('runs a script in its repository at once and when due, and tells only of failures', async () => {
+    const { e, repoId } = await setup({ notifications: true })
+    const repo = e.state.repos[0]
+    e.command({ type: 'addScript', repoId, name: 'Rebase', command: 'node -e "console.log(process.cwd())"', everyMinutes: 15 })
+    await waitFor(e, 'the first run', (s) => s.scripts[0]?.last != null)
+    const [x] = e.state.scripts
+    expect(x).toMatchObject({ name: 'Rebase', enabled: true, running: false, last: { code: 0 } })
+    expect(fs.realpathSync(x.last!.output)).toBe(fs.realpathSync(repo.path))
+    expect(x.next - Date.now()).toBeGreaterThan(14 * 60_000)
+    expect(e.state.activity.some((a) => a.message === `Script Rebase in ${repo.name} ran`)).toBe(true)
+
+    e.command({ type: 'addScript', repoId, name: '', command: 'node -e "console.log(\'no remote\'); process.exit(3)"', everyMinutes: 60 })
+    await waitFor(e, 'the failure', (s) => s.scripts[1]?.last != null)
+    expect(e.state.scripts[1]).toMatchObject({ name: expect.stringMatching(/^node -e/), last: { code: 3, output: 'no remote' } })
+    expect(notices.some((n) => n === `Script failed: ${e.state.scripts[1].name} in ${repo.name}: no remote`)).toBe(true)
+
+    // Off, it is not run when due; outside the limits, nothing is added.
+    e.command({ type: 'enableScript', id: x.id, on: false })
+    e.state.scripts[0].next = Date.now() - 1
+    await new Promise((r) => setTimeout(r, 1200))
+    expect(e.state.scripts[0].last!.at).toBe(x.last!.at)
+    e.command({ type: 'addScript', repoId, name: 'x', command: 'echo', everyMinutes: 1 })
+    e.command({ type: 'addScript', repoId, name: 'x', command: '  ', everyMinutes: 60 })
+    expect(e.state.scripts).toHaveLength(2)
+    e.command({ type: 'removeScript', id: x.id })
+    expect(e.state.scripts.map((s) => s.id)).toEqual([2])
+  })
+})
+
 describe('session list', () => {
   it('pins and archives a session, and a new message brings an archived one back', async () => {
     const { e, repoId } = await setup({ requireApproval: false })
@@ -754,6 +784,83 @@ describe('engine with Codex', () => {
     // Not to the agent it already is, and not while it runs.
     e.command({ type: 'handOff', session: next.id, agent: 'codex' })
     expect(e.state.sessions).toHaveLength(2)
+  })
+
+  it('gives many issues to one agent in one file, leaving out those that have a task', async () => {
+    const { e, repoId } = await codex({ agent: 'claude' })
+    const issue = (number: number) => ({ number, title: `Issue ${number}`, body: `Body ${number}`, state: 'OPEN', url: `https://github.com/a/b/issues/${number}`, author: null, labels: [], assignees: [], updatedAt: '2026-11-30', createdAt: '2026-11-30' })
+    e.state.github[repoId] = { issues: [issue(1), issue(2), issue(3)], prs: [], loading: false, error: null, fetchedAt: 1 }
+    e.command({ type: 'importFromGithub', repoId, number: 2, isPr: false, workflow: null, startNow: false })
+    await waitFor(e, 'the task of #2', (s) => s.tasks.length === 1)
+    e.command({ type: 'batchTask', repoId, numbers: [1, 2, 3, 99], isPr: false, workflow: 'issue-triage' })
+    const t = e.state.tasks[1]
+    expect(t).toMatchObject({ title: `2 issues in ${e.state.repos[0].name}`, workflow: 'issue-triage', source: 'manual' })
+    const file = /`([^`]+\.md)`/.exec(t.description)![1]
+    expect(path.dirname(file)).toBe(path.join(e.state.dataDir, 'digests'))
+    const text = fs.readFileSync(file, 'utf8')
+    expect(text).toContain('## #1 Issue 1')
+    expect(text).toContain('## #3 Issue 3')
+    expect(text).not.toContain('#2')
+    expect(e.state.activity.some((a) => a.message === 'Left out 2 issues that already have a task or are no longer open')).toBe(true)
+    await waitFor(e, 'completion', (s) => s.tasks[1]?.status === 'completed')
+  })
+
+  const reviewed = (reviewRounds: number) =>
+    ({ type: 'setWorkflowAgents', key: 'bug-fix', coder: { agent: 'claude', model: 'opus', effort: 'medium' }, reviewer: { agent: 'codex', model: 'codex-fast', effort: 'low' }, reviewRounds }) as const
+
+  it('has Codex review what Claude wrote until it approves, then Claude ships it', async () => {
+    const { e, repoId, log } = await codex({ agent: 'gemini' })
+    e.command(reviewed(3))
+    expect(e.state.workflows.find((w) => w.key === 'bug-fix')).toMatchObject({ coder: { agent: 'claude', model: 'opus' }, reviewer: { agent: 'codex', effort: 'low' }, reviewRounds: 3 })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Fix the crash', 'It crashes on save') })
+    await waitFor(e, 'completion', (s) => status(s, 'Fix the crash') === 'completed')
+
+    const t = e.state.tasks[0]
+    // The workflow's coder does the work, whatever new work otherwise starts with.
+    expect(t.agent).toBe('claude')
+    const reviewer = e.state.sessions.find((x) => x.agent === 'codex')!
+    const coder = e.state.sessions.find((x) => x.agent === 'claude')!
+    expect(e.state.sessions).toHaveLength(2)
+    expect(t.review).toEqual({ coder: coder.id, reviewer: reviewer.id, round: 2, approved: true })
+    expect(t.sessionId).toBe(coder.id)
+    expect(reviewer).toMatchObject({ title: '#1 Fix the crash · review', cwd: t.worktree, taskId: t.id, status: 'ended' })
+
+    // Claude is told to wait for the review, gets the findings, then the go-ahead.
+    const toCoder = e.transcript(coder.id).filter((x) => x.kind === 'user').map((x) => x.text)
+    expect(toCoder).toHaveLength(3)
+    expect(toCoder[0]).toContain('Codex reviews your work before it leaves this computer')
+    expect(toCoder[1]).toMatch(/^Codex reviewed your commits \(round 1 of 3\) and asks for changes:\n\nsrc\/a\.ts:3 drops the error\./)
+    expect(toCoder[2]).toMatch(/^Codex approved your changes\. Now finish the task: push the branch/)
+
+    // Codex reviews read-only, with the workflow's model and effort, and keeps its conversation.
+    const lines = received(log)
+    expect(lines.find((m) => m.method === 'thread/start')!.params).toMatchObject({ model: 'codex-fast', sandbox: 'read-only', cwd: t.worktree })
+    expect(lines.find((m) => m.method === 'thread/resume')!.params).toMatchObject({ model: 'codex-fast', sandbox: 'read-only' })
+    const turns = lines.filter((m) => m.method === 'turn/start').map((m) => m.params!)
+    expect(turns.map((p) => p.effort)).toEqual(['low', 'low'])
+    expect(turns[0].input[0].text).toMatch(/^Review the commits on this branch \(round 1 of 3\)\. See them with `git log main\.\.HEAD`/)
+    expect(turns[1].input[0].text).toMatch(/^Review the commits on this branch again/)
+    expect(e.state.activity.some((a) => a.message === 'Codex asked for changes to (round 1) #1 Fix the crash')).toBe(true)
+    expect(e.state.activity.some((a) => a.message === 'Codex approved #1 Fix the crash')).toBe(true)
+  })
+
+  it('stops a task the reviewer still finds fault with after the last round', async () => {
+    process.env.FAKE_CODEX_PICKY = '1'
+    try {
+      const { e, repoId } = await codex({ agent: 'claude' })
+      e.command(reviewed(1))
+      e.command({ type: 'createTask', task: newTask(repoId, 'Picky', 'Change it') })
+      await waitFor(e, 'failure', (s) => status(s, 'Picky') === 'failed')
+      const t = e.state.tasks[0]
+      expect(t.error).toBe('Codex still asked for changes after 1 review rounds:\n\nsrc/a.ts:3 drops the error.\n\nCHANGES REQUESTED')
+      // Nothing went back to the coder: one message only.
+      expect(e.transcript(t.review!.coder).filter((x) => x.kind === 'user')).toHaveLength(1)
+      // A retry starts the review over.
+      e.command({ type: 'retryTask', id: t.id })
+      expect(e.state.tasks[0].review).toBeNull()
+    } finally {
+      delete process.env.FAKE_CODEX_PICKY
+    }
   })
 
   it('hands Codex an attached image as a local file', async () => {

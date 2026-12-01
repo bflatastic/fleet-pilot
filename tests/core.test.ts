@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest'
 
 import {
   applicableRules,
+  approves,
+  batchMessage,
   canTransition,
   commandRepos,
   compose,
+  digest,
   findDuplicate,
+  fixMessage,
   isBuildCommand,
   isGitCommand,
   mergeNotice,
@@ -28,7 +32,7 @@ import { questionChoices, questionSummary } from '../src/shared/model'
 function task(id: number, status: TaskStatus, priority = 1, position = id * 10): Task {
   return {
     id, title: `t${id}`, description: '', repoId: 1, workflow: null, source: 'manual', sourceNumber: null, sourceUrl: null, priority, position, status,
-    assignedSession: null, sessionId: null, branch: null, worktree: null, attempts: 0, error: null, result: null, createdAt: id, updatedAt: id, startedAt: null, finishedAt: null, agent: 'claude',
+    assignedSession: null, sessionId: null, branch: null, worktree: null, attempts: 0, error: null, result: null, createdAt: id, updatedAt: id, startedAt: null, finishedAt: null, agent: 'claude', review: null,
   }
 }
 
@@ -165,5 +169,44 @@ describe('shared helpers', () => {
     expect(writeOpArgs({ kind: 'merge', number: 7, method: 'squash', deleteBranch: true }, 'a/b')).toEqual(['pr', 'merge', '7', '--squash', '--delete-branch', '--repo', 'a/b'])
     expect(writeOpArgs({ kind: 'closeIssue', number: 3, comment: '' }, 'a/b')).toEqual(['issue', 'close', '3', '--repo', 'a/b'])
     expect(describeWriteOp({ kind: 'approve', number: 2, body: '' })).toBe('Approve PR #2')
+  })
+})
+
+describe('review', () => {
+  it('approves only on a last line that says so and nothing else', () => {
+    expect(approves('All good.\n\nAPPROVED')).toBe(true)
+    expect(approves('All good.\n\n**Approved.**\n')).toBe(true)
+    expect(approves('One thing.\n\nNOT APPROVED')).toBe(false)
+    expect(approves('APPROVED\n\nbut src/a.ts:3 is wrong')).toBe(false)
+    expect(approves('CHANGES REQUESTED')).toBe(false)
+    expect(approves(null)).toBe(false)
+  })
+
+  it('hands the findings on without the verdict line', () => {
+    expect(fixMessage('Codex', 'a.ts:3 drops the error.\n\n**CHANGES REQUESTED**', 1, 3)).toBe(
+      'Codex reviewed your commits (round 1 of 3) and asks for changes:\n\na.ts:3 drops the error.\n\nFix what is right and commit. Where you disagree, say why in your reply. Do not push yet: the review runs again.',
+    )
+  })
+})
+
+describe('digest', () => {
+  const base = { body: '', url: 'https://github.com/a/b/x', author: { login: 'maya' }, labels: [], updatedAt: '2026-11-30T10:00:00Z' }
+  it('puts what an agent needs about each pull request in one file', () => {
+    const pr = {
+      ...base, number: 7, title: 'Faster search', body: 'Speeds it up.', labels: [{ name: 'perf', color: '' }], headRefName: 'fast', baseRefName: 'main', isDraft: false,
+      mergeable: 'CONFLICTING', reviewDecision: 'CHANGES_REQUESTED', statusCheckRollup: [{ conclusion: 'FAILURE' }, { conclusion: 'SUCCESS' }], additions: 12, deletions: 3, changedFiles: 2,
+    }
+    const light = { ...pr, number: 8, title: 'Old', body: '', partial: true, labels: [], reviewDecision: null, mergeable: 'UNKNOWN', statusCheckRollup: null }
+    expect(digest('a/b', [pr, light])).toBe(
+      '# 2 pull requests in a/b\n\n' +
+        '## #7 Faster search\n\nhttps://github.com/a/b/x\nby @maya · updated 2026-11-30 · labels: perf · fast → main · checks: 1 passed, 1 failed · has conflicts · review: changes requested · +12 −3 in 2 files\n\nSpeeds it up.\n\n' +
+        '## #8 Old\n\nhttps://github.com/a/b/x\nby @maya · updated 2026-11-30 · fast → main\n\n(description not loaded)\n',
+    )
+  })
+  it('and about each issue, its description cut short', () => {
+    const text = digest('a/b', [{ ...base, number: 3, title: 'Crash', state: 'OPEN', assignees: [], createdAt: '', body: 'x'.repeat(2000) }])
+    expect(text.startsWith('# 1 issue in a/b\n\n## #3 Crash\n')).toBe(true)
+    expect(text.length).toBeLessThan(1000)
+    expect(batchMessage('1 issue', 'C:/d/a.md')).toContain('\n\n`C:/d/a.md`\n\n')
   })
 })

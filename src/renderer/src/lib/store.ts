@@ -84,6 +84,11 @@ export type Dialog =
   | { kind: 'newProject' }
   | { kind: 'renameSession'; id: string; title: string }
   | { kind: 'newWorkflow' }
+  | { kind: 'newScript'; repoId: Id }
+  /** One task for the listed issues or pull requests of a repository; `workflow` is the one suggested. */
+  | { kind: 'batch'; repoId: Id; numbers: number[]; isPr: boolean; workflow: string }
+  /** Who does a workflow's work and who reviews it. */
+  | { kind: 'workflowAgents'; key: string }
   | { kind: 'newRule'; scope: 'global' | 'repo' | 'workflow'; repoId: Id | null; workflow: string | null }
   | { kind: 'shortcuts' }
 

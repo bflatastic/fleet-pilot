@@ -34,6 +34,9 @@ SQLite file, and the agent command-line tools you already have.
   the first request and the latest exchange.
 - **Usage and limits.** Your Claude plan and its usage against the weekly and 5-hour limits. The
   queue warns near a limit, pauses at it, and can switch to a second Claude account.
+- **A coder and a reviewer.** A workflow can have one agent write the change and another review
+  it before anything is pushed, each with its own model and effort. Findings go back until the
+  reviewer approves; then the coder pushes, waits for the checks and lands it.
 - **Limits you set.** How many agents run at once (default 2), a budget and a time limit per
   session, stall warnings, and low process priority so builds do not freeze your computer.
 
@@ -42,7 +45,9 @@ SQLite file, and the agent command-line tools you already have.
 - **A persistent queue** with approval, priorities, drag-and-drop order, dependencies, retry and
   history. Closing the app does not cost the work in flight: it continues when the app starts again.
 - **Tasks from GitHub.** Turn an issue or a pull request into a task in one click, with protection
-  against importing it twice.
+  against importing it twice, or hand a whole list to one agent, which reads it from one file.
+- **Scheduled scripts.** Commands that run in a repository on a schedule, without an agent: keeping
+  pull request branches up to date, say.
 - **Workflows.** Bug fix, feature, PR review, security review, testing, documentation and more.
   Project work and New app come with directives; the others are yours to write.
 

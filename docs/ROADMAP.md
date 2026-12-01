@@ -2,6 +2,18 @@
 
 ## Done
 
+### Unreleased: faster issue and pull request work
+
+- A workflow can name who does its work and who reviews it, each an agent with its own model and
+  effort: Claude codes at medium effort, say, and Codex reviews. The reviewer reviews the commits
+  before anything is pushed; its findings go back to the coder until it approves, and then the
+  coder pushes, waits for the checks and lands the change. Set it with the button next to a
+  workflow on the Rules page.
+- One agent for many items: Issues & PRs hands the listed issues or pull requests of a repository
+  to one task, which reads them all from one file instead of a session each.
+- Scheduled scripts: a repository can run commands on a schedule, without an agent, such as a
+  script that brings pull request branches up to date.
+
 ### v0.4: three agents, phone access, a chat-first session
 
 The app is now called **Fleet Pilot** (it was Craft Pilot). Data from before the rename is used
@@ -165,7 +177,7 @@ where it is. The installer installs it as a new app, so uninstall Craft Pilot af
 ## Next
 
 - PR creation flow from a finished task.
-- Saved filters and bulk actions on Issues & PRs.
+- Saved filters on Issues & PRs.
 - Auto-update and code signing for the installer.
 
 ## Later: more machines

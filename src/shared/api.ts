@@ -5,6 +5,7 @@ import type { Issue, PrDetail, PullRequest, RemoteRepo, WriteOp } from './github
 import type {
   Activity,
   AgentKind,
+  AgentProfile,
   ClaudeAccount,
   GitAudit,
   Id,
@@ -15,6 +16,7 @@ import type {
   Rule,
   RuleScope,
   RuleVersion,
+  Script,
   Segment,
   Session,
   Settings,
@@ -141,6 +143,8 @@ export interface AppState {
   queued: Record<string, QueuedMessage[]>
   /** Messages that repeat, per session id. Kept across restarts. */
   repeated: Record<string, RepeatedMessage[]>
+  /** Commands that run on a schedule. Kept across restarts. */
+  scripts: Script[]
   githubWrites: string[]
 }
 
@@ -217,8 +221,11 @@ export interface RepeatedMessage {
   next: Millis
 }
 
-/** How often a message may repeat: from every five minutes to once a week. */
+/** How often a message or a script may repeat: from every five minutes to once a week. */
 export const REPEAT_MINUTES = { min: 5, max: 7 * 24 * 60 }
+
+/** Most issues or pull requests one batch task takes: more would crowd the agent's context. */
+export const BATCH_MAX = 50
 
 export const prKey = (repoId: Id, number: number) => `${repoId}:${number}`
 
@@ -269,6 +276,10 @@ export type Command =
   /** From now on send `text` to the session every so often (the first time one interval from now). */
   | { type: 'repeatMessage'; session: string; text: string; everyMinutes: number }
   | { type: 'removeRepeated'; session: string; id: number }
+  /** Runs `command` in the repository's folder now, then every so often. From a phone only with the terminal allowed there. */
+  | { type: 'addScript'; repoId: Id; name: string; command: string; everyMinutes: number }
+  | { type: 'enableScript'; id: Id; on: boolean }
+  | { type: 'runScript' | 'removeScript'; id: Id }
   | { type: 'renameSession'; id: string; title: string }
   | { type: 'stopSession' | 'deleteSession'; id: string }
   /** Start a session of another agent in this session's folder, told what was said so far. A task goes with it. */
@@ -282,9 +293,13 @@ export type Command =
   | { type: 'importRepoRules'; repoId: Id }
   | { type: 'importRuleFile'; path: string; scope: RuleScope; repoId: Id | null; workflow: string | null }
   | { type: 'addWorkflow'; name: string; description: string }
+  /** Who codes and who reviews in a workflow (see Workflow). */
+  | { type: 'setWorkflowAgents'; key: string; coder: AgentProfile | null; reviewer: AgentProfile | null; reviewRounds: number }
   | { type: 'refreshGithub'; repoId: Id | null }
   | { type: 'loadPrDetail'; repoId: Id; number: number }
   | { type: 'importFromGithub'; repoId: Id; number: number; isPr: boolean; workflow: string | null; startNow: boolean }
+  /** One task, started now, for many issues or pull requests of a repository, read from one file. */
+  | { type: 'batchTask'; repoId: Id; numbers: number[]; isPr: boolean; workflow: string | null }
   | { type: 'githubWrite'; repoId: Id; op: WriteOp }
   /** `token` is what `claude setup-token` printed for that account. It is stored encrypted and never sent back. */
   | { type: 'addAccount'; name: string; token: string }

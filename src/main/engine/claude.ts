@@ -218,6 +218,8 @@ export interface SpawnConfig extends ChildOptions {
   appendSystemPromptFile?: string
   settingsFile?: string
   maxBudgetUsd?: number
+  /** More folders the agent may read and write, besides its working directory. */
+  addDirs?: string[]
 }
 
 export function buildArgs(cfg: SpawnConfig): string[] {
@@ -229,6 +231,7 @@ export function buildArgs(cfg: SpawnConfig): string[] {
   opt('--effort', cfg.effort)
   opt('--append-system-prompt-file', cfg.appendSystemPromptFile)
   opt('--settings', cfg.settingsFile)
+  for (const d of cfg.addDirs ?? []) a.push('--add-dir', d)
   if (cfg.maxBudgetUsd && cfg.maxBudgetUsd > 0) a.push('--max-budget-usd', cfg.maxBudgetUsd.toFixed(2))
   return a
 }

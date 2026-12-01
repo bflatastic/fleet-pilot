@@ -189,6 +189,8 @@ export function createRemote(host: RemoteHost, dir: string) {
       if (typeof cmd?.type !== 'string') return text(req, res, 400, 'Not a command')
       // Whether a phone may use the terminal is decided at the computer, not by the phone.
       if (cmd.type === 'updateSettings') delete cmd.settings?.remoteTerminal
+      // A script is any command: as much as a terminal.
+      if (cmd.type === 'addScript' && !host.state.settings.remoteTerminal) return text(req, res, 403, 'Scripts can be added from a phone only when its terminal is allowed')
       host.command(cmd)
       return void res.writeHead(204).end()
     }

@@ -4,9 +4,10 @@ import { Check, FolderOpen, Lock, RefreshCw, TriangleAlert, X } from 'lucide-rea
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import type { AppState, Loadable } from '../../../shared/api'
+import { BATCH_MAX, REPEAT_MINUTES } from '../../../shared/api'
 import { MERGE_METHOD_LABEL, parseRepoSlug, type MergeMethod, type RemoteRepo } from '../../../shared/github'
-import type { AgentKind, Id } from '../../../shared/model'
-import { AGENT_LABEL, agentChoices, isTerminal } from '../../../shared/model'
+import type { AgentKind, AgentProfile, Id, Workflow } from '../../../shared/model'
+import { AGENT_EFFORTS, AGENT_LABEL, agentChoices, CLAUDE_MODELS, isTerminal } from '../../../shared/model'
 import { agoIso, priorityLabel } from '../lib/format'
 import { closeDialog, go, send, useUi, type Dialog, type RepoSource } from '../lib/store'
 import { REMOTE } from '../lib/web-api'
@@ -72,6 +73,9 @@ export function RepoSelect({ s, value, onChange, none }: { s: AppState; value: I
   )
 }
 
+/** The agent a workflow has do its work, if it names one. */
+export const coderOf = (s: AppState, key: string | null) => s.workflows.find((w) => w.key === key)?.coder?.agent
+
 export function WorkflowSelect({ s, value, onChange }: { s: AppState; value: string | null; onChange: (v: string | null) => void }) {
   return (
     <select className="select select-sm w-full" value={value ?? ''} onChange={(e) => onChange(e.target.value || null)}>
@@ -127,12 +131,16 @@ function AgentField({ s, value, onChange, also, onAlso }: { s: AppState; value: 
 }
 
 function NewTask({ s, repoId, ...preset }: { s: AppState; repoId?: Id | null; workflow?: string; title?: string }) {
-  const [agent, setAgent] = useState(s.settings.agent)
+  const [agent, setAgent] = useState(coderOf(s, preset.workflow ?? null) ?? s.settings.agent)
   const [also, setAlso] = useState<AgentKind[]>([])
   const [title, setTitle] = useState(preset.title ?? '')
   const [description, setDescription] = useState('')
   const [repo, setRepo] = useState<Id | null>(repoId ?? (s.repos.length === 1 ? s.repos[0].id : null))
   const [workflow, setWorkflow] = useState<string | null>(preset.workflow ?? null)
+  const pickWorkflow = (w: string | null) => {
+    setWorkflow(w)
+    setAgent(coderOf(s, w) ?? agent)
+  }
   const [priority, setPriority] = useState(1)
   const [approved, setApproved] = useState(false)
   const [dependsOn, setDependsOn] = useState<Id[]>([])
@@ -160,7 +168,7 @@ function NewTask({ s, repoId, ...preset }: { s: AppState; repoId?: Id | null; wo
           <RepoSelect s={s} value={repo} onChange={setRepo} />
         </Field>
         <Field label="Workflow">
-          <WorkflowSelect s={s} value={workflow} onChange={setWorkflow} />
+          <WorkflowSelect s={s} value={workflow} onChange={pickWorkflow} />
         </Field>
         <Field label="Priority">
           <PrioritySelect value={priority} onChange={setPriority} />
@@ -200,6 +208,10 @@ function NewSession({ s, repoId }: { s: AppState; repoId?: Id | null }) {
   const [workflow, setWorkflow] = useState<string | null>(null)
   const [useWorktree, setUseWorktree] = useState(true)
   const [agent, setAgent] = useState(s.settings.agent)
+  const pickWorkflow = (w: string | null) => {
+    setWorkflow(w)
+    setAgent(coderOf(s, w) ?? agent)
+  }
   const images = useImages()
   const ready = prompt.trim() !== '' || images.images.length > 0
   const submit = async () => {
@@ -216,7 +228,7 @@ function NewSession({ s, repoId }: { s: AppState; repoId?: Id | null }) {
           <RepoSelect s={s} value={repo} onChange={setRepo} none="No repository (home folder)" />
         </Field>
         <Field label="Workflow">
-          <WorkflowSelect s={s} value={workflow} onChange={setWorkflow} />
+          <WorkflowSelect s={s} value={workflow} onChange={pickWorkflow} />
         </Field>
       </div>
       <AgentField s={s} value={agent} onChange={setAgent} />
@@ -244,6 +256,106 @@ function NewSession({ s, repoId }: { s: AppState; repoId?: Id | null }) {
           {!useWorktree && <p className="faint mt-2 text-xs">Runs in the main checkout. Fine for questions and reviews; avoid edits while other agents work.</p>}
         </div>
       )}
+    </Modal>
+  )
+}
+
+/** One step of a workflow: which agent, on which model and with how much effort. `none` labels the choice of no agent. */
+function ProfileField({ s, label, hint, none, value, onChange }: { s: AppState; label: string; hint: string; none: string; value: AgentProfile | null; onChange: (p: AgentProfile | null) => void }) {
+  const options: [AgentKind | '', string][] = [['', none], ...agentChoices(s.env, value?.agent ?? 'claude')]
+  const pick = (a: AgentKind | '') => onChange(!a ? null : a === value?.agent ? value : { agent: a, model: '', effort: '' })
+  const efforts = value ? AGENT_EFFORTS[value.agent] : []
+  const usual = value?.agent === 'claude' ? `Settings: ${s.settings.model || 'default'}` : `${AGENT_LABEL[value?.agent ?? 'codex']}'s default`
+  return (
+    <Field label={label} hint={hint}>
+      <Segmented value={value?.agent ?? ''} options={options} onChange={pick} />
+      {value && (
+        // Gemini runs on the Antigravity CLI's own model and effort.
+        <div className="mt-2 grid gap-2 md:grid-cols-2">
+          <input className="input input-sm w-full" aria-label={`${label}: model`} list={value.agent === 'claude' ? 'claude-models' : undefined} disabled={value.agent === 'gemini'} placeholder={value.agent === 'gemini' ? "The CLI's own model" : `Model (${usual})`} value={value.model} onChange={(e) => onChange({ ...value, model: e.target.value })} />
+          <select className="select select-sm w-full" aria-label={`${label}: effort`} disabled={!efforts.length} value={value.effort} onChange={(e) => onChange({ ...value, effort: e.target.value })}>
+            <option value="">Default effort</option>
+            {efforts.map((e) => <option key={e} value={e}>{e}</option>)}
+          </select>
+        </div>
+      )}
+    </Field>
+  )
+}
+
+function WorkflowAgents({ s, wf }: { s: AppState; wf: Workflow }) {
+  const [coder, setCoder] = useState(wf.coder)
+  const [reviewer, setReviewer] = useState(wf.reviewer)
+  const [rounds, setRounds] = useState(wf.reviewRounds)
+  const save = () => {
+    send({ type: 'setWorkflowAgents', key: wf.key, coder, reviewer, reviewRounds: rounds })
+    closeDialog()
+  }
+  return (
+    <Modal title={`Agents for ${wf.name}`} footer={<Footer confirm="Save" onConfirm={save} />}>
+      <datalist id="claude-models">
+        {CLAUDE_MODELS.map((m) => <option key={m} value={m} />)}
+      </datalist>
+      <ProfileField s={s} label="Does the work" none="Task's choice" value={coder} onChange={setCoder} hint="New tasks in this workflow start with this agent. Lower effort is faster and uses fewer tokens: low suits upkeep, medium most coding." />
+      <ProfileField s={s} label="Reviews it" none="No review" value={reviewer} onChange={setReviewer} hint="Reviews the commits before anything is pushed, without changing files. Its findings go back to the first agent until it approves; then the first agent pushes, waits for the checks and lands it." />
+      {reviewer && (
+        <Field label="Review rounds" hint="When the reviewer still asks for changes after this many reviews, the task stops with its findings and you decide.">
+          <input type="number" min={1} max={10} className="input input-sm w-24" value={rounds} onChange={(e) => setRounds(Number(e.target.value))} />
+        </Field>
+      )}
+    </Modal>
+  )
+}
+
+const EVERY: [number, string][] = [[5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, 'hour'], [6 * 60, '6 hours'], [24 * 60, 'day']]
+
+function NewScript({ s, repoId }: { s: AppState; repoId: Id }) {
+  const [name, setName] = useState('')
+  const [command, setCommand] = useState('')
+  const [every, setEvery] = useState(15)
+  const repo = s.repos.find((r) => r.id === repoId)
+  const add = () => {
+    if (!command.trim()) return
+    send({ type: 'addScript', repoId, name, command, everyMinutes: Math.min(REPEAT_MINUTES.max, Math.max(REPEAT_MINUTES.min, every)) })
+    closeDialog()
+  }
+  return (
+    <Modal title="New script" footer={<Footer confirm="Add and run" disabled={!command.trim()} onConfirm={add} />}>
+      <Field label="Command" hint={`Runs in ${repo?.path ?? 'the repository'} through the shell, now and then every so often, for at most 30 minutes. Agents are not involved: it costs no tokens.`}>
+        <input autoFocus className="input input-sm w-full font-mono" placeholder="python scripts\update_branches.py" value={command} onChange={(e) => setCommand(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+      </Field>
+      <div className="grid gap-3 md:grid-cols-[2fr_1fr]">
+        <Field label="Name (optional)">
+          <input className="input input-sm w-full" placeholder="e.g. Rebase open pull requests" value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <Field label="Every">
+          <select className="select select-sm w-full" value={every} onChange={(e) => setEvery(Number(e.target.value))}>
+            {EVERY.map(([m, label]) => <option key={m} value={m}>{label}</option>)}
+          </select>
+        </Field>
+      </div>
+      <p className="faint text-xs">A failure shows in Activity and as a notification, with the end of what it printed.</p>
+    </Modal>
+  )
+}
+
+function BatchTask({ s, d }: { s: AppState; d: Extract<Dialog, { kind: 'batch' }> }) {
+  const [workflow, setWorkflow] = useState<string | null>(s.workflows.some((w) => w.key === d.workflow) ? d.workflow : null)
+  const numbers = d.numbers.slice(0, BATCH_MAX)
+  const what = `${numbers.length} ${d.isPr ? 'pull request' : 'issue'}${numbers.length === 1 ? '' : 's'}`
+  const start = () => {
+    send({ type: 'batchTask', repoId: d.repoId, numbers, isPr: d.isPr, workflow })
+    closeDialog()
+  }
+  return (
+    <Modal title={`One agent for ${what}`} footer={<Footer confirm="Start" disabled={!numbers.length} onConfirm={start} />}>
+      <p className="muted text-sm">
+        {AGENT_LABEL[coderOf(s, workflow) ?? s.settings.agent]} gets them in one file and works through them in one session: faster, and fewer tokens, than a session each. Those that already have a task are left out.
+        {d.numbers.length > BATCH_MAX && ` These are the ${BATCH_MAX} most recently updated of the ${d.numbers.length} listed.`}
+      </p>
+      <Field label="Workflow" hint="Its directives say what to do with them: triage, fix, review, bring branches up to date…">
+        <WorkflowSelect s={s} value={workflow} onChange={setWorkflow} />
+      </Field>
     </Modal>
   )
 }
@@ -608,6 +720,14 @@ export function Dialogs({ s }: { s: AppState }) {
       return <TextDialog title="New project" label="Name" placeholder="e.g. Website" confirm="Create" onSubmit={(name) => send({ type: 'addProject', name })} />
     case 'renameSession':
       return <TextDialog title="Rename session" label="Name" initial={d.title} confirm="Rename" onSubmit={(title) => send({ type: 'renameSession', id: d.id, title })} />
+    case 'batch':
+      return <BatchTask s={s} d={d} />
+    case 'newScript':
+      return <NewScript s={s} repoId={d.repoId} />
+    case 'workflowAgents': {
+      const wf = s.workflows.find((w) => w.key === d.key)
+      return wf ? <WorkflowAgents s={s} wf={wf} /> : null
+    }
     case 'newWorkflow':
       return <TextDialog title="New workflow" label="Name" placeholder="e.g. Release prep" confirm="Create" onSubmit={(name) => send({ type: 'addWorkflow', name, description: '' })} />
     case 'newRule': {

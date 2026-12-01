@@ -238,6 +238,15 @@ function QuickAction({ t }: { t: Task }) {
   return null
 }
 
+/** Where a task's review stands, in words. */
+function reviewText(s: AppState, t: Task): string {
+  const r = t.review!
+  const who = AGENT_LABEL[s.sessions.find((x) => x.id === r.reviewer)?.agent ?? 'codex']
+  if (r.approved) return `Approved by ${who} in round ${r.round}`
+  const of = s.workflows.find((w) => w.key === t.workflow)?.reviewRounds
+  return `Round ${r.round}${of ? ` of ${of}` : ''}: ${t.sessionId === r.reviewer ? `${who} is reviewing` : `${who} asked for changes`}`
+}
+
 function TaskDetail({ s, t }: { s: AppState; t: Task }) {
   const [editing, setEditing] = useState(false)
   const repo = s.repos.find((r) => r.id === t.repoId)
@@ -281,6 +290,7 @@ function TaskDetail({ s, t }: { s: AppState; t: Task }) {
           rows={[
             ['Repository', repo?.name ?? '—'],
             ['Workflow', t.workflow ? (s.workflows.find((w) => w.key === t.workflow)?.name ?? t.workflow) : 'None'],
+            ...(t.review ? [['Review', reviewText(s, t)] as [string, string]] : []),
             ['Priority', <PrioritySelect key="p" value={t.priority} className="select-xs w-28" onChange={(priority) => send({ type: 'setPriority', id, priority })} />],
             ['Cost so far', money(spend(s.sessions, 0, id))],
             ...(t.sourceNumber != null && t.source !== 'manual'

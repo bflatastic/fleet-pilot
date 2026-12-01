@@ -33,6 +33,27 @@ export const agentChoices = (env: Record<AgentKind, { ok: boolean } | null>, cho
 export const AGENT_CLI: Record<AgentKind, string> = { claude: 'Claude Code', codex: 'Codex CLI', gemini: 'Antigravity CLI' }
 /** The commands they are started with when Settings gives no path. */
 export const AGENT_BIN: Record<AgentKind, string> = { claude: 'claude', codex: 'codex', gemini: 'agy' }
+/** Claude Code's model aliases, offered where a model is picked. */
+export const CLAUDE_MODELS = ['opus', 'sonnet', 'haiku', 'fable']
+/** Reasoning efforts each CLI takes; none for Gemini, whose model and effort are the CLI's own. */
+export const AGENT_EFFORTS: Record<AgentKind, string[]> = { claude: ['low', 'medium', 'high', 'xhigh', 'max'], codex: ['minimal', 'low', 'medium', 'high', 'xhigh'], gemini: [] }
+
+/** Who does one step of a workflow. An empty model or effort leaves it to Settings (Claude) or the CLI. */
+export interface AgentProfile {
+  agent: AgentKind
+  model: string
+  effort: string
+}
+
+/** Where a task with a reviewer stands. Sessions are named by id. */
+export interface ReviewState {
+  coder: string
+  reviewer: string | null
+  /** Reviews started so far. */
+  round: number
+  /** The reviewer approved: the coder is shipping (push, pull request, checks). */
+  approved: boolean
+}
 
 export const SESSION_STATUS_LABEL = {
   starting: 'Starting',
@@ -109,6 +130,8 @@ export interface Task {
   updatedAt: Millis
   startedAt: Millis | null
   finishedAt: Millis | null
+  /** Set once the coder of a workflow with a reviewer first finishes. */
+  review: ReviewState | null
 }
 
 export interface TaskEvent {
@@ -228,6 +251,29 @@ export function questionSummary(q: Pick<Question, 'kind' | 'input' | 'toolName'>
   return detail ? `Allow ${q.toolName}: ${detail.split('\n')[0]}` : `Allow ${q.toolName}?`
 }
 
+/** How a script's last run went. `code` is null when it was stopped (a time limit, Fleet Pilot closing). */
+export interface ScriptRun {
+  at: Millis
+  ms: number
+  code: number | null
+  /** The end of what it printed. */
+  output: string
+}
+
+/** A command run in a repository's folder on a schedule, like a service: rebasing branches, collecting issues… */
+export interface Script {
+  id: Id
+  repoId: Id
+  name: string
+  command: string
+  everyMinutes: number
+  enabled: boolean
+  /** When it runs next. */
+  next: Millis
+  running: boolean
+  last: ScriptRun | null
+}
+
 /** Built-in workflows the app itself starts tasks with. */
 export const WORKFLOW_PROJECT = 'project-work'
 export const WORKFLOW_NEW_APP = 'new-app'
@@ -236,7 +282,15 @@ export interface Workflow {
   key: string
   name: string
   description: string
+  /** Who does the work; null: the agent picked for the task, with the Settings defaults. */
+  coder: AgentProfile | null
+  /** Reviews the coder's commits before they are pushed; null: no review. */
+  reviewer: AgentProfile | null
+  /** Reviews that may ask for changes before the task stops and the developer decides. */
+  reviewRounds: number
 }
+
+export const NO_PIPELINE: Pick<Workflow, 'coder' | 'reviewer' | 'reviewRounds'> = { coder: null, reviewer: null, reviewRounds: 3 }
 
 export interface Rule {
   id: Id
