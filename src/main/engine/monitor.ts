@@ -1,5 +1,5 @@
 // CPU / memory sampling. System totals come from `os`; per-session numbers sum each Claude Code
-// process tree (shells, cargo, rustc, tests), read with one CIM query on Windows.
+// process tree (shells, cargo, rustc, tests), read with one CIM query on Windows and `ps` elsewhere.
 
 import os from 'node:os'
 
@@ -35,9 +35,21 @@ export function treeStat(procs: ProcInfo[], root: number): ProcStat {
   return stat
 }
 
-/** All processes with CPU% (of one core) and working set. Windows only; empty elsewhere. */
+/**
+ * `ps -A -o pid=,ppid=,pcpu=,rss=` output as processes, memory in bytes (`rss` is in KiB).
+ * shortcut: Linux's `pcpu` averages over a process's whole life, not the last few seconds; read
+ * /proc/<pid>/stat between samples if the per-session CPU on Linux needs to be exact.
+ */
+export const parsePs = (out: string): ProcInfo[] =>
+  out
+    .split('\n')
+    .map((l) => l.trim().split(/\s+/).map(Number))
+    .filter((p) => p.length === 4 && p.every(Number.isFinite))
+    .map(([pid, parent, cpu, kb]) => [pid!, parent || null, cpu!, kb! * 1024])
+
+/** All processes with CPU% (of one core) and memory in use. */
 async function processTable(): Promise<ProcInfo[]> {
-  if (process.platform !== 'win32') return []
+  if (process.platform !== 'win32') return parsePs((await exec('ps', ['-A', '-o', 'pid=,ppid=,pcpu=,rss='], process.cwd())).stdout)
   const script =
     'Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $_.IDProcess -gt 0 } | ' +
     'ForEach-Object { "$($_.IDProcess),$($_.CreatingProcessID),$($_.PercentProcessorTime),$($_.WorkingSetPrivate)" }'

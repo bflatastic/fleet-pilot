@@ -143,7 +143,15 @@ export async function removeWorktree(repo: string, wtPath: string, force: boolea
 }
 
 export const samePath = (a: string, b: string) => {
-  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  // Through symlinks too: macOS keeps temporary folders under /private, and git reports that path.
+  const real = (p: string) => {
+    try {
+      return fs.realpathSync.native(p)
+    } catch {
+      return p
+    }
+  }
+  const norm = (p: string) => real(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
   return norm(a) === norm(b)
 }
 

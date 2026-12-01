@@ -9,6 +9,9 @@ import { openDialog, ui, useUi } from '../lib/store'
 import { REMOTE } from '../lib/web-api'
 import { Kbd } from './ui'
 
+/** The Mac window keeps its own buttons, inset at the bar's left (see index.ts); we draw none. */
+const MAC = !REMOTE && navigator.userAgent.includes('Macintosh')
+
 /** The brand mark, same geometry as build/logo.svg: a two-tone pilot arrowhead in the theme's teals. */
 export function Logo({ size = 18 }: { size?: number }) {
   return (
@@ -52,6 +55,7 @@ export function TitleBar({ dark, onToggleTheme, children }: { dark: boolean; onT
 
   return (
     <header className="drag flex h-10 shrink-0 items-center bg-base-300 select-none">
+      {MAC && <div className="w-[72px] shrink-0" />}
       {/* Same width as the sidebar below, so the brand lines up with the navigation. A phone has no sidebar: just the mark. */}
       <div className={`flex h-full shrink-0 items-center transition-[width] duration-200 max-md:!w-auto max-md:!pr-0 max-md:!pl-4 ${collapsed ? 'w-[60px] justify-center' : 'w-60 justify-between pr-2 pl-5'}`}>
         {!collapsed && (
@@ -87,7 +91,7 @@ export function TitleBar({ dark, onToggleTheme, children }: { dark: boolean; onT
           </IconButton>
         </div>
         {/* A browser has its own window controls. */}
-        {!REMOTE && (
+        {!REMOTE && !MAC && (
           <>
             <WindowButton title="Minimize" onClick={() => window.api.window.minimize()}>
               <Minus size={16} strokeWidth={1.5} />

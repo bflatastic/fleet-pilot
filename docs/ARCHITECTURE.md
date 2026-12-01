@@ -21,6 +21,9 @@ src/
     panes.ts       Which sessions are shown side by side
   main/            Electron main process
     index.ts       Window, IPC handlers, native dialogs and notifications
+    server.ts      The same engine without a window, for a server: every page is a remote one
+    paths.ts       Where the data lives on each system (shared by both entry points)
+    secret.ts      The server's token encryption (the desktop app uses Electron's safeStorage)
     remote.ts      Phone access: the HTTP server and the Tailscale link
     engine/
       engine.ts    The orchestrator: scheduler, sessions, Inbox, GitHub sync, rules, activity
@@ -182,6 +185,10 @@ child processes; it reads `AppState` and sends `Command`s through `window.api`.
   `transcript` events.
 - **Nothing blocks the UI.** git, gh and sampling are async child processes. The renderer only
   renders.
+- **With or without a window.** The engine knows nothing of Electron: `index.ts` hands it a
+  window, and `server.ts` (`npm run server`) runs it under plain Node with only the phone-access
+  server, which every browser then uses. The command line, not a page, decides the settings a
+  phone can't change (the terminal).
 - **Restart safety.** On startup, sessions that were running are marked stopped and their tasks
   paused, ready to be resumed. With the `resumeOnStart` setting (on by default) they continue by themselves, and
   messages queued for a session are kept.
@@ -236,11 +243,14 @@ Craft Pilot before 0.4: a data folder from then (`CraftPilot\Craft Pilot\data`, 
 
 - Concurrency limit (default 2). Ad-hoc sessions the developer starts explicitly may exceed it;
   the queue never does.
-- Agents run below normal priority, which their builds inherit on Windows. `CARGO_BUILD_JOBS` is
-  configurable per agent.
+- Agents run below normal priority, which their builds inherit. `CARGO_BUILD_JOBS` is
+  configurable per agent. The concurrency limit goes up to the number of cores, so a large server
+  can run that many.
 - Stall detection, session time limits, and a `--max-budget-usd` budget per session.
-- On quit, running agents are killed together with their process trees (`taskkill /T`). Their
-  conversations stay resumable.
+- On quit, running agents are killed together with what they started: their process tree on
+  Windows (`taskkill /T`), their process group on macOS and Linux (each agent and scheduled script
+  starts as the leader of its own). Their conversations stay resumable.
+- Per-session CPU and memory come from one CIM query on Windows and `ps` elsewhere.
 
 ## Extending to more machines
 

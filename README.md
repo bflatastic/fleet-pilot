@@ -18,7 +18,7 @@ SQLite file, and the agent command-line tools you already have.
 
 - [Features](#features)
 - [Screenshots](#screenshots): [desktop](#desktop), [phone](#phone)
-- [Install](#install)
+- [Install](#install): [on a server](#on-a-server)
 - [Build from source](#build-from-source)
 - [How your repositories stay safe](#how-your-repositories-stay-safe)
 - [Documentation](#documentation)
@@ -145,35 +145,88 @@ review with an agent or merge from the panel.
 
 ## Install
 
-Fleet Pilot runs on Windows 10 and 11.
+Fleet Pilot runs on Windows 10 and 11, macOS and Linux, as a desktop app, or on a server with no
+desktop at all.
 
 1. Install the tools it drives, and sign in to them:
    - [Git](https://git-scm.com) and the [GitHub CLI](https://cli.github.com) (`gh auth login`)
    - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude` on PATH)
    - Optional: Codex (`codex`), and the Antigravity CLI (`agy`) for Gemini
-2. Download the installer, `Fleet.Pilot.Setup.<version>.exe`, from the [releases page](../../releases)
-   and run it.
-   The installer is not code-signed, so Windows SmartScreen may warn on first run: choose
-   "More info", then "Run anyway".
+2. Download the app for your system from the [releases page](../../releases):
+   - **Windows:** `Fleet.Pilot.Setup.<version>.exe`. It is not code-signed, so SmartScreen may warn
+     on first run: choose "More info", then "Run anyway".
+   - **macOS:** the `.dmg` for your Mac (`arm64` for Apple silicon, `x64` for Intel). It is not
+     signed either; after dragging it to Applications, run this once so macOS opens it:
+     `xattr -cr "/Applications/Fleet Pilot.app" && codesign --force --deep --sign - "/Applications/Fleet Pilot.app"`
+   - **Linux:** the `.AppImage` (`chmod +x`, then run it) or the `.deb` for Debian and Ubuntu
+     (`sudo apt install ./<the downloaded file>.deb`).
 3. Add a repository, write a task, and approve it.
 
 For phone access, install Tailscale on the computer and the phone, then turn on **Phone access** in
 Settings.
 
 Your data (the SQLite database, session files and worktrees) lives in
-`%LOCALAPPDATA%\FleetPilot\Fleet Pilot\data`. The app was called Craft Pilot before 0.4: a data
-folder from then keeps being used where it is.
+`%LOCALAPPDATA%\FleetPilot\Fleet Pilot\data` on Windows, `~/Library/Application Support/Fleet Pilot/data`
+on macOS and `~/.local/share/fleet-pilot` on Linux (`FLEET_PILOT_DATA` picks another folder). On
+Windows, the folder from before 0.4, when the app was called Craft Pilot, keeps being used where
+it is.
+
+### On a server
+
+The same engine runs without a window, for a machine with no desktop: a large Linux server can run
+as many agents at once as it has cores (Settings → Concurrent agents). You use it from a browser,
+on your computer or your phone. It needs Node.js 22.13 or newer, and a compiler for the terminal's
+native module (`sudo apt install build-essential python3` on Ubuntu).
+
+```sh
+git clone https://github.com/bflatastic/fleet-pilot && cd fleet-pilot
+npm ci && npm run build
+npm run server                # or: node out/main/server.js
+```
+
+Sign in to `gh` and `claude` on the server first (`claude setup-token` gives a token for machines
+without a browser). The server listens on this machine only, on port 4747 (`FLEET_PILOT_PORT`
+changes it). Reach it in one of two ways:
+
+- **Tailscale:** with Tailscale signed in on the server, it serves the page at
+  `https://<server>.<tailnet>.ts.net` to your own devices. Allow your user once with
+  `sudo tailscale set --operator=$USER`. `--no-tailscale` leaves Tailscale alone.
+- **SSH tunnel:** `ssh -L 4747:localhost:4747 <server>`, then open `http://localhost:4747`.
+
+`--terminal` lets the browser open a session's terminal on the server and add scheduled scripts;
+without it both stay off. To keep it running, start it as a systemd service:
+
+```ini
+# /etc/systemd/system/fleet-pilot.service
+[Unit]
+Description=Fleet Pilot
+After=network-online.target
+
+[Service]
+User=<you>
+WorkingDirectory=/home/<you>/fleet-pilot
+# Where `which node` points, if not here.
+ExecStart=/usr/bin/node out/main/server.js
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Then `sudo systemctl enable --now fleet-pilot`. Stopping it ends the agents' current turns; they
+continue when it starts again.
 
 ## Build from source
 
-Needs Node.js 22.12 or newer.
+Needs Node.js 22.13 or newer.
 
 ```powershell
 npm install
 npm run dev        # the app, with hot reload
 npm test           # Vitest: core logic, integrations, the engine against fake CLIs
 npm run typecheck
-npm run dist       # a Windows installer in dist/
+npm run dist       # a Windows installer in dist/ (dist:mac and dist:linux on those systems)
+npm run server     # after npm run build: the engine and web page without a window
 ```
 
 Set `FLEET_PILOT_DATA` to a scratch folder while developing, so your real queue does not start

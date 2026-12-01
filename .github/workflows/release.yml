@@ -1,0 +1,40 @@
+# A version tag builds the macOS and Linux installers and adds them to that version's release
+# (the Windows installer is built and uploaded from a Windows machine).
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: --mac
+            files: dist/*.dmg
+          - os: ubuntu-latest
+            target: --linux
+            files: dist/*.AppImage dist/*.deb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx electron-vite build
+      - run: npx electron-builder ${{ matrix.target }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Fleet Pilot ${TAG#v}" --notes "" || true
+          gh release upload "$TAG" ${{ matrix.files }} --clobber

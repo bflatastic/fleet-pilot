@@ -21,7 +21,8 @@ const build = {
 }
 
 export default defineConfig({
-  main: {},
+  // The desktop app, and the same engine without a window for a server (src/main/server.ts).
+  main: { build: { rollupOptions: { input: { index: 'src/main/index.ts', server: 'src/main/server.ts' } } } },
   preload: {},
   renderer: {
     define: { __BUILD__: JSON.stringify(build) },
