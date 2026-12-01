@@ -25,9 +25,10 @@ afterEach(() => {
   delete process.env.FAKE_CODEX_LOG
 })
 
-async function waitFor(e: Engine, what: string, cond: (s: AppState) => boolean) {
+/** `ms`: longer for a chain of agent turns (coder, reviewer, coder…) on a slow or busy machine. */
+async function waitFor(e: Engine, what: string, cond: (s: AppState) => boolean, ms = 20_000) {
   const start = Date.now()
-  while (Date.now() - start < 20_000) {
+  while (Date.now() - start < ms) {
     if (cond(e.state)) return
     await new Promise((r) => setTimeout(r, 30))
   }
@@ -871,7 +872,7 @@ describe('engine with Codex', () => {
     e.command(reviewed(3))
     expect(e.state.workflows.find((w) => w.key === 'bug-fix')).toMatchObject({ coder: { agent: 'claude', model: 'opus' }, reviewer: { agent: 'codex', effort: 'low' }, reviewRounds: 3 })
     e.command({ type: 'createTask', task: newTask(repoId, 'Fix the crash', 'It crashes on save') })
-    await waitFor(e, 'completion', (s) => status(s, 'Fix the crash') === 'completed')
+    await waitFor(e, 'completion', (s) => status(s, 'Fix the crash') === 'completed', 60_000)
 
     const t = e.state.tasks[0]
     // The workflow's coder does the work, whatever new work otherwise starts with.
@@ -900,26 +901,55 @@ describe('engine with Codex', () => {
     expect(turns[1].input[0].text).toMatch(/^Review the commits on this branch again/)
     expect(e.state.activity.some((a) => a.message === 'Codex asked for changes to (round 1) #1 Fix the crash')).toBe(true)
     expect(e.state.activity.some((a) => a.message === 'Codex approved #1 Fix the crash')).toBe(true)
-  })
+  }, 90_000)
 
-  it('stops a task the reviewer still finds fault with after the last round', async () => {
+  it('asks the developer, not fails, when the reviewer still finds fault after the last round', async () => {
     process.env.FAKE_CODEX_PICKY = '1'
     try {
       const { e, repoId } = await codex({ agent: 'claude' })
       e.command(reviewed(1))
       e.command({ type: 'createTask', task: newTask(repoId, 'Picky', 'Change it') })
-      await waitFor(e, 'failure', (s) => status(s, 'Picky') === 'failed')
-      const t = e.state.tasks[0]
-      expect(t.error).toBe('Codex still asked for changes after 1 review rounds:\n\nsrc/a.ts:3 drops the error.\n\nCHANGES REQUESTED')
-      // Nothing went back to the coder: one message only.
+      await waitFor(e, 'decision', (s) => s.questions.some((q) => q.kind === 'review' && q.status === 'pending'))
+      const q = e.state.questions.find((x) => x.kind === 'review')!
+      let t = e.state.tasks[0]
+      // The task waits for the developer: not failed, and nothing went back to the coder yet.
+      expect(t.status).toBe('blocked')
+      expect(q).toMatchObject({ toolName: 'Codex', taskId: t.id, input: { round: 1 }, context: 'src/a.ts:3 drops the error.\n\nCHANGES REQUESTED' })
+      expect(e.state.activity.some((a) => a.message.startsWith('Task #1 failed'))).toBe(false)
       expect(e.transcript(t.review!.coder).filter((x) => x.kind === 'user')).toHaveLength(1)
-      // A retry starts the review over.
-      e.command({ type: 'retryTask', id: t.id })
-      expect(e.state.tasks[0].review).toBeNull()
+
+      // Another round: the coder gets the findings, and the reviewer looks once more.
+      delete process.env.FAKE_CODEX_PICKY
+      e.command({ type: 'answer', questionId: q.id, answer: { kind: 'choices', answers: [['review', 'again']] } })
+      await waitFor(e, 'completion', (s) => status(s, 'Picky') === 'completed', 60_000)
+      t = e.state.tasks[0]
+      expect(t.review).toMatchObject({ round: 2, limit: 2, approved: true })
+      expect(e.transcript(t.review!.coder).filter((x) => x.kind === 'user')[1].text).toMatch(/^Codex reviewed your commits \(round 1 of 2\) and asks for changes/)
+      expect(e.state.questions.find((x) => x.id === q.id)).toMatchObject({ status: 'answered', answer: 'Another round' })
     } finally {
       delete process.env.FAKE_CODEX_PICKY
     }
-  })
+  }, 90_000)
+
+  it('ships anyway or stops, as the developer decides', async () => {
+    process.env.FAKE_CODEX_PICKY = '1'
+    try {
+      const { e, repoId } = await codex({ agent: 'claude' })
+      e.command(reviewed(1))
+      e.command({ type: 'createTask', task: newTask(repoId, 'Ship it', 'Change it') })
+      e.command({ type: 'createTask', task: newTask(repoId, 'Drop it', 'Change it') })
+      await waitFor(e, 'decisions', (s) => s.questions.filter((q) => q.kind === 'review' && q.status === 'pending').length === 2)
+      const ask = (title: string) => e.state.questions.find((q) => q.kind === 'review' && q.taskId === e.state.tasks.find((t) => t.title === title)!.id)!
+      e.command({ type: 'answer', questionId: ask('Ship it').id, answer: { kind: 'choices', answers: [['review', 'ship']] } })
+      e.command({ type: 'answer', questionId: ask('Drop it').id, answer: { kind: 'choices', answers: [['review', 'stop']] } })
+      expect(status(e.state, 'Drop it')).toBe('cancelled')
+      await waitFor(e, 'shipped', (s) => status(s, 'Ship it') === 'completed', 60_000)
+      const t = e.state.tasks.find((x) => x.title === 'Ship it')!
+      expect(e.transcript(t.review!.coder).filter((x) => x.kind === 'user')[1].text).toMatch(/^Codex still had findings, and the developer decided to ship your changes as they are\. Now finish the task/)
+    } finally {
+      delete process.env.FAKE_CODEX_PICKY
+    }
+  }, 90_000)
 
   it('hands Codex an attached image as a local file', async () => {
     const { e, repoId, log } = await codex()

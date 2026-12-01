@@ -51,9 +51,14 @@ export interface ReviewState {
   reviewer: string | null
   /** Reviews started so far. */
   round: number
-  /** The reviewer approved: the coder is shipping (push, pull request, checks). */
+  /** The reviewer approved, or the developer chose to ship anyway: the coder is shipping (push, pull request, checks). */
   approved: boolean
+  /** Rounds allowed, when the developer asked for more than the workflow's. */
+  limit?: number
 }
+
+/** What the developer decides when the review rounds run out with changes still asked for. */
+export type ReviewDecision = 'again' | 'ship' | 'stop'
 
 export const SESSION_STATUS_LABEL = {
   starting: 'Starting',
@@ -68,8 +73,8 @@ export const isLive = (s: SessionStatus) => s === 'starting' || s === 'working' 
 
 export type SegmentState = 'running' | 'blocked' | 'paused' | 'completed' | 'failed'
 /** `blocked`: a command Claude Code's auto mode refused. The session carried on; the developer decides whether to allow it. */
-export type QuestionKind = 'question' | 'permission' | 'plan' | 'blocked'
-export const QUESTION_KIND_LABEL: Record<QuestionKind, string> = { question: 'Question', permission: 'Permission', plan: 'Plan approval', blocked: 'Blocked action' }
+export type QuestionKind = 'question' | 'permission' | 'plan' | 'blocked' | 'review'
+export const QUESTION_KIND_LABEL: Record<QuestionKind, string> = { question: 'Question', permission: 'Permission', plan: 'Plan approval', blocked: 'Blocked action', review: 'Review needs you' }
 export type QuestionStatus = 'pending' | 'answered' | 'expired'
 export type RuleScope = 'global' | 'repo' | 'workflow'
 
@@ -245,6 +250,7 @@ export function questionChoices(q: Pick<Question, 'input'>): Choice[] {
 export function questionSummary(q: Pick<Question, 'kind' | 'input' | 'toolName'>): string {
   if (q.kind === 'question') return questionChoices(q)[0]?.question || 'The agent has a question'
   if (q.kind === 'plan') return 'Approve the proposed plan'
+  if (q.kind === 'review') return `${q.toolName} still asks for changes`
   const input = (q.input ?? {}) as Record<string, unknown>
   const detail = ['command', 'file_path', 'url', 'pattern'].map((k) => input[k]).find((v) => typeof v === 'string') as string | undefined
   if (q.kind === 'blocked') return `Blocked ${q.toolName}: ${detail?.split('\n')[0] ?? ''}`

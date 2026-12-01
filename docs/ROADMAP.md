@@ -20,6 +20,9 @@
 - Files of any kind can be attached to a message, up to 20 MB, as well as images: the paperclip,
   paste or drop. On a phone the paperclip offers the camera, the photo library and Files. The
   agent gets the file's path and reads it with its own tools; the message shows it by name.
+- When a reviewer still asks for changes after the last review round, the task no longer fails: it
+  waits in the Inbox with the findings, and you choose another round, ship anyway, or stop. The
+  notification says the review needs you.
 
 ### v0.7.3: phone navigation
 

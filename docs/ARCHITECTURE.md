@@ -92,8 +92,10 @@ a session runs with. With a reviewer, the coder is told to commit but not push. 
 `CHANGES REQUESTED`. Findings go back to the coder's session (`fixMessage`) and the reviewer reviews
 again in its own conversation, up to `reviewRounds` times; an approval sends the coder
 `shipMessage` (push, open the pull request, wait for the checks, land it as the directives say).
-When the rounds run out the task fails with the findings, so nothing unreviewed is pushed. Where a
-task stands is `tasks.review`.
+When the rounds run out with changes still asked for, nothing unreviewed is pushed: the task waits
+(Needs input) on a `review` question in the Inbox (`askReview`), and the developer chooses another
+round (`review.limit` grows by one), shipping anyway, or stopping. The question survives a restart,
+and the task stays waiting rather than being resumed. Where a task stands is `tasks.review`.
 
 **Many items, one agent.** Issues & PRs can hand the listed issues or pull requests of a repository
 (up to `BATCH_MAX`) to one task (`Engine.batchTask`). `digest` in `core.ts` writes them, with their
