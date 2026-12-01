@@ -2164,7 +2164,11 @@ export class Engine {
     if (registered) return this.log('system', 'warning', `${slug} is already registered as ${registered.name}`)
 
     const root = this.state.cloneRoot
-    const dest = path.join(root, slug.split('/')[1]!)
+    const name = slug.split('/')[1]!
+    // GitHub names ignore case, as Windows and macOS folders do; on Linux an earlier checkout's
+    // folder may differ in case from the name typed now.
+    const earlier = fs.existsSync(root) ? fs.readdirSync(root).find((f) => f.toLowerCase() === name.toLowerCase()) : undefined
+    const dest = path.join(root, earlier ?? name)
     if (fs.existsSync(dest) && fs.readdirSync(dest).length > 0) {
       // An earlier checkout of the same repository is registered as it is, never cloned over.
       const info = await git.inspect(dest).catch(() => null)

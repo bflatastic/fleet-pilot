@@ -21,6 +21,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # The engine's tests commit, as an agent's machine would; a runner has no identity of its own.
+      - run: git config --global user.name CI && git config --global user.email ci@example.com
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
