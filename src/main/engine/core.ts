@@ -2,6 +2,8 @@
 // No I/O here, so everything is unit-tested in tests/core.test.ts.
 
 import { withoutImages } from '../../shared/attachments'
+import type { Issue, PullRequest } from '../../shared/github'
+import { hasConflicts, summarizeChecks } from '../../shared/github'
 import type { Id, Repo, Task, TaskSource, TaskStatus, TranscriptEntry } from '../../shared/model'
 import { isTerminal } from '../../shared/model'
 
@@ -96,7 +98,8 @@ export function reorder(order: [Id, number][], id: Id, newIndex: number): [Id, n
 export { applicableRules, compose, render, templateVars, VARIABLES, type Vars } from '../../shared/rules'
 
 /** First message of a task session. Neutral on purpose: *how* to work comes from the rules. */
-export function taskMessage(task: Task, repo: Repo | null, branch: string | null, cwd: string, previousError: string | null): string {
+/** `reviewer`: who reviews the commits before they are pushed, when the task's workflow has one. */
+export function taskMessage(task: Task, repo: Repo | null, branch: string | null, cwd: string, previousError: string | null, reviewer: string | null = null): string {
   let m = `# Task: ${task.title}\n\n`
   if (repo) m += `- Repository: ${repo.name}${repo.github ? ` (github.com/${repo.github})` : ''}\n`
   m += `- Working directory: \`${cwd}\`${branch ? ` (isolated git worktree on branch \`${branch}\`)` : ''}\n`
@@ -105,8 +108,70 @@ export function taskMessage(task: Task, repo: Repo | null, branch: string | null
   }
   if (task.description.trim()) m += `\n## ${task.source === 'manual' ? 'Instructions' : 'Description'}\n\n${task.description.trim()}\n`
   if (previousError?.trim()) m += `\n## Previous attempt\n\nA previous attempt at this task failed with:\n\n\`\`\`\n${previousError.trim()}\n\`\`\`\n`
+  if (reviewer) m += `\n## Review\n\n${reviewer} reviews your work before it leaves this computer. Commit it on the branch, but do not push, open a pull request or merge yet: you will be told when the review has passed.\n`
   return m
 }
+
+/** How much of each description a digest keeps. */
+const DIGEST_BODY = 800
+
+/**
+ * Many issues or pull requests in one Markdown file, so one agent works through them in one pass
+ * instead of a session (and a round of GitHub calls) each.
+ */
+export function digest(repo: string, items: (Issue | PullRequest)[]): string {
+  const entry = (x: Issue | PullRequest) => {
+    const facts = [x.author && `by @${x.author.login}`, `updated ${x.updatedAt.slice(0, 10)}`, x.labels.length > 0 && `labels: ${x.labels.map((l) => l.name).join(', ')}`]
+    if ('headRefName' in x) {
+      const c = summarizeChecks(x.statusCheckRollup)
+      const checks = Object.entries(c).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(', ')
+      facts.push(
+        `${x.headRefName} → ${x.baseRefName}`,
+        x.isDraft && 'draft',
+        !x.partial && `checks: ${checks || 'none'}`,
+        hasConflicts(x) && 'has conflicts',
+        x.reviewDecision && `review: ${x.reviewDecision.toLowerCase().replace(/_/g, ' ')}`,
+        !x.partial && `+${x.additions} −${x.deletions} in ${x.changedFiles} files`,
+      )
+    }
+    const body = x.body?.trim() ? truncate(x.body.trim(), DIGEST_BODY) : 'partial' in x && x.partial ? '(description not loaded)' : '(no description)'
+    return `## #${x.number} ${x.title}\n\n${x.url}\n${facts.filter(Boolean).join(' · ')}\n\n${body}\n`
+  }
+  const kind = `${items.some((x) => 'headRefName' in x) ? 'pull request' : 'issue'}${items.length === 1 ? '' : 's'}`
+  return `# ${items.length} ${kind} in ${repo}\n\n${items.map(entry).join('\n')}`
+}
+
+/** The instructions of a task that works through a digest (see `digest`). `what`: `12 issues`. */
+export const batchMessage = (what: string, file: string) =>
+  `All ${what} are in one file, so you can work through them in one pass instead of one session each:\n\n\`${file}\`\n\nRead it first, and open an item on GitHub only when the file lacks what you need. Group duplicates and related items and handle each group together, as the workflow directives say. Finish with what you did for each item, and what is left for the developer.`
+
+/** The last line a reviewer ends with when nothing has to change. */
+export const APPROVED = 'APPROVED'
+
+/** What the reviewing agent is asked, each round. `base`: what the branch is compared with. */
+export function reviewMessage(base: string, round: number, rounds: number): string {
+  const what = round === 1 ? 'the commits on this branch' : 'the commits on this branch again: the author has answered your last findings with new commits'
+  return [
+    `Review ${what} (round ${round} of ${rounds}). See them with \`git log ${base}..HEAD\` and \`git diff ${base}...HEAD\`.`,
+    'Look for bugs, regressions, security problems, missing error handling and missing tests. Do not change any files: only review.',
+    'List the findings that must change, most severe first, each with its file and line and why it matters. Leave out style preferences.',
+    `End your reply with a last line that is exactly \`${APPROVED}\` when nothing has to change, or \`CHANGES REQUESTED\` otherwise.`,
+  ].join('\n\n')
+}
+
+/** Whether a reviewer's reply approves: its last line says so and nothing else. */
+export function approves(reply: string | null): boolean {
+  const last = (reply ?? '').trim().split('\n').pop() ?? ''
+  return last.replace(/[^A-Za-z ]/g, '').trim().toUpperCase() === APPROVED
+}
+
+/** The reviewer's findings, for the coder, without the verdict line. */
+export const fixMessage = (reviewer: string, findings: string, round: number, rounds: number) =>
+  `${reviewer} reviewed your commits (round ${round} of ${rounds}) and asks for changes:\n\n${findings.trim().replace(/\n*[^A-Za-z\n]*CHANGES REQUESTED[^A-Za-z\n]*$/i, '')}\n\nFix what is right and commit. Where you disagree, say why in your reply. Do not push yet: the review runs again.`
+
+/** The review passed: the coder finishes the task as its workflow says. */
+export const shipMessage = (reviewer: string) =>
+  `${reviewer} approved your changes. Now finish the task: push the branch, open or update its pull request, wait for the checks and fix any that fail, then land it as the workflow directives say.`
 
 /** Shell commands whose result is worth a "build result" activity entry. */
 export function isBuildCommand(cmd: string): boolean {

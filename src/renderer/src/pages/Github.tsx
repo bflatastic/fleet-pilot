@@ -1,7 +1,7 @@
 // Issues and pull requests across every registered repository, with one-click agent workflows.
 // Every GitHub write goes through a confirmation dialog.
 
-import { CircleCheck, CircleDot, CircleX, Clock, Copy, ExternalLink, GitMerge, GitPullRequest, MessageSquare, Play, Plus, RefreshCw, Tag, ThumbsUp, X } from 'lucide-react'
+import { CircleCheck, CircleDot, CircleX, Clock, Copy, ExternalLink, GitMerge, GitPullRequest, Layers, MessageSquare, Play, Plus, RefreshCw, Tag, ThumbsUp, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import type { AppState } from '../../../shared/api'
@@ -10,7 +10,7 @@ import type { CheckSummary, Issue, PullRequest } from '../../../shared/github'
 import { checkLabel, checkState, checkUrl, hasConflicts, summarizeChecks } from '../../../shared/github'
 import type { Id } from '../../../shared/model'
 import { AGENT_LABEL } from '../../../shared/model'
-import { RepoSelect } from '../components/Dialogs'
+import { coderOf, RepoSelect } from '../components/Dialogs'
 import { PullRequestChanges } from '../components/Changes'
 import { Markdown } from '../components/Markdown'
 import { ActionButtons, Avatar, Badge, Banner, Card, DetailHeader, EmptyState, LabelChip, PageHeader, Row, SearchInput, Section, Segmented, Spinner, SplitView, TaskBadge } from '../components/ui'
@@ -37,6 +37,8 @@ function ReviewBadge({ decision }: { decision: string | null }) {
 
 /** Workflow key if the developer still has it configured. */
 const workflow = (s: AppState, key: string) => (s.workflows.some((w) => w.key === key) ? key : null)
+/** Who a workflow's tasks start with. */
+const agentFor = (s: AppState, key: string) => AGENT_LABEL[coderOf(s, workflow(s, key)) ?? s.settings.agent]
 const agentTasks = (s: AppState, repo: Id, n: number) => s.tasks.filter((t) => t.repoId === repo && t.sourceNumber === n).sort((a, b) => b.createdAt - a.createdAt)
 
 const Busy = () => <span className="loading loading-spinner loading-xs" />
@@ -53,7 +55,7 @@ function prActions(s: AppState, rid: Id, pr: PullRequest): [Actions, Actions] {
   return [
     [
       {
-        label: `Review with ${AGENT_LABEL[s.settings.agent]}`,
+        label: `Review with ${agentFor(s, 'pr-review')}`,
         hint: 'Creates an approved PR-review task that starts right away',
         icon: Play,
         tone: 'primary',
@@ -87,7 +89,7 @@ function issueActions(s: AppState, rid: Id, issue: Issue): [Actions, Actions] {
   return [
     [
       {
-        label: `Fix with ${AGENT_LABEL[s.settings.agent]}`,
+        label: `Fix with ${agentFor(s, 'bug-fix')}`,
         hint: 'Creates an approved bug-fix task that starts right away',
         icon: Play,
         tone: 'primary',
@@ -204,6 +206,14 @@ export function GithubPage({ s }: { s: AppState }) {
                 <input type="checkbox" className="checkbox checkbox-xs" checked={hideDrafts} onChange={(e) => setHideDrafts(e.target.checked)} /> Hide drafts
               </label>
             )}
+            <button
+              className="btn btn-sm"
+              disabled={repo == null || !visible.length}
+              title={repo == null ? 'Pick a repository first' : 'Hand the listed ones to one agent, in one session'}
+              onClick={() => repo != null && openDialog({ kind: 'batch', repoId: repo, numbers: visible.map(({ item }) => item.number), isPr: !showIssues, workflow: showIssues ? 'issue-triage' : 'pr-review' })}
+            >
+              <Layers size={14} /> One agent for these
+            </button>
             <div className="ml-auto max-md:w-full">
               <SearchInput value={search} onChange={setSearch} placeholder="Search title, #number, author" className="w-64 max-md:w-full" />
             </div>

@@ -445,11 +445,13 @@ describe('store', () => {
     raw.exec("ALTER TABLE tasks DROP COLUMN agent; ALTER TABLE sessions DROP COLUMN agent; ALTER TABLE sessions DROP COLUMN thread")
     // And pinning and archiving sessions.
     raw.exec("ALTER TABLE sessions DROP COLUMN pinned; ALTER TABLE sessions DROP COLUMN archived")
+    // And workflows with a coder and a reviewer.
+    raw.exec('ALTER TABLE workflows DROP COLUMN pipeline; ALTER TABLE tasks DROP COLUMN review')
     raw.exec("INSERT INTO sessions(id, title, cwd, model, status, started_at, last_activity) VALUES ('old', 't', '.', 'm', 'ended', 1, 1)")
     raw.prepare("INSERT INTO rules(scope, workflow, name, enabled, position, version, body, updated_at) VALUES ('workflow', 'project-work', 'Mine', 1, 500, 1, 'my own way', 0)").run()
     raw.close()
     const s = new Store(file)
-    expect(s.workflows().find((w) => w.key === 'project-work')!.name).toBe('My project flow')
+    expect(s.workflows().find((w) => w.key === 'project-work')).toMatchObject({ name: 'My project flow', coder: null, reviewer: null, reviewRounds: 3 })
     expect(s.rules().filter((r) => r.workflow === 'project-work').map((r) => r.body)).toEqual(['my own way'])
     expect(s.rules().filter((r) => r.workflow === 'new-app').map((r) => r.body.slice(0, 31))).toEqual(['- This repository is new and ne'])
     expect(s.sessions(10)).toMatchObject([{ id: 'old', agent: 'claude', thread: null, pinned: false, archived: false }])
@@ -458,6 +460,19 @@ describe('store', () => {
     const again = new Store(file)
     expect(again.rules().filter((r) => r.workflow === 'new-app')).toHaveLength(1)
     again.close()
+  })
+  it('keeps who codes and who reviews in a workflow, and how far the review of a task has got', () => {
+    const s = new Store()
+    const wf = s.workflows().find((w) => w.key === 'bug-fix')!
+    s.upsertWorkflow({ ...wf, reviewer: { agent: 'codex', model: 'codex-fast', effort: 'low' }, reviewRounds: 2 })
+    expect(s.workflows().find((w) => w.key === 'bug-fix')).toMatchObject({ name: wf.name, coder: null, reviewer: { agent: 'codex', model: 'codex-fast', effort: 'low' }, reviewRounds: 2 })
+    const t = s.insertTask({
+      id: 0, title: 'Fix', description: '', repoId: null, workflow: 'bug-fix', agent: 'claude', source: 'manual', sourceNumber: null, sourceUrl: null, priority: 1, position: 0, status: 'running',
+      assignedSession: null, sessionId: null, branch: null, worktree: null, attempts: 0, error: null, result: null, createdAt: 1, updatedAt: 1, startedAt: null, finishedAt: null, review: null,
+    })
+    expect(s.tasks()[0]!.review).toBeNull()
+    s.updateTask({ ...t, review: { coder: 'a', reviewer: 'b', round: 1, approved: false } })
+    expect(s.tasks()[0]!.review).toEqual({ coder: 'a', reviewer: 'b', round: 1, approved: false })
   })
   it('versions rules only when they change', () => {
     const s = new Store()

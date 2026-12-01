@@ -6,7 +6,7 @@ import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'r
 
 import type { AppState, EnvCheck, RemoteStatus } from '../../../shared/api'
 import type { MergePolicy, Settings } from '../../../shared/model'
-import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_LABEL, agentChoices, DEFAULT_ACCOUNT, isLimited, MERGE_POLICY_LABEL } from '../../../shared/model'
+import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_EFFORTS, AGENT_LABEL, agentChoices, CLAUDE_MODELS, DEFAULT_ACCOUNT, isLimited, MERGE_POLICY_LABEL } from '../../../shared/model'
 import { usageSummary } from '../components/Usage'
 import { Badge, Banner, Card, PageHeader, SettingRow, Segmented, Toggle } from '../components/ui'
 import { ago, dateTime, upcoming } from '../lib/format'
@@ -20,8 +20,7 @@ const PERMISSION_MODES: [string, string][] = [
   ['', 'Use Claude Code settings'],
   ['plan', 'Plan first'],
 ]
-const MODELS = ['opus', 'sonnet', 'haiku', 'fable']
-const EFFORTS = ['', 'low', 'medium', 'high', 'xhigh', 'max']
+const EFFORTS = ['', ...AGENT_EFFORTS.claude]
 
 type Range = 'maxConcurrent' | 'buildJobs' | 'stallMinutes' | 'maxSessionMinutes' | 'freeSpaceBelowGb'
 
@@ -277,7 +276,7 @@ export function SettingsPage({ s }: { s: AppState }) {
             <SettingRow title="Model" description="Alias or full model name. Empty uses Claude Code's default.">
               <Field className="input input-sm w-72" aria-label="Model" placeholder="default" list="models" value={v.model} parse={trim} onSave={(model) => save({ model })} />
               <datalist id="models">
-                {MODELS.map((m) => <option key={m} value={m} />)}
+                {CLAUDE_MODELS.map((m) => <option key={m} value={m} />)}
               </datalist>
             </SettingRow>
             <SettingRow title="Permission mode" description="How often agents stop to ask. Whatever you pick, pushes to main stay blocked and force pushes ask in the Inbox. In Auto, Claude Code's own safety check covers other risky git commands; the other modes ask about them.">

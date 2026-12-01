@@ -80,6 +80,30 @@ A pull request's diff (`Engine.prDiff`, from `gh pr diff`) is shown with the sam
 (`Engine.handOff`): a new session in the same folder whose first message (`handoffMessage` in
 `core.ts`) quotes the first request and the latest exchange that fits. The task follows the work.
 
+**A coder and a reviewer.** A workflow can name who does its work and who reviews it, each an
+agent with a model and an effort (`Workflow.coder`, `Workflow.reviewer`, kept as JSON in
+`workflows.pipeline`). Tasks in it start with the coder; `Engine.profile` picks the model and effort
+a session runs with. With a reviewer, the coder is told to commit but not push. When its turn ends,
+`Engine.advanceReview` starts the reviewer in the same folder (Codex read-only) with
+`reviewMessage`: review the branch against the default branch and end with `APPROVED` or
+`CHANGES REQUESTED`. Findings go back to the coder's session (`fixMessage`) and the reviewer reviews
+again in its own conversation, up to `reviewRounds` times; an approval sends the coder
+`shipMessage` (push, open the pull request, wait for the checks, land it as the directives say).
+When the rounds run out the task fails with the findings, so nothing unreviewed is pushed. Where a
+task stands is `tasks.review`.
+
+**Many items, one agent.** Issues & PRs can hand the listed issues or pull requests of a repository
+(up to `BATCH_MAX`) to one task (`Engine.batchTask`). `digest` in `core.ts` writes them, with their
+checks, conflicts, review state and the start of each description, to one Markdown file in
+`<data>/digests`, which the agent reads instead of a session and a round of GitHub calls each.
+Claude sessions may read that folder (`--add-dir`). Items that already have a task are left out.
+
+**Scheduled scripts.** A repository can have scripts: shell commands the engine runs in its folder
+on a schedule, without an agent (`AppState.scripts`, kept in `kv`). The tick starts those that are
+due; one runs at most 30 minutes, and the end of its output is kept. A failure is logged and
+notified; a success only when it follows a failure. Adding one from a phone needs the
+`remoteTerminal` setting, as a script is any command.
+
 **Finding things.** Sessions can be pinned to the top of the list or archived out of it
 (`sessions.pinned`, `sessions.archived`); a new message brings an archived one back.  The command palette also searches what was said in any conversation
 (`Engine.search`, a `LIKE` over the developer's and the agents' messages) and opens the session at
@@ -169,8 +193,8 @@ after a confirmation dialog and are audited.
 
 SQLite tables: `projects`, `repos`, `tasks`, `task_deps`, `task_events`, `sessions` (including
 the rule versions used and the composed instructions), `transcript`, `segments`, `questions`,
-`workflows`, `rules`, `rule_versions`, `activity`, `git_audit`, `kv` (settings, queued and
-repeating messages, usage). Timestamps are Unix milliseconds. Schema changes are numbered steps
+`workflows` (with the coder and reviewer as JSON), `rules`, `rule_versions`, `activity`,
+`git_audit`, `kv` (settings, queued and repeating messages, scheduled scripts, usage). Timestamps are Unix milliseconds. Schema changes are numbered steps
 (`user_version`), so an older database is brought up to date when it is opened.
 
 The data folder is `%LOCALAPPDATA%\FleetPilot\Fleet Pilot\data` on Windows. The app was called

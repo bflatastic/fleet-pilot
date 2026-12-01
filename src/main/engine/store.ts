@@ -15,9 +15,11 @@ import type {
   QuestionKind,
   QuestionStatus,
   Repo,
+  ReviewState,
   Rule,
   RuleScope,
   RuleVersion,
+  Script,
   Segment,
   SegmentState,
   Session,
@@ -31,7 +33,7 @@ import type {
   Workflow,
 } from '../../shared/model'
 import type { QueuedMessage, RepeatedMessage } from '../../shared/api'
-import { DEFAULT_SETTINGS, WORKFLOW_NEW_APP, WORKFLOW_PROJECT } from '../../shared/model'
+import { DEFAULT_SETTINGS, NO_PIPELINE, WORKFLOW_NEW_APP, WORKFLOW_PROJECT } from '../../shared/model'
 import { now } from './core'
 
 type Row = Record<string, unknown>
@@ -135,7 +137,7 @@ const GIT_SAFETY = `- Never commit directly to \`main\` (or \`master\`). You are
 - Do not push to remote branches you did not create for this task.`
 
 const TASK_COLS =
-  'id, title, description, repo_id, workflow, source, source_number, source_url, priority, position, status, assigned_session, session_id, branch, worktree, attempts, error, result, created_at, updated_at, started_at, finished_at, agent'
+  'id, title, description, repo_id, workflow, source, source_number, source_url, priority, position, status, assigned_session, session_id, branch, worktree, attempts, error, result, created_at, updated_at, started_at, finished_at, agent, review'
 const SESSION_COLS =
   'id, task_id, repo_id, title, cwd, model, status, started_at, ended_at, last_activity, cost_usd, input_tokens, output_tokens, turns, instructions, rules_used, pid, error, agent, thread, pinned, archived'
 const marks = (cols: string) => cols.split(', ').map(() => '?').join(', ')
@@ -167,12 +169,13 @@ const taskRow = (r: Row): Task => ({
   startedAt: n(r.started_at),
   finishedAt: n(r.finished_at),
   agent: r.agent as AgentKind,
+  review: r.review == null ? null : safeJson<ReviewState | null>(String(r.review), null),
 })
 
 const taskParams = (t: Task): Param[] => [
   t.title, t.description, t.repoId, t.workflow, t.source, t.sourceNumber, t.sourceUrl, t.priority, t.position, t.status,
   t.assignedSession, t.sessionId, t.branch, t.worktree, t.attempts, t.error, t.result, t.createdAt, t.updatedAt,
-  t.startedAt, t.finishedAt, t.agent,
+  t.startedAt, t.finishedAt, t.agent, t.review && JSON.stringify(t.review),
 ]
 
 const sessionRow = (r: Row): Session => ({
@@ -342,6 +345,13 @@ export class Store {
         this.db.exec(`ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
           ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
           PRAGMA user_version = 4`)
+      })
+    }
+    if (version < 5) {
+      this.tx(() => {
+        this.db.exec(`ALTER TABLE workflows ADD COLUMN pipeline TEXT NOT NULL DEFAULT '{}';
+          ALTER TABLE tasks ADD COLUMN review TEXT;
+          PRAGMA user_version = 5`)
       })
     }
   }
@@ -516,13 +526,19 @@ export class Store {
   // ----- rules & workflows ------------------------------------------------------------
 
   workflows(): Workflow[] {
-    return this.all('SELECT key, name, description FROM workflows ORDER BY position, name').map((r) => ({ key: String(r.key), name: String(r.name), description: String(r.description) }))
+    return this.all('SELECT key, name, description, pipeline FROM workflows ORDER BY position, name').map((r) => ({
+      key: String(r.key),
+      name: String(r.name),
+      description: String(r.description),
+      ...NO_PIPELINE,
+      ...safeJson<Partial<Workflow>>(String(r.pipeline), {}),
+    }))
   }
   upsertWorkflow(w: Workflow) {
     this.run(
-      `INSERT INTO workflows(key, name, description, position) VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM workflows))
-       ON CONFLICT(key) DO UPDATE SET name = excluded.name, description = excluded.description`,
-      w.key, w.name, w.description,
+      `INSERT INTO workflows(key, name, description, pipeline, position) VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM workflows))
+       ON CONFLICT(key) DO UPDATE SET name = excluded.name, description = excluded.description, pipeline = excluded.pipeline`,
+      w.key, w.name, w.description, JSON.stringify({ coder: w.coder, reviewer: w.reviewer, reviewRounds: w.reviewRounds }),
     )
   }
   rules(): Rule[] {
@@ -634,6 +650,9 @@ export class Store {
   /** Messages that repeat, per session. */
   repeated = () => this.kv<Record<string, RepeatedMessage[]>>('repeated', {})
   saveRepeated = (x: Record<string, RepeatedMessage[]>) => this.setKv('repeated', x)
+  /** Scheduled scripts. One cut off by closing the app is not running any more. */
+  scripts = () => this.kv<Script[]>('scripts', []).map((x) => ({ ...x, running: false }))
+  saveScripts = (x: Script[]) => this.setKv('scripts', x)
   saveSettings(x: Settings) {
     this.run("INSERT INTO kv(key, value) VALUES ('settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(x))
   }

@@ -10,6 +10,11 @@ export interface CodexConfig extends ChildOptions {
   thread: string | null
   /** Fleet Pilot's rules for a new thread. A resumed thread keeps the ones it started with. */
   instructions: string
+  /** Empty: Codex's own default. */
+  model?: string
+  effort?: string
+  /** A reviewer: it reads the folder but writes nothing. */
+  readOnly?: boolean
 }
 
 const USER_INPUT = 'item/tool/requestUserInput'
@@ -116,9 +121,9 @@ export class CodexProcess extends RpcChild<Ask> implements Agent {
   }
 
   private openThread() {
-    const { cwd, thread, instructions } = this.cfg
+    const { cwd, thread, instructions, model, readOnly } = this.cfg
     // Codex works freely inside the worktree and asks before reaching outside it (the network included).
-    const policy = { cwd, approvalPolicy: 'on-request', sandbox: 'workspace-write' }
+    const policy = { cwd, approvalPolicy: 'on-request', sandbox: readOnly ? 'read-only' : 'workspace-write', ...(model ? { model } : {}) }
     const params = thread ? { threadId: thread, excludeTurns: true, ...policy } : { ...policy, developerInstructions: [instructions.trim(), SANDBOX_NOTE].filter(Boolean).join('\n\n') }
     this.call(thread ? 'thread/resume' : 'thread/start', params, (r, error) => {
       const id = str((r.thread as J)?.id)
@@ -236,7 +241,7 @@ export class CodexProcess extends RpcChild<Ask> implements Agent {
         this.flush()
       })
     } else {
-      this.call('turn/start', { threadId, input }, (r, error) => {
+      this.call('turn/start', { threadId, input, ...(this.cfg.effort ? { effort: this.cfg.effort } : {}) }, (r, error) => {
         this.sending = false
         if (error) return this.fail(error)
         this.turn = str((r.turn as J)?.id) || this.turn

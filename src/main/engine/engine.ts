@@ -5,6 +5,7 @@
 // through this class's async boundaries. A remote worker would be another source of the same
 // ProcessEvents, not a rewrite. See docs/ARCHITECTURE.md.
 
+import { exec, type ChildProcess } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -13,13 +14,14 @@ import path from 'node:path'
 import { IMAGE_EXT, MAX_IMAGE_BYTES, imageMime, isAttachment, splitImages, withoutImages, type NewImage } from '../../shared/attachments'
 import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '../../shared/commands'
 import type { Answer, AppState, Changes, ChangeScope, Command, NewTask, RepeatedMessage, SearchHit, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
-import { prKey, REPEAT_MINUTES } from '../../shared/api'
+import { BATCH_MAX, prKey, REPEAT_MINUTES } from '../../shared/api'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
 import { describeWriteOp, parseRepoSlug, hasConflicts, mergePrs, summarizeChecks, writeOpArgs } from '../../shared/github'
 import type {
   Activity,
   ActivityKind,
   AgentKind,
+  AgentProfile,
   ClaudeAccount,
   EntryKind,
   GitAudit,
@@ -31,6 +33,7 @@ import type {
   QuestionStatus,
   Repo,
   RuleScope,
+  Script,
   SegmentState,
   Session,
   SessionStatus,
@@ -40,16 +43,20 @@ import type {
   TranscriptEntry,
   UsageWindow,
 } from '../../shared/model'
-import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_LABEL, AGENT_OPTIONS, DEFAULT_ACCOUNT, WORKFLOW_NEW_APP, isLimited, usageLabel, usageLevel, isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
+import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_EFFORTS, AGENT_LABEL, AGENT_OPTIONS, DEFAULT_ACCOUNT, NO_PIPELINE, WORKFLOW_NEW_APP, isLimited, usageLabel, usageLevel, isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
 import * as claude from './claude'
 import { AcpProcess } from './acp'
 import { CodexProcess } from './codex'
 import {
   applicableRules,
+  approves,
   canTransition,
   commandRepos,
   compose,
   findDuplicate,
+  fixMessage,
+  batchMessage,
+  digest,
   isBuildCommand,
   isGitCommand,
   isMergeCommand,
@@ -59,6 +66,8 @@ import {
   queueOrder,
   reorder,
   resetText,
+  reviewMessage,
+  shipMessage,
   slugify,
   handoffMessage,
   taskMessage,
@@ -75,6 +84,9 @@ import { Store } from './store'
 
 export const TRANSCRIPT_CAP = 3000
 const TOOL_RESULT_MAX = 4000
+/** How much of a script's output is kept, and how long it may run. */
+const SCRIPT_OUTPUT = 4000
+const SCRIPT_MINUTES = 30
 const HISTORY = 180
 
 // ----- session git guard -------------------------------------------------------------------
@@ -307,6 +319,7 @@ export class Engine {
   private monitor = new Monitor()
   private sampling = false
   private ticks = 0
+  private scriptProcs = new Map<Id, ChildProcess>()
   private timers: NodeJS.Timeout[] = []
   private emitTimer: NodeJS.Timeout | null = null
   /** Last seen CI/review state per PR, to report changes. */
@@ -365,6 +378,7 @@ export class Engine {
       stalled: [],
       queued: this.store.queued(),
       repeated: this.store.repeated(),
+      scripts: this.store.scripts(),
       githubWrites: [],
     }
     this.queueSeq = Math.max(0, ...[this.state.queued, this.state.repeated].flatMap((x) => Object.values(x).flat()).map((m) => m.id))
@@ -406,6 +420,7 @@ export class Engine {
     // Clearing first drops the exit events that follow, so nothing touches the closed store.
     this.live.clear()
     live.forEach((l) => l.proc.kill())
+    for (const id of this.scriptProcs.keys()) this.stopScript(id)
     this.terminals.closeAll()
     this.store.close()
   }
@@ -561,6 +576,12 @@ export class Engine {
   private repo = (id: Id | null | undefined) => (id == null ? undefined : this.state.repos.find((r) => r.id === id))
   private task = (id: Id | null | undefined) => (id == null ? undefined : this.state.tasks.find((t) => t.id === id))
   private session = (id: string) => this.state.sessions.find((s) => s.id === id)
+  private workflow = (key: string | null | undefined) => (key == null ? undefined : this.state.workflows.find((w) => w.key === key))
+  /** Who reviews a task's commits, by name; null when its workflow has no reviewer. */
+  private reviewerOf = (t: Task) => {
+    const r = this.workflow(t.workflow)?.reviewer
+    return r ? AGENT_LABEL[r.agent] : null
+  }
   private program = (agent: AgentKind, s = this.state.settings) => s[`${agent}Path`].trim() || AGENT_BIN[agent]
   private claudeProgram = () => this.program('claude')
   /** A task continued in an existing session runs with that session's agent. */
@@ -707,6 +728,7 @@ export class Engine {
     this.schedule()
     this.checkLiveSessions()
     this.sendRepeated()
+    this.runDueScripts()
     if (this.ticks % 2 === 0) void this.sampleResources()
     if (this.ticks % 30 === 0) this.autoRefreshGithub()
     if (this.ticks % 60 === 1) void this.sampleDisk()
@@ -881,6 +903,21 @@ export class Engine {
       }
       case 'removeRepeated':
         return this.setRepeated(c.session, (this.state.repeated[c.session] ?? []).filter((m) => m.id !== c.id))
+      case 'addScript': {
+        const every = Math.round(Number(c.everyMinutes))
+        const command = String(c.command ?? '').trim()
+        if (!this.repo(c.repoId) || !command || !(every >= REPEAT_MINUTES.min && every <= REPEAT_MINUTES.max)) return
+        const id = Math.max(0, ...this.state.scripts.map((x) => x.id)) + 1
+        // It runs at once, so a mistake shows straight away.
+        return this.setScripts([...this.state.scripts, { id, repoId: c.repoId, name: String(c.name ?? '').trim() || truncate(command, 40), command, everyMinutes: every, enabled: true, next: now(), running: false, last: null }])
+      }
+      case 'enableScript':
+        return this.updateScript(c.id, (x) => ({ ...x, enabled: c.on === true }))
+      case 'runScript':
+        return this.runScript(c.id)
+      case 'removeScript':
+        this.stopScript(c.id)
+        return this.setScripts(this.state.scripts.filter((x) => x.id !== c.id))
       case 'renameSession': {
         const title = String(c.title ?? '').trim().slice(0, 200)
         return void (title && this.updateSession(c.id, (x) => (x.title = title)))
@@ -921,12 +958,16 @@ export class Engine {
         return this.importRuleFile(c.path, c.scope, c.repoId, c.workflow)
       case 'addWorkflow':
         return this.addWorkflow(c.name, c.description)
+      case 'setWorkflowAgents':
+        return this.setWorkflowAgents(c)
       case 'refreshGithub':
         return this.refreshGithub(c.repoId)
       case 'loadPrDetail':
         return void this.loadPrDetail(c.repoId, c.number)
       case 'importFromGithub':
         return this.importFromGithub(c.repoId, c.number, c.isPr, c.workflow, c.startNow)
+      case 'batchTask':
+        return this.batchTask(c.repoId, c.numbers, c.isPr, c.workflow)
       case 'githubWrite':
         return void this.githubWrite(c.repoId, c.op)
       case 'updateSettings':
@@ -1008,7 +1049,7 @@ export class Engine {
       id: 0, title, description: n.description, repoId: n.repoId, workflow: n.workflow || null, source: n.source,
       sourceNumber: n.sourceNumber, sourceUrl: n.sourceUrl, priority: clampPriority(n.priority), position: 0, status,
       assignedSession: null, sessionId: null, branch: null, worktree: null, attempts: 0, error: null, result: null,
-      createdAt: t0, updatedAt: t0, startedAt: null, finishedAt: null, agent: n.agent ?? this.state.settings.agent,
+      createdAt: t0, updatedAt: t0, startedAt: null, finishedAt: null, agent: n.agent ?? this.workflow(n.workflow)?.coder?.agent ?? this.state.settings.agent, review: null,
     })
     this.store.addTaskEvent(task.id, status, status === 'queued' ? 'Created and queued' : 'Created; awaiting approval')
     this.state.tasks.push(task)
@@ -1062,6 +1103,7 @@ export class Engine {
       this.updateTask(id, (x) => {
         x.error = null
         x.finishedAt = null
+        x.review = null
       })
       this.schedule()
     }
@@ -1130,7 +1172,7 @@ export class Engine {
     const repo = this.repo(task.repoId) ?? null
     const pinned = task.assignedSession ? this.session(task.assignedSession) : undefined
     if (pinned) {
-      const message = taskMessage(task, repo, null, pinned.cwd, this.takePrevError(id))
+      const message = taskMessage(task, repo, null, pinned.cwd, this.takePrevError(id), this.reviewerOf(task))
       return this.finishLaunch(id, pinned.id, {
         sessionId: pinned.id, resume: true, taskId: id, repoId: pinned.repoId, cwd: pinned.cwd, title: pinned.title, message, workflow: task.workflow, branch: null,
       })
@@ -1195,7 +1237,7 @@ export class Engine {
     const sessionId = randomUUID()
     this.finishLaunch(id, sessionId, {
       sessionId, resume: false, taskId: id, repoId: task.repoId, cwd, title: `#${id} ${task.title}`,
-      message: taskMessage(task, repo, task.branch, cwd, this.takePrevError(id)), workflow: task.workflow, branch: task.branch,
+      message: taskMessage(task, repo, task.branch, cwd, this.takePrevError(id), this.reviewerOf(task)), workflow: task.workflow, branch: task.branch,
     })
   }
 
@@ -1226,16 +1268,31 @@ export class Engine {
     if (this.live.has(sid)) return this.log('error', 'error', `Stop ${s.title} before handing it over`, this.sessionRefs(sid))
     const task = this.task(s.taskId)
     const sessionId = randomUUID()
-    // A task's session runs with the task's agent.
-    if (task) this.updateTask(task.id, (t) => (t.agent = agent))
     try {
       this.launch({ sessionId, resume: false, taskId: s.taskId, repoId: s.repoId, cwd: s.cwd, title: s.title, message: handoffMessage(this.transcript(sid), AGENT_LABEL[s.agent]), workflow: task?.workflow ?? null, branch: task?.branch ?? null, agent })
     } catch (e) {
-      if (task) this.updateTask(task.id, (t) => (t.agent = s.agent))
       return this.log('error', 'error', `Could not hand ${s.title} over to ${AGENT_LABEL[agent]}: ${(e as Error).message}`, this.sessionRefs(sid))
     }
-    if (task) this.updateTask(task.id, (t) => (t.sessionId = sessionId))
+    if (task)
+      this.updateTask(task.id, (t) => {
+        t.sessionId = sessionId
+        // The task's agent is whoever does its work; a reviewer handed over stays its reviewer.
+        if (t.review?.reviewer === sid) t.review = { ...t.review, reviewer: sessionId }
+        else t.agent = agent
+      })
     this.log('session', 'info', `${s.title} handed over from ${AGENT_LABEL[s.agent]} to ${AGENT_LABEL[agent]}`, this.sessionRefs(sessionId))
+  }
+
+  /**
+   * The model and effort a session runs with: its workflow's coder or reviewer when that is this
+   * agent, else the Settings ones (which are Claude's; the other CLIs keep their own defaults).
+   */
+  private profile(agent: AgentKind, task: Task | null, reviewing: boolean): { model: string; effort: string } {
+    const wf = this.workflow(task?.workflow)
+    const p = reviewing ? wf?.reviewer : wf?.coder
+    const s = this.state.settings
+    const fallback = agent === 'claude' ? { model: s.model, effort: s.effort } : { model: '', effort: '' }
+    return p?.agent === agent ? { model: p.model || fallback.model, effort: p.effort || fallback.effort } : fallback
   }
 
   private sessionRefs(sid: string): Refs {
@@ -1265,7 +1322,9 @@ export class Engine {
     const generation = ++this.generation
     const sid = spec.sessionId
     const account = this.account().id
-    const agent: AgentKind = existing?.agent ?? task?.agent ?? spec.agent ?? s.agent
+    const agent: AgentKind = existing?.agent ?? spec.agent ?? task?.agent ?? s.agent
+    const reviewing = task?.review?.reviewer === sid
+    const { model, effort } = this.profile(agent, task, reviewing)
     const child = { cwd: spec.cwd, lowPriority: s.lowPriorityAgents }
     const jobs: Record<string, string> = s.buildJobs > 0 ? { CARGO_BUILD_JOBS: String(s.buildJobs) } : {}
     const onEvent = (ev: claude.ProcessEvent) => this.onProcessEvent(sid, generation, ev)
@@ -1273,7 +1332,7 @@ export class Engine {
     let proc: claude.Agent
     if (agent !== 'claude') {
       // These agents keep their own record of the conversation, under an id of their own.
-      const cfg = { ...child, program, thread: spec.resume ? (existing?.thread ?? null) : null, instructions, env: jobs }
+      const cfg = { ...child, program, thread: spec.resume ? (existing?.thread ?? null) : null, instructions, env: jobs, model, effort, readOnly: reviewing }
       proc = agent === 'codex' ? new CodexProcess(cfg, onEvent) : new AcpProcess(cfg, onEvent)
     } else {
       const dir = path.join(this.state.dataDir, 'sessions', sid)
@@ -1290,11 +1349,12 @@ export class Engine {
           ...child,
           program,
           mode: spec.resume ? { resume: sid } : { new: sid },
-          model: s.model,
+          model,
           permissionMode: s.permissionMode,
-          effort: s.effort,
+          effort,
           appendSystemPromptFile: promptFile,
           settingsFile,
+          addDirs: fs.existsSync(this.digestDir()) ? [this.digestDir()] : [],
           maxBudgetUsd: s.maxBudgetUsd,
           env: { ...jobs, ...this.accountEnv(account) },
         },
@@ -1308,7 +1368,7 @@ export class Engine {
     const session: Session = existing
       ? { ...existing, status: 'starting', endedAt: null, error: null, pid: proc.pid, lastActivity: t, taskId: spec.taskId ?? existing.taskId, archived: false }
       : {
-          id: sid, agent, thread: null, taskId: spec.taskId, repoId: spec.repoId, title: spec.title, cwd: spec.cwd, model: agent === 'claude' ? s.model || 'default' : 'default', status: 'starting',
+          id: sid, agent, thread: null, taskId: spec.taskId, repoId: spec.repoId, title: spec.title, cwd: spec.cwd, model: model || 'default', status: 'starting',
           startedAt: t, endedAt: null, lastActivity: t, costUsd: 0, inputTokens: 0, outputTokens: 0, turns: 0, instructions, rulesUsed, pid: proc.pid, error: null, pinned: false, archived: false,
         }
     this.live.set(sid, {
@@ -1728,13 +1788,15 @@ export class Engine {
     const refs = this.sessionRefs(sid)
     // Only a session that currently owns its task decides the task's outcome.
     const owner = s.taskId != null && isActive(this.task(s.taskId)?.status ?? 'draft')
-    if (owner && s.taskId != null) {
+    // A finished turn may be one step of a review: then the task goes on in its next session.
+    const reviewStep = owner && taskStatus === 'completed' && this.advanceReview(s.taskId!, sid, live.lastResult)
+    if (owner && s.taskId != null && !reviewStep) {
       this.setTaskStatus(s.taskId, taskStatus, truncate(error ?? (limited ? 'Claude limit reached: continues when the account has room' : SESSION_STATUS_LABEL[status]), 300))
       if (error) this.updateTask(s.taskId, (x) => (x.error = error))
     }
     if (status === 'ended') {
       this.log('session', 'success', `Session finished: ${s.title}`, refs)
-      if (s.taskId != null) this.notify('Task finished', s.title)
+      if (s.taskId != null && !reviewStep) this.notify('Task finished', s.title)
     } else if (status === 'failed') {
       this.log('session', 'error', `Session failed: ${s.title} — ${truncate(error ?? '', 200)}`, refs)
       this.notify('Session failed', `${s.title}: ${truncate(error ?? '', 120)}`)
@@ -1747,6 +1809,55 @@ export class Engine {
       this.sendMessage(sid, next.text)
     }
     this.schedule()
+  }
+
+  /**
+   * A task whose workflow has a reviewer goes coder, reviewer, coder… until the reviewer approves;
+   * the coder then ships it. Returns whether the task goes on in another session.
+   */
+  private advanceReview(id: Id, sid: string, reply: string | null): boolean {
+    const task = this.task(id)
+    const wf = this.workflow(task?.workflow)
+    if (!task || !wf?.reviewer) return false
+    const r = task.review ?? { coder: sid, reviewer: null, round: 0, approved: false }
+    const who = AGENT_LABEL[wf.reviewer.agent]
+    if (sid === r.reviewer) {
+      const approved = approves(reply)
+      // Nothing unreviewed leaves the computer: when the rounds run out, the developer decides.
+      if (!approved && r.round >= wf.reviewRounds) {
+        this.failTask(id, `${who} still asked for changes after ${r.round} review rounds:\n\n${reply?.trim() ?? ''}`)
+        return true
+      }
+      this.updateTask(id, (t) => (t.review = { ...r, approved }))
+      this.log('task', approved ? 'success' : 'info', `${who} ${approved ? 'approved' : `asked for changes to (round ${r.round})`} #${id} ${task.title}`, this.taskRefs(id))
+      this.continueTask(id, r.coder, approved ? shipMessage(who) : fixMessage(who, reply ?? '', r.round, wf.reviewRounds))
+      return true
+    }
+    // The coder finished: after an approval that was the shipping, which ends the task.
+    if (r.approved) return false
+    const repo = this.repo(task.repoId)
+    const base = repo ? (repo.github ? `origin/${repo.defaultBranch}` : repo.defaultBranch) : 'the default branch'
+    const reviewer = r.reviewer && this.session(r.reviewer) ? r.reviewer : randomUUID()
+    const round = r.round + 1
+    this.updateTask(id, (t) => (t.review = { coder: sid, reviewer, round, approved: false }))
+    this.continueTask(id, reviewer, reviewMessage(base, round, wf.reviewRounds), { agent: wf.reviewer.agent, cwd: this.session(sid)?.cwd ?? task.worktree ?? '', title: `#${id} ${task.title} · review` })
+    return true
+  }
+
+  /** Goes on with a task in one of its sessions: a new one (`fresh`) or one that exists, resumed. */
+  private continueTask(id: Id, sid: string, message: string, fresh?: { agent: AgentKind; cwd: string; title: string }) {
+    const task = this.task(id)
+    const s = this.session(sid)
+    if (!task) return
+    if (s && this.live.has(sid)) {
+      // The developer started it again meanwhile: the message waits for its turn.
+      this.sendMessage(sid, message)
+      return void this.updateTask(id, (t) => (t.sessionId = sid))
+    }
+    this.finishLaunch(id, sid, {
+      sessionId: sid, resume: s != null, taskId: id, repoId: task.repoId, cwd: s?.cwd ?? fresh?.cwd ?? task.worktree ?? '', title: s?.title ?? fresh?.title ?? `#${id} ${task.title}`,
+      message, workflow: task.workflow, branch: task.branch, agent: fresh?.agent,
+    })
   }
 
   /** Interrupt + EOF; kill (with child processes) if it hasn't exited after 5 s. */
@@ -1820,6 +1931,63 @@ export class Engine {
     else delete this.state.repeated[sid]
     this.store.saveRepeated(this.state.repeated)
     this.changed()
+  }
+
+  private setScripts(list: Script[]) {
+    this.state.scripts = list
+    this.store.saveScripts(list)
+    this.changed()
+  }
+
+  private updateScript(id: Id, f: (x: Script) => Script) {
+    if (this.state.scripts.some((x) => x.id === id)) this.setScripts(this.state.scripts.map((x) => (x.id === id ? f(x) : x)))
+  }
+
+  private runDueScripts() {
+    const t = now()
+    for (const x of this.state.scripts) if (x.enabled && !x.running && x.next <= t) this.runScript(x.id)
+  }
+
+  /**
+   * Runs a script in its repository's folder, through the shell. Failures are told (Activity and a
+   * notification); a success only when it follows a failure, as a script may run every few minutes.
+   */
+  private runScript(id: Id) {
+    const x = this.state.scripts.find((s) => s.id === id)
+    if (!x || x.running) return
+    const repo = this.repo(x.repoId)
+    const started = now()
+    // From now, not from when it was due: one that was off for a day does not run a backlog.
+    this.updateScript(id, (s) => ({ ...s, running: repo != null, next: started + s.everyMinutes * 60_000 }))
+    if (!repo) return this.log('error', 'error', `Script ${x.name}: its repository is no longer registered`)
+    const child = exec(x.command, { cwd: repo.path, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+      clearTimeout(timer)
+      this.scriptProcs.delete(id)
+      // Closing the app or deleting the script stopped it: nobody is left to tell.
+      if (this.stopped || !this.state.scripts.some((s) => s.id === id)) return
+      const code = !err ? 0 : typeof err.code === 'number' ? err.code : null
+      const out = `${stdout}${stderr}`.trim()
+      const output = out.length > SCRIPT_OUTPUT ? `…${out.slice(-SCRIPT_OUTPUT)}` : out
+      const before = this.state.scripts.find((s) => s.id === id)?.last
+      this.updateScript(id, (s) => ({ ...s, running: false, last: { at: started, ms: now() - started, code, output } }))
+      const where = `${x.name} in ${repo.name}`
+      if (code === 0) {
+        if (before?.code !== 0) this.log('system', 'success', `Script ${where} ran`, { repo: repo.id })
+        return
+      }
+      this.log('error', 'error', `Script ${where} failed${code == null ? ': stopped' : ` (exit code ${code})`}`, { repo: repo.id })
+      this.notify('Script failed', `${where}: ${truncate(output.split('\n').pop() ?? '', 120)}`)
+    })
+    const timer = setTimeout(() => this.stopScript(id), SCRIPT_MINUTES * 60_000)
+    this.scriptProcs.set(id, child)
+  }
+
+  /** Ends a running script with whatever it started. */
+  private stopScript(id: Id) {
+    const child = this.scriptProcs.get(id)
+    if (child?.pid == null) return
+    if (process.platform === 'win32') claude.killTree(child.pid)
+    else child.kill()
   }
 
   /** Sends the repeating messages that are due, each to a session that is free: one that works gets it when it is done. */
@@ -2018,6 +2186,9 @@ export class Engine {
     delete this.state.github[id]
     this.state.rules = this.state.rules.filter((r) => r.repoId !== id)
     for (const t of this.state.tasks) if (t.repoId === id) t.repoId = null
+    // Its scripts run in its folder: they go with it.
+    for (const x of this.state.scripts) if (x.repoId === id) this.stopScript(x.id)
+    this.setScripts(this.state.scripts.filter((x) => x.repoId !== id))
     this.log('manual', 'info', `Removed repository ${repo.name} (files on disk untouched)`)
   }
 
@@ -2097,10 +2268,24 @@ export class Engine {
     if (!n) return
     const key = slugify(n, 40)
     if (this.state.workflows.some((w) => w.key === key)) return this.log('system', 'warning', `A workflow with key \`${key}\` already exists`)
-    const wf = { key, name: n, description }
+    const wf = { key, name: n, description, ...NO_PIPELINE }
     this.store.upsertWorkflow(wf)
     this.state.workflows.push(wf)
     this.state.rules.push(this.store.insertRule('workflow', null, key, `${n} directives`, '', 'Created'))
+    this.changed()
+  }
+
+  private setWorkflowAgents(c: Extract<Command, { type: 'setWorkflowAgents' }>) {
+    const wf = this.workflow(c.key)
+    if (!wf) return
+    // From the phone too: only a model name's characters, and an effort the agent takes.
+    const valid = (p: AgentProfile | null): AgentProfile | null => {
+      if (!p || !(p.agent in AGENT_LABEL)) return null
+      const model = String(p.model ?? '').trim()
+      return { agent: p.agent, model: /^[\w.:/[\]-]{0,80}$/.test(model) ? model : '', effort: AGENT_EFFORTS[p.agent].includes(String(p.effort)) ? String(p.effort) : '' }
+    }
+    Object.assign(wf, { coder: valid(c.coder), reviewer: valid(c.reviewer), reviewRounds: Math.min(10, Math.max(1, Math.round(c.reviewRounds) || 1)) })
+    this.store.upsertWorkflow(wf)
     this.changed()
   }
 
@@ -2205,6 +2390,34 @@ export class Engine {
       title: `#${n} ${item.title}`, description: item.body, repoId, workflow, priority: 1, source: isPr ? 'pr' : 'issue',
       sourceNumber: n, sourceUrl: item.url, approved: startNow, dependsOn: [],
     })
+  }
+
+  /** Where digests for batch tasks are written. Claude sessions may read there (`--add-dir`). */
+  private digestDir = () => path.join(this.state.dataDir, 'digests')
+
+  /**
+   * One task for many issues or pull requests: their digest in one file, which the agent reads
+   * instead of a session (and a round of GitHub calls) each. Those that already have a task are left out.
+   */
+  private batchTask(repoId: Id, numbers: number[], isPr: boolean, workflow: string | null) {
+    const repo = this.repo(repoId)
+    const g = this.state.github[repoId]
+    if (!repo || !g || !Array.isArray(numbers)) return
+    const wanted = new Set(numbers.slice(0, BATCH_MAX).map(Number))
+    const source = isPr ? 'pr' : 'issue'
+    const items = (isPr ? g.prs : g.issues).filter((x) => wanted.has(x.number) && !findDuplicate(this.state.tasks, repoId, source, x.number))
+    const kind = (n: number) => `${n} ${isPr ? 'pull request' : 'issue'}${n === 1 ? '' : 's'}`
+    if (!items.length) return this.log('task', 'warning', `Each of those ${isPr ? 'pull requests' : 'issues'} already has a task`)
+    const file = path.join(this.digestDir(), `${slugify(repo.name, 40)}-${source}s-${now()}.md`)
+    try {
+      fs.mkdirSync(this.digestDir(), { recursive: true })
+      fs.writeFileSync(file, digest(repo.github ?? repo.name, items))
+    } catch (e) {
+      return this.log('error', 'error', `Could not write the list for the agent: ${(e as Error).message}`)
+    }
+    const skipped = wanted.size - items.length
+    if (skipped > 0) this.log('task', 'info', `Left out ${kind(skipped)} that already have a task or are no longer open`, { repo: repoId })
+    this.createTask({ title: `${kind(items.length)} in ${repo.name}`, description: batchMessage(kind(items.length), file), repoId, workflow, priority: 1, source: 'manual', sourceNumber: null, sourceUrl: null, approved: true, dependsOn: [] })
   }
 
   private async githubWrite(repoId: Id, op: WriteOp) {

@@ -1,16 +1,30 @@
 // Layered Markdown rules (global → repository → workflow) with version history and a
 // composition preview of exactly what a new session receives.
 
-import { Check, Eye, Import, Plus, ScrollText, Trash2, Workflow } from 'lucide-react'
+import { Bot, Check, Eye, Import, Plus, ScrollText, Trash2, Workflow } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
 import type { AppState } from '../../../shared/api'
-import type { Id, Rule } from '../../../shared/model'
+import type { AgentProfile, Id, Rule, Workflow as Flow } from '../../../shared/model'
+import { AGENT_LABEL } from '../../../shared/model'
 import { applicableRules, compose, templateVars, VARIABLES } from '../../../shared/rules'
 import { RepoSelect, WorkflowSelect } from '../components/Dialogs'
 import { ActionButtons, BackButton, Badge, Code, EmptyState, Kbd, PageHeader, Row, Section, Spinner, Toggle } from '../components/ui'
 import { ago, dateTime } from '../lib/format'
 import { confirmThen, openDialog, send, toast, ui, useUi, type Action } from '../lib/store'
+
+/** `Codex (codex-fast, low)`. */
+function profile(p: AgentProfile) {
+  const how = [p.model, p.effort].filter(Boolean).join(', ')
+  return how ? `${AGENT_LABEL[p.agent]} (${how})` : AGENT_LABEL[p.agent]
+}
+
+/** Who works in a workflow and who reviews, in a line; null when neither is set. */
+function agents(w: Flow): string | null {
+  if (!w.coder && !w.reviewer) return null
+  const by = w.coder ? profile(w.coder) : "Task's agent"
+  return w.reviewer ? `${by}, reviewed by ${profile(w.reviewer)} (up to ${w.reviewRounds} rounds)` : by
+}
 
 /** Deleting a rule: the button in its editor and the line in its right-click menu. */
 const deleteRule = (rule: Rule): Action => ({
@@ -33,23 +47,35 @@ export function RulesPage({ s }: { s: AppState }) {
     ui.set((u) => ({ selection: { ...u.selection, rule: id } }))
   }
 
-  const group = (title: string, list: Rule[], add: () => void, icon?: React.ReactNode) => (
-    <div key={title} className="mb-4">
-      <div className="section-label mb-1 flex items-center gap-1.5 px-3">
-        {icon}
-        <span className="truncate">{title}</span>
-        <button className="btn btn-ghost btn-xs btn-square ml-auto" title="New rule here" onClick={add}>
-          <Plus size={13} />
-        </button>
+  const group = (title: string, list: Rule[], add: () => void, wf?: Flow) => {
+    const line = wf && agents(wf)
+    return (
+      <div key={title} className="mb-4">
+        <div className="section-label mb-1 flex items-center gap-1.5 px-3">
+          <span className="truncate">{title}</span>
+          {wf && (
+            <button className="btn btn-ghost btn-xs btn-square ml-auto" title="Agents: who does the work, and who reviews it" onClick={() => openDialog({ kind: 'workflowAgents', key: wf.key })}>
+              <Bot size={13} />
+            </button>
+          )}
+          <button className={`btn btn-ghost btn-xs btn-square ${wf ? '' : 'ml-auto'}`} title="New rule here" onClick={add}>
+            <Plus size={13} />
+          </button>
+        </div>
+        {line && (
+          <button className="faint mb-1 block w-full truncate px-3 text-left text-xs hover:text-base-content" title={line} onClick={() => openDialog({ kind: 'workflowAgents', key: wf.key })}>
+            {line}
+          </button>
+        )}
+        {list.map((r) => (
+          <Row key={r.id} selected={selected === r.id && !preview} onClick={() => pick(r.id)} className="py-1.5" menu={() => [[deleteRule(r)]]}>
+            <span className={`min-w-0 flex-1 truncate text-sm ${!r.enabled || !r.body.trim() ? 'faint' : ''}`}>{r.name}</span>
+            <span className="faint shrink-0 font-mono text-[11px]">{!r.enabled ? 'off' : !r.body.trim() ? 'empty' : `v${r.version}`}</span>
+          </Row>
+        ))}
       </div>
-      {list.map((r) => (
-        <Row key={r.id} selected={selected === r.id && !preview} onClick={() => pick(r.id)} className="py-1.5" menu={() => [[deleteRule(r)]]}>
-          <span className={`min-w-0 flex-1 truncate text-sm ${!r.enabled || !r.body.trim() ? 'faint' : ''}`}>{r.name}</span>
-          <span className="faint shrink-0 font-mono text-[11px]">{!r.enabled ? 'off' : !r.body.trim() ? 'empty' : `v${r.version}`}</span>
-        </Row>
-      ))}
-    </div>
-  )
+    )
+  }
 
   return (
     <>
@@ -73,7 +99,7 @@ export function RulesPage({ s }: { s: AppState }) {
           {group('Global', s.rules.filter((r) => r.scope === 'global'), () => openDialog({ kind: 'newRule', scope: 'global', repoId: null, workflow: null }))}
           {s.repos.map((repo) => group(repo.name, s.rules.filter((r) => r.scope === 'repo' && r.repoId === repo.id), () => openDialog({ kind: 'newRule', scope: 'repo', repoId: repo.id, workflow: null })))}
           <div className="muted mt-2 mb-2 px-3 text-xs font-semibold">Workflows</div>
-          {s.workflows.map((w) => group(w.name, s.rules.filter((r) => r.scope === 'workflow' && r.workflow === w.key), () => openDialog({ kind: 'newRule', scope: 'workflow', repoId: null, workflow: w.key })))}
+          {s.workflows.map((w) => group(w.name, s.rules.filter((r) => r.scope === 'workflow' && r.workflow === w.key), () => openDialog({ kind: 'newRule', scope: 'workflow', repoId: null, workflow: w.key }), w))}
         </nav>
         <section className={`surface scroll-thin min-w-0 flex-1 overflow-y-auto p-6 max-md:p-4 ${rule || preview ? '' : 'max-md:hidden'} ${rule && !preview ? 'max-md:-mx-4 max-md:-mb-6 max-md:rounded-none max-md:border-0' : ''}`}>
           {preview ? (

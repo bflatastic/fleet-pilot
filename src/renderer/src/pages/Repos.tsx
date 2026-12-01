@@ -1,11 +1,11 @@
 // Repository registry: projects, branches, worktrees, rules and sessions per repository.
 
-import { FolderGit2, FolderOpen, FolderPlus, GitBranch, Hammer, HardDrive, Import, Plus, RefreshCw, Sparkles, SquareTerminal, Trash2 } from 'lucide-react'
+import { FolderGit2, FolderOpen, FolderPlus, GitBranch, Hammer, HardDrive, Import, Play, Plus, RefreshCw, Sparkles, SquareTerminal, Trash2 } from 'lucide-react'
 
 import type { AppState } from '../../../shared/api'
-import type { Id, Repo } from '../../../shared/model'
-import { ActionButtons, Badge, Banner, DetailHeader, Dot, EmptyState, KeyValues, PageHeader, Row, SESSION_TONE, Section, Spinner, SplitView } from '../components/ui'
-import { ago, bytes } from '../lib/format'
+import type { Id, Repo, Script } from '../../../shared/model'
+import { ActionButtons, Badge, Banner, Code, DetailHeader, Dot, EmptyState, KeyValues, PageHeader, Row, SESSION_TONE, Section, Spinner, SplitView, Toggle } from '../components/ui'
+import { ago, bytes, duration } from '../lib/format'
 import { closeDetail, confirmFreeSpace, confirmThen, go, openDialog, openRule, openSession, openTask, send, ui, useUi, type Actions } from '../lib/store'
 import { REMOTE } from '../lib/web-api'
 import { isActive, isLive, WORKFLOW_PROJECT } from '../../../shared/model'
@@ -142,11 +142,50 @@ function RepoRow({ s, r, selected }: { s: AppState; r: Repo; selected: boolean }
   )
 }
 
+/** `every 15 min`, `every 6 h`. */
+const every = (m: number) => (m % 60 ? `every ${m} min` : `every ${m / 60} h`)
+
+function ScriptRow({ x }: { x: Script }) {
+  const last = x.last
+  const tone = x.running ? 'primary' : !last ? 'ghost' : last.code === 0 ? 'success' : 'error'
+  return (
+    <div className="rounded-field border hairline bg-base-200/60 px-3 py-2">
+      <div className="flex items-center gap-2">
+        <Dot tone={tone} />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium">{x.name}</div>
+          <div className="faint truncate font-mono text-xs" title={x.command}>{x.command}</div>
+        </div>
+        <button className="btn btn-ghost btn-xs btn-square" title="Run now" disabled={x.running} onClick={() => send({ type: 'runScript', id: x.id })}>
+          {x.running ? <span className="loading loading-spinner loading-xs" /> : <Play size={13} />}
+        </button>
+        <Toggle label={`Run ${x.name} on its schedule`} checked={x.enabled} onChange={(on) => send({ type: 'enableScript', id: x.id, on })} />
+        <button className="btn btn-ghost btn-xs btn-square" title="Delete script" onClick={() => confirmThen(`Delete “${x.name}”?`, 'It stops running on its schedule. The command itself is not touched.', 'Delete', true, [{ type: 'removeScript', id: x.id }])}>
+          <Trash2 size={13} />
+        </button>
+      </div>
+      <div className="faint mt-1 text-xs">
+        {x.enabled ? every(x.everyMinutes) : 'Off'}
+        {x.running ? ' · running now' : last ? ` · last ran ${ago(last.at)} for ${duration(last.ms)}${last.code === 0 ? '' : last.code == null ? ', stopped' : `, failed (exit code ${last.code})`}` : ' · not run yet'}
+      </div>
+      {last?.output && (
+        <details className="mt-1">
+          <summary className="cursor-pointer text-xs">Output</summary>
+          <div className="mt-1"><Code>{last.output}</Code></div>
+        </details>
+      )}
+    </div>
+  )
+}
+
 function RepoDetail({ s, r }: { s: AppState; r: Repo }) {
   const info = s.repoInfo[r.id]
   const g = s.github[r.id]
   const rules = s.rules.filter((x) => x.scope === 'repo' && x.repoId === r.id)
   const sessions = s.sessions.filter((x) => x.repoId === r.id).slice(0, 8)
+  const scripts = s.scripts.filter((x) => x.repoId === r.id)
+  // A script is any command: from a phone, only where its terminal is allowed (see main/remote.ts).
+  const canAdd = !REMOTE || s.settings.remoteTerminal
   const norm = (p: string) => p.replace(/\\/g, '/').toLowerCase()
   return (
     <div>
@@ -255,6 +294,15 @@ function RepoDetail({ s, r }: { s: AppState; r: Repo }) {
             <span className="faint text-xs">v{rule.version}{rule.enabled ? '' : ' · disabled'}</span>
           </div>
         ))}
+      </Section>
+      <Section
+        label="Scripts"
+        action={<button className="btn btn-ghost btn-xs btn-square" disabled={!canAdd} title={canAdd ? 'New script' : 'Allow the terminal for phone access to add scripts from here'} onClick={() => openDialog({ kind: 'newScript', repoId: r.id })}><Plus size={13} /></button>}
+      >
+        {!scripts.length && <p className="faint text-sm">None yet. A script runs here on a schedule, without an agent: bringing branches up to date, say.</p>}
+        <div className="space-y-2">
+          {scripts.map((x) => <ScriptRow key={x.id} x={x} />)}
+        </div>
       </Section>
       {sessions.length > 0 && (
         <Section label="Recent sessions">
