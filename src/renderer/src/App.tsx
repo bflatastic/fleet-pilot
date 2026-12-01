@@ -6,13 +6,14 @@ import { activeAccount, interrupts, isLive } from '../../shared/model'
 import { CommandPalette } from './components/CommandPalette'
 import { ContextMenu } from './components/ContextMenu'
 import { Dialogs } from './components/Dialogs'
+import { NotificationBell } from './components/Notifications'
 import { Toasts } from './components/Toasts'
 import { UsageMeter } from './components/Usage'
 import { TitleBar } from './components/TitleBar'
 import { Dot, Spinner, toneText } from './components/ui'
 import { PAGE_META } from './lib/pages'
-import { go, openDialog, PAGES, send, toast, ui, useAppState, useUi, type Page } from './lib/store'
-import { useOnline } from './lib/web-api'
+import { go, isPhone, openDialog, PAGES, send, toast, ui, useAppState, useUi, type Page } from './lib/store'
+import { REMOTE, useOnline } from './lib/web-api'
 import { ActivityPage } from './pages/Activity'
 import { GithubPage } from './pages/Github'
 import { decisionCount, InboxPage } from './pages/Inbox'
@@ -74,17 +75,19 @@ function useShortcuts() {
   }, [])
 }
 
-/** Activity that needs you (see `interrupts`) becomes a toast. */
+/** Activity that needs you (see `interrupts`) becomes a toast; on a phone it waits in the bell menu. */
 function useActivityToasts(s: AppState | null) {
   const seen = useRef<number | null>(null)
   useEffect(() => {
     if (!s) return
     const newest = s.activity[0]?.id ?? 0
     if (seen.current != null) {
-      for (const a of s.activity.filter((x) => x.id > seen.current!).reverse()) {
-        if (interrupts(a)) toast(a.level, a.message)
+      if (!isPhone()) {
+        for (const a of s.activity.filter((x) => x.id > seen.current!).reverse()) {
+          if (interrupts(a)) toast(a.level, a.message)
+        }
       }
-    }
+    } else if (ui.get().notesSeen == null) ui.set({ notesSeen: newest })
     seen.current = Math.max(seen.current ?? 0, newest)
   }, [s])
 }
@@ -259,7 +262,9 @@ export function App() {
   const Current = PAGE_COMPONENT[page]
   return (
     <div className="flex h-full flex-col">
-      <TitleBar dark={isDark()} onToggleTheme={toggleTheme} />
+      <TitleBar dark={isDark()} onToggleTheme={toggleTheme}>
+        {REMOTE && <NotificationBell s={s} />}
+      </TitleBar>
       {!online && (
         <div role="status" className="shrink-0 bg-warning/15 py-1 text-center text-xs font-medium text-warning">
           Reconnecting to your computer…

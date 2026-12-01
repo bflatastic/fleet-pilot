@@ -264,6 +264,8 @@ describe('toasts', () => {
   it('interrupt for what needs you, not for pull requests changing state', () => {
     expect(interrupts({ kind: 'github', level: 'warning' })).toBe(false)
     expect(interrupts({ kind: 'session', level: 'info' })).toBe(false)
+    expect(interrupts({ kind: 'build', level: 'success' })).toBe(false)
+    expect(interrupts({ kind: 'build', level: 'error' })).toBe(false)
     for (const [kind, level] of [['github', 'error'], ['github', 'success'], ['question', 'warning'], ['session', 'success'], ['error', 'error']] as const) expect([kind, level, interrupts({ kind, level })]).toEqual([kind, level, true])
   })
 })

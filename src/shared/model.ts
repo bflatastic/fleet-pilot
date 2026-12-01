@@ -328,10 +328,11 @@ export interface RuleVersion {
 
 /**
  * Whether an activity entry interrupts with a toast. Routine entries don't, and neither do the
- * notes about pull requests changing state (failing checks, conflicts): on a busy repository those
- * arrive by the dozen. They stay in Activity and on Issues & PRs.
+ * notes about pull requests changing state (failing checks, conflicts) or an agent's build and
+ * test commands passing or failing: those arrive by the dozen, and an agent fixes its own failing
+ * tests. They stay in Activity and on Issues & PRs.
  */
-export const interrupts = (a: Pick<Activity, 'kind' | 'level'>) => a.level !== 'info' && !(a.kind === 'github' && a.level === 'warning')
+export const interrupts = (a: Pick<Activity, 'kind' | 'level'>) => a.level !== 'info' && a.kind !== 'build' && !(a.kind === 'github' && a.level === 'warning')
 
 export interface Activity {
   id: Id

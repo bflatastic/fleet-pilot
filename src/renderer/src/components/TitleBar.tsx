@@ -19,9 +19,9 @@ export function Logo({ size = 18 }: { size?: number }) {
   )
 }
 
-function IconButton({ title, onClick, children, className = '' }: { title: string; onClick: () => void; children: ReactNode; className?: string }) {
+export function IconButton({ title, onClick, children, className = '', expanded }: { title: string; onClick: () => void; children: ReactNode; className?: string; expanded?: boolean }) {
   return (
-    <button title={title} aria-label={title} onClick={onClick} className={`no-drag grid size-8 place-items-center rounded-md text-base-content/60 transition-colors hover:bg-base-content/8 hover:text-base-content ${className}`}>
+    <button title={title} aria-label={title} aria-expanded={expanded} onClick={onClick} className={`no-drag grid size-8 place-items-center rounded-md text-base-content/60 transition-colors hover:bg-base-content/8 hover:text-base-content ${className}`}>
       {children}
     </button>
   )
@@ -40,7 +40,8 @@ function WindowButton({ title, onClick, danger = false, children }: { title: str
   )
 }
 
-export function TitleBar({ dark, onToggleTheme }: { dark: boolean; onToggleTheme: () => void }) {
+/** `children` are extra buttons beside the theme toggle (the phone's bell). */
+export function TitleBar({ dark, onToggleTheme, children }: { dark: boolean; onToggleTheme: () => void; children?: ReactNode }) {
   const collapsed = useUi((u) => u.sidebarCollapsed)
   const [maximized, setMaximized] = useState(false)
   useEffect(() => {
@@ -77,6 +78,7 @@ export function TitleBar({ dark, onToggleTheme }: { dark: boolean; onToggleTheme
 
       <div className="flex h-full shrink-0 items-center">
         <div className="flex items-center gap-1 pr-2">
+          {children}
           <IconButton title={dark ? 'Light theme (Ctrl Shift L)' : 'Dark theme (Ctrl Shift L)'} onClick={onToggleTheme}>
             {dark ? <Sun size={16} /> : <Moon size={16} />}
           </IconButton>

@@ -128,6 +128,8 @@ interface UiState {
   typed: { session: string; command: string } | null
   /** The open right-click menu: where, its groups of lines, and the row it belongs to. */
   menu: { x: number; y: number; groups: Action[][]; opener: HTMLElement } | null
+  /** The newest notification seen in the phone's bell menu; null until the first state arrives. */
+  notesSeen: number | null
 }
 
 const saved = (() => {
@@ -151,12 +153,13 @@ export const ui = createStore<UiState>({
   focusEntry: null,
   typed: null,
   menu: null,
+  notesSeen: typeof saved.notesSeen === 'number' ? saved.notesSeen : null,
 })
 
 ui.subscribe(() => {
-  const { page, sidebarCollapsed, sessionsView, sessionsFull } = ui.get()
+  const { page, sidebarCollapsed, sessionsView, sessionsFull, notesSeen } = ui.get()
   try {
-    localStorage.setItem('ui', JSON.stringify({ page, sidebarCollapsed, sessionsView, sessionsFull }))
+    localStorage.setItem('ui', JSON.stringify({ page, sidebarCollapsed, sessionsView, sessionsFull, notesSeen }))
   } catch {
     // Storage is a convenience only.
   }
@@ -183,6 +186,8 @@ export const closeDetail = () =>
 // (or back button) closes it. One history entry stands for the open detail. Browser only; the
 // desktop window keeps both panes side by side.
 const phone = REMOTE ? matchMedia('(max-width: 767px)') : null
+/** A phone browser: notifications wait behind the title bar's bell instead of popping up. */
+export const isPhone = () => !!phone?.matches
 if (phone) {
   const apply = ui.set
   /** The change comes from a back gesture: history has already moved. */
