@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -6,12 +6,13 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { describe, expect, it } from 'vitest'
 
-import { buildArgs, LIMIT_TEXT, parseLine, resolveProgram, summarizeTool, withAnswers, allow, deny } from '../src/main/engine/claude'
+import { buildArgs, killTree, LIMIT_TEXT, OWN_GROUP, parseLine, resolveProgram, summarizeTool, withAnswers, allow, deny } from '../src/main/engine/claude'
 import * as acp from '../src/main/engine/acp'
 import { shell, toolResult, toolUse } from '../src/main/engine/codex'
 import { gitGuard, guardRules, guardVerdict } from '../src/main/engine/engine'
 import * as git from '../src/main/engine/git'
-import { treeStat, type ProcInfo } from '../src/main/engine/monitor'
+import { parsePs, treeStat, type ProcInfo } from '../src/main/engine/monitor'
+import { keyFile } from '../src/main/secret'
 import { Store } from '../src/main/engine/store'
 import { allowPrefixes, commandParts, isRulePrefix, looksLikeCommand } from '../src/shared/commands'
 import { mergePrs, parseRepoSlug, type PullRequest } from '../src/shared/github'
@@ -393,6 +394,47 @@ describe('monitor', () => {
     const procs: ProcInfo[] = [[1, null, 1, 10], [2, 1, 2, 20], [3, 2, 3, 30], [4, null, 50, 500]]
     expect(treeStat(procs, 1)).toEqual({ cpu: 6, memory: 60, processes: 3 })
     expect(treeStat([[1, 2, 1, 1], [2, 1, 1, 1]], 1).processes).toBe(2)
+  })
+
+  it('reads the process table from ps on macOS and Linux', () => {
+    expect(parsePs('    1     0  0.0  1024\n   42     1 12.5  2048\nnot a process\n')).toEqual([
+      [1, null, 0, 1024 * 1024],
+      [42, 1, 12.5, 2048 * 1024],
+    ])
+  })
+})
+
+describe('processes', () => {
+  // On Windows taskkill ends the tree, as before; this checks the process group used elsewhere.
+  it.skipIf(!OWN_GROUP)('ends what an agent started along with the agent', async () => {
+    const parent = spawn('sh', ['-c', 'sleep 60 & echo $!; wait'], { detached: OWN_GROUP, stdio: ['ignore', 'pipe', 'ignore'] })
+    const child = Number(await new Promise<string>((resolve) => parent.stdout!.once('data', (d) => resolve(String(d).trim()))))
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch {
+        return false
+      }
+    }
+    expect(alive(child)).toBe(true)
+    killTree(parent.pid!)
+    await new Promise((r) => parent.once('exit', r))
+    for (let i = 0; i < 50 && alive(child); i++) await new Promise((r) => setTimeout(r, 20))
+    expect(alive(child)).toBe(false)
+  })
+})
+
+describe('server secrets', () => {
+  it('seals tokens with a key only this user can read, kept across restarts', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-key-'))
+    const sealed = keyFile(dir).seal('sk-ant-oat01-example')
+    expect(sealed).not.toContain('example')
+    expect(keyFile(dir).unseal(sealed)).toBe('sk-ant-oat01-example')
+    if (process.platform !== 'win32') expect(fs.statSync(path.join(dir, 'secret.key')).mode & 0o777).toBe(0o600)
+    const tampered = Buffer.from(sealed, 'base64')
+    tampered[tampered.length - 1]! ^= 1
+    expect(() => keyFile(dir).unseal(tampered.toString('base64'))).toThrow()
   })
 })
 

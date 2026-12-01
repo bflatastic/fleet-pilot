@@ -64,9 +64,13 @@ export function allowed(method: string, h: http.IncomingHttpHeaders): boolean {
   return method === 'GET' || h.origin === `https://${host}` || h.origin === `http://${host}`
 }
 
-// Tailscale puts itself on PATH, but a program started from an older shell doesn't see that, so
-// its usual Windows folder is tried as well.
-const TAILSCALE = ['tailscale', ...(process.platform === 'win32' ? [path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Tailscale', 'tailscale.exe')] : [])]
+// Tailscale puts itself on PATH, but a program started from an older shell doesn't see that, and
+// the Mac app never does, so its usual place is tried as well.
+const INSTALLED: Partial<Record<NodeJS.Platform, string>> = {
+  win32: path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Tailscale', 'tailscale.exe'),
+  darwin: '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
+}
+const TAILSCALE = ['tailscale', ...[INSTALLED[process.platform]].filter((p) => p != null)]
 
 const run = (bin: string, args: string[], timeout: number) =>
   new Promise<{ ok: boolean; out: string }>((resolve) => {

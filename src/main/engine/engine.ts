@@ -5,7 +5,7 @@
 // through this class's async boundaries. A remote worker would be another source of the same
 // ProcessEvents, not a rewrite. See docs/ARCHITECTURE.md.
 
-import { exec, type ChildProcess } from 'node:child_process'
+import { exec, type ChildProcess, type ExecOptions } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -1996,7 +1996,9 @@ export class Engine {
     // From now, not from when it was due: one that was off for a day does not run a backlog.
     this.updateScript(id, (s) => ({ ...s, running: repo != null, next: started + s.everyMinutes * 60_000 }))
     if (!repo) return this.log('error', 'error', `Script ${x.name}: its repository is no longer registered`)
-    const child = exec(x.command, { cwd: repo.path, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    // `exec` hands `detached` on to `spawn`; its type just doesn't list it.
+    const opts: ExecOptions & { detached: boolean } = { cwd: repo.path, windowsHide: true, detached: claude.OWN_GROUP, maxBuffer: 16 * 1024 * 1024 }
+    const child = exec(x.command, opts, (err, stdout, stderr) => {
       clearTimeout(timer)
       this.scriptProcs.delete(id)
       // Closing the app or deleting the script stopped it: nobody is left to tell.
@@ -2022,8 +2024,7 @@ export class Engine {
   private stopScript(id: Id) {
     const child = this.scriptProcs.get(id)
     if (child?.pid == null) return
-    if (process.platform === 'win32') claude.killTree(child.pid)
-    else child.kill()
+    claude.killTree(child.pid)
   }
 
   /** Sends the repeating messages that are due, each to a session that is free: one that works gets it when it is done. */

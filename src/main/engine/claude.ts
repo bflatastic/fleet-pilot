@@ -307,6 +307,7 @@ export abstract class AgentChild {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       shell: run.shell,
+      detached: OWN_GROUP,
     })
     this.pid = this.child.pid ?? null
     if (this.pid && opts.lowPriority) {
@@ -361,16 +362,30 @@ export abstract class AgentChild {
   kill() {
     this.closeStdin()
     if (this.pid == null || this.exited) return
-    if (process.platform === 'win32') {
-      killTree(this.pid)
-    } else {
-      this.child.kill('SIGKILL')
-    }
+    killTree(this.pid)
   }
 }
 
-/** Windows: ends a process and everything it started. */
-export const killTree = (pid: number) => spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+/**
+ * On macOS and Linux a child started with this (`detached`) leads its own process group, which
+ * everything it starts joins, so `killTree` can end them together. On Windows it would open a console.
+ */
+export const OWN_GROUP = process.platform !== 'win32'
+
+/** Ends a process and everything it started: its tree on Windows, its process group elsewhere (see `OWN_GROUP`). */
+export function killTree(pid: number) {
+  if (process.platform === 'win32') return void spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+  try {
+    process.kill(-pid, 'SIGKILL')
+  } catch {
+    // Not a group leader (started some other way): end the process itself.
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      // Already gone.
+    }
+  }
+}
 
 /** One Claude Code child process. */
 export class ClaudeProcess extends AgentChild implements Agent {

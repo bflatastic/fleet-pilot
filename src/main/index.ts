@@ -1,13 +1,13 @@
 // Electron main process: window, IPC bridge to the engine, native dialogs and notifications.
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, Notification, protocol, safeStorage, shell, type MenuItemConstructorOptions } from 'electron'
-import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import type { AppState, ChangeScope, Command, TerminalPlace } from '../shared/api'
 import type { NewImage } from '../shared/attachments'
 import { Engine, REMOTE_OFF } from './engine/engine'
+import { dataDir } from './paths'
 import { createRemote, tailnet } from './remote'
 
 // Window chrome colours (base-300 in the daisyUI themes), shown before the renderer paints.
@@ -48,15 +48,6 @@ async function syncRemote(on: boolean) {
   }
 }
 
-function dataDir() {
-  if (process.env.FLEET_PILOT_DATA) return process.env.FLEET_PILOT_DATA
-  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return path.join(app.getPath('userData'), 'data')
-  // The app was called Craft Pilot until 0.4: a data folder from then is used where it is, so its
-  // tasks, rules and worktrees carry over.
-  const before = path.join(process.env.LOCALAPPDATA, 'CraftPilot', 'Craft Pilot', 'data')
-  return fs.existsSync(before) ? before : path.join(process.env.LOCALAPPDATA, 'FleetPilot', 'Fleet Pilot', 'data')
-}
-
 function applyTheme(theme: AppState['settings']['theme']) {
   nativeTheme.themeSource = theme
   const dark = nativeTheme.shouldUseDarkColors
@@ -72,8 +63,9 @@ function createWindow() {
     show: false,
     backgroundColor: DARK_BG,
     title: 'Fleet Pilot',
-    // Frameless: the renderer draws the title bar and window controls (see TitleBar.tsx).
-    frame: false,
+    // Frameless: the renderer draws the title bar and window controls (see TitleBar.tsx). A Mac keeps
+    // its own window buttons, inset in that title bar.
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 13 } } : { frame: false }),
     autoHideMenuBar: true,
     icon: path.join(import.meta.dirname, '../../build/icon.png'),
     webPreferences: {
@@ -130,7 +122,8 @@ app.whenReady().then(() => {
       notify: (title, body) => {
         if (Notification.isSupported()) new Notification({ title, body }).show()
       },
-      // Account tokens are encrypted with Windows' per-user protection before they are stored.
+      // Account tokens are encrypted with the system's protection (Windows' per-user key, the Mac
+      // Keychain, the Linux keyring) before they are stored.
       seal: (plain) => safeStorage.encryptString(plain).toString('base64'),
       unseal: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
     })

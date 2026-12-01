@@ -19,7 +19,8 @@ npm run dev          # Electron with hot reload
 npm test             # Vitest: core, integrations, end-to-end engine
 npm run typecheck    # tsc for main/preload/shared and renderer
 npm run build        # production bundles in out/
-npm run dist         # Windows installer in dist/
+npm run dist         # Windows installer in dist/ (dist:mac, dist:linux on those systems)
+npm run server       # after build: the engine and web page without a window (src/main/server.ts)
 ```
 
 Set `FLEET_PILOT_DATA=<dir>` to run against a throwaway database and worktree folder.

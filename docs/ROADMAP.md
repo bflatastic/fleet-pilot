@@ -2,6 +2,16 @@
 
 ## Done
 
+### v0.8: macOS, Linux and servers
+
+- Fleet Pilot runs on macOS (a `.dmg` for Apple silicon and Intel) and Linux (`.AppImage` and
+  `.deb`), built by GitHub Actions for each release, which also tests every change on both.
+- A server with no desktop runs the same engine without a window (`npm run server`) and is used
+  from a browser, through Tailscale or an SSH tunnel. With as many agents as it has cores, a large
+  server can work through far more at once.
+- On macOS and Linux, stopping an agent also ends everything it started (builds, test runs), and
+  each session's CPU and memory are measured as on Windows.
+
 ### v0.7.2: a notifications menu on phones
 
 - On a phone, what needs you no longer pops up over the page: it waits behind a bell in the title

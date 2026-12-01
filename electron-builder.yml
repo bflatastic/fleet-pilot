@@ -10,13 +10,31 @@ asar: true
 # The terminal runs on a native module, with helper programs that must be real files on disk.
 asarUnpack:
   - node_modules/node-pty/**
-# It ships built for Electron already; no compiler is needed here.
+# A Node-API module: prebuilt for Windows and macOS, compiled by `npm ci` on Linux, it runs in
+# Electron as it is, so nothing is rebuilt here.
 npmRebuild: false
 win:
   target:
     - target: nsis
       arch: [x64]
   icon: build/icon.png
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  category: public.app-category.developer-tools
+  icon: build/icon.png
+  # Unsigned: macOS asks before it opens the first time (see the README).
+  identity: null
+linux:
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  category: Development
+  icon: build/icon.png
+  maintainer: Fleet Pilot
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
