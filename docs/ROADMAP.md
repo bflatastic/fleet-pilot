@@ -2,7 +2,7 @@
 
 ## Done
 
-### Next release: triage, then work
+### v0.7: triage, then work
 
 - An issue triage ends by naming the bugs and feature requests clear enough to work on, and each
   becomes a Bug fix or Feature implementation task that starts at once. With non-stop work on Issue
