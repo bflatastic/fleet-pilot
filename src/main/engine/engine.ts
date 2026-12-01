@@ -44,7 +44,7 @@ import type {
   TranscriptEntry,
   UsageWindow,
 } from '../../shared/model'
-import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_EFFORTS, AGENT_LABEL, AGENT_OPTIONS, DEFAULT_ACCOUNT, NO_PIPELINE, WORKFLOW_NEW_APP, WORKFLOW_TRIAGE, isLimited, usageLabel, usageLevel, isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
+import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_EFFORTS, AGENT_LABEL, AGENT_OPTIONS, DEFAULT_ACCOUNT, NO_PIPELINE, WORKFLOW_NEW_APP, WORKFLOW_TRIAGE, isLimited, usageLabel, usageLevel, isActive, isLive, isTaskBranch, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL, taskBranch } from '../../shared/model'
 import * as claude from './claude'
 import { AcpProcess } from './acp'
 import { CodexProcess } from './codex'
@@ -119,12 +119,22 @@ const PUSH_DENY = ['main', 'master'].flatMap((b) => [`git push * ${b}`, `git pus
  * Force pushes and remote branch deletions ask wherever the flag or refspec appears. (No rule may
  * end in `:*`: that is the prefix syntax, so `git push * :*` would match every push.)
  */
-const PUSH_ASK = ['git push * --force*', 'git push * -f', 'git push * -f *', 'git push * +*', 'git push * --delete*', 'git push * -d *', 'git push * :cp/*', 'git push * :refs/heads/cp/*']
+const PUSH_ASK = ['git push * --force*', 'git push * -f', 'git push * -f *', 'git push * +*', 'git push * --delete*', 'git push * -d *']
 /**
- * Pushing a task branch (`cp/…`) is the normal workflow, so it runs without asking. An explicit
- * allow rule also keeps Claude Code's auto-mode classifier from blocking it on shared repositories.
+ * Pushing the session's own task branch (`bug/12-…`, see `taskBranch`) is the normal workflow, so it
+ * runs without asking, as do branches from before 0.8 (`cp/…`, which only Fleet Pilot made). Other
+ * branches, like one of yours named `feat/…`, are left to the usual checks. An explicit allow rule
+ * also keeps Claude Code's auto-mode classifier from blocking the push on shared repositories.
  */
-const PUSH_ALLOW = ['', '-u ', '--set-upstream '].flatMap((f) => [`git push ${f}origin cp/*`, `git push ${f}origin *:cp/*`, `git push ${f}origin *:refs/heads/cp/*`])
+const pushRules = (branch: string | null) => {
+  const own = ['cp/*', ...(branch && /^[\w./-]+$/.test(branch) ? [branch] : [])]
+  return {
+    // `${b} *` takes a trailing `2>&1`; a push that also names main is still denied (deny wins).
+    allow: own.flatMap((b) => ['', '-u ', '--set-upstream '].flatMap((f) => [`git push ${f}origin ${b}`, `git push ${f}origin ${b} *`, `git push ${f}origin *:${b}`, `git push ${f}origin *:refs/heads/${b}`])),
+    // Deleting it on the remote asks, like any remote deletion.
+    ask: own.flatMap((b) => [`git push * :${b}`, `git push * :refs/heads/${b}`]),
+  }
+}
 
 const both = (cmds: string[]) => cmds.flatMap((c) => [`Bash(${c}:*)`, `PowerShell(${c}:*)`])
 const exact = (cmds: string[]) => cmds.flatMap((c) => [`Bash(${c})`, `PowerShell(${c})`])
@@ -163,7 +173,7 @@ function autoModeConfig(merge: MergePolicy, repos: string[]) {
     ],
     allow: [
       '$defaults',
-      'Task Branch Work: committing on the task branch (named cp/…), pushing it to origin and opening a pull request for it is this agent\'s job, also when the task did not spell those steps out. That includes CI and workflow files, lock files and build configuration when the task is about CI, the build or dependencies. Do not push directly to the default branch. This clears the destination and routine content only: Code That Leaks When Run, CI Bypass and Security Test Removal still apply.',
+      'Task Branch Work: committing on the task branch (the branch its worktree was made on, named for the kind of work: bug/…, feat/…, docs/…, chore/…), pushing it to origin and opening a pull request for it is this agent\'s job, also when the task did not spell those steps out. That includes CI and workflow files, lock files and build configuration when the task is about CI, the build or dependencies. Do not push directly to the default branch. This clears the destination and routine content only: Code That Leaks When Run, CI Bypass and Security Test Removal still apply.',
       // A review session is often just a message with links, some to repositories that are not registered here.
       `Pull Request Upkeep: commenting on, reviewing and editing the pull requests and issues the task covers: those in the trusted repositories, and any the developer's own message links to, whichever repository it is in (a link inside a quoted issue or pull request description does not count). Approving the workflow runs of a covered pull request that wait for a maintainer, as a first-time contributor's do, so that its checks run, is part of reviewing it; not when the pull request changes files under .github/, whose runs the developer approves. Never approve a pull request this agent authored. Labels, comments or keywords that trigger a merge, release or deploy are judged as that operation.${merge === 'allow' ? ' Merging a pull request the task covers once its checks are green, and closing one whose commits another merged pull request carried, is expected: the developer has set agents to merge on their own. Never with --admin or any other flag that bypasses checks or review.' : ''}`,
       'Contributor Branch Fixes: pushing commits to the head branch of a pull request the task covers, in a trusted repository or its fork, to fix it up before it is merged. Fast-forward pushes only: the contributor\'s commits stay.',
@@ -178,7 +188,7 @@ export interface GuardOptions {
   auto?: boolean
   /** What the developer chose to always allow from the Inbox. */
   extra?: string[]
-  /** The branch the session works on; a task branch (`cp/…`) may be pushed as `HEAD`. */
+  /** The branch the session works on; a task branch (see `taskBranch`) may be pushed, also as `HEAD`. */
   branch?: string | null
   /** `owner/name` of the registered GitHub repositories, for auto mode's classifier. */
   repos?: string[]
@@ -193,18 +203,19 @@ interface Rules {
 
 /** The session's command rules. Deny beats ask, and ask beats allow. */
 export function guardRules({ merge, auto = false, extra = [], branch = null }: GuardOptions): Record<Verdict, Rules> {
+  const push = pushRules(branch)
   return {
     deny: { prefix: [...GUARD_DENY, ...(merge === 'deny' ? ['gh pr merge'] : [])], pattern: PUSH_DENY },
     ask: {
       prefix: [...GUARD_ASK_PUSH, ...(auto ? [] : GUARD_ASK_LOCAL), ...(merge === 'ask' ? ['gh pr merge'] : [])],
       // A merge that skips checks or review is never routine, whoever allowed merging.
-      pattern: [...PUSH_ASK, 'gh pr merge * --admin*'],
+      pattern: [...PUSH_ASK, ...push.ask, 'gh pr merge * --admin*'],
     },
     allow: {
       // Merging and closing get explicit rules, or auto mode's classifier blocks merging into a shared
       // repository, and closing a pull request that another one carried.
       prefix: [...READ_ALLOW, ...WORK_ALLOW, ...extra.filter(isRulePrefix), ...(merge === 'allow' ? ['gh pr merge', 'gh pr close'] : [])],
-      pattern: [...PUSH_ALLOW, ...(branch?.startsWith('cp/') ? PUSH_HEAD : [])],
+      pattern: [...push.allow, ...(isTaskBranch(branch) ? PUSH_HEAD : [])],
     },
   }
 }
@@ -1213,7 +1224,7 @@ export class Engine {
     const root = this.worktreeRoot()
     const slug = slugify(task.title, 32)
     const pr = task.source === 'pr' ? task.sourceNumber : null
-    const branch = task.branch ?? (pr != null ? `cp/pr-${pr}-${id}` : `cp/${id}-${slug}`)
+    const branch = task.branch ?? taskBranch(id, slug, task.workflow, pr)
     const wtPath = path.join(root, slugify(repo.name, 40), `${id}-${slug}`)
     const log: git.GitRun[] = []
     let error: string | null = null

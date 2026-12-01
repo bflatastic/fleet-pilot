@@ -2,7 +2,7 @@
 
 ## Done
 
-### v0.8: macOS, Linux and servers
+### v0.8: macOS, Linux and servers; branches named for the work
 
 - Fleet Pilot runs on macOS (a `.dmg` for Apple silicon and Intel) and Linux (`.AppImage` and
   `.deb`), built by GitHub Actions for each release, which also tests every change on both.
@@ -11,6 +11,12 @@
   server can work through far more at once.
 - On macOS and Linux, stopping an agent also ends everything it started (builds, test runs), and
   each session's CPU and memory are measured as on Windows.
+- Task branches say what the work is instead of starting with `cp/`: `bug/12-login-crash` for a
+  bug fix, `feat/…` for a feature or new app, `docs/…`, `chore/…`, `test/…`, `security/…`,
+  `triage/…`, `work/…`, `pr/<number>-<id>` for a pull request's, and `task/…` otherwise. Tasks
+  already on a `cp/…` branch keep it.
+- An agent pushes its own task branch without asking, and only that one: a branch of yours that
+  shares a prefix (`feat/login`) is left to the usual checks.
 
 ### v0.7.3: phone navigation
 

@@ -8,7 +8,7 @@ import { ActionButtons, Badge, Banner, Code, DetailHeader, Dot, EmptyState, KeyV
 import { ago, bytes, duration } from '../lib/format'
 import { closeDetail, confirmFreeSpace, confirmThen, go, openDialog, openRule, openSession, openTask, send, ui, useUi, type Actions } from '../lib/store'
 import { REMOTE } from '../lib/web-api'
-import { isActive, isLive, WORKFLOW_PROJECT } from '../../../shared/model'
+import { isActive, isLive, isTaskBranch, WORKFLOW_PROJECT } from '../../../shared/model'
 
 const addRepo = (projectId: Id | null) => openDialog({ kind: 'addRepo', projectId })
 
@@ -273,7 +273,7 @@ function RepoDetail({ s, r }: { s: AppState; r: Repo }) {
           <Section label={`Branches (${info.value.branches.length})`}>
             <div className="flex flex-wrap gap-1.5">
               {info.value.branches.slice(0, 80).map((b) => (
-                <Badge key={b} tone={b.startsWith('cp/') ? 'primary' : b === r.defaultBranch ? 'success' : 'neutral'} className="font-mono">
+                <Badge key={b} tone={isTaskBranch(b) ? 'primary' : b === r.defaultBranch ? 'success' : 'neutral'} className="font-mono">
                   {b}
                 </Badge>
               ))}

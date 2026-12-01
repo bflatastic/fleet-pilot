@@ -104,7 +104,7 @@ describe('engine', () => {
     expect(fs.readFileSync(path.join(dest, 'README.md'), 'utf8')).toBe('# Recipe Box!\n\nKeeps my recipes.\n\nFirst version: add and search.\n')
     const t = e.state.tasks[0]
     expect(t).toMatchObject({ workflow: 'new-app', description: 'Keeps my recipes.\n\nFirst version: add and search.' })
-    expect(t.branch).toMatch(/^cp\//)
+    expect(t.branch).toMatch(new RegExp(`^feat/${t.id}-build-the-first-version`))
     const sess = e.state.sessions.find((x) => x.id === t.sessionId)!
     expect(sess.instructions).toContain('This repository is new and nearly empty')
     expect(sess.rulesUsed.map((r) => r.name)).toEqual(['Git safety', 'New app directives'])
@@ -128,7 +128,7 @@ describe('engine', () => {
     await waitFor(e, 'completion', (s) => status(s, 'Fix crash') === 'completed')
 
     const t = e.state.tasks[0]
-    expect(t.branch).toMatch(/^cp\//)
+    expect(t.branch).toBe(`bug/${t.id}-fix-crash`)
     expect(fs.existsSync(path.join(t.worktree!, 'README.md'))).toBe(true)
     expect(t.result).toBe('all done')
     const sess = e.state.sessions.find((x) => x.id === t.sessionId)!
