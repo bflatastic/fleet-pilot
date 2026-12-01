@@ -21,6 +21,7 @@ const api: Api = {
   onTranscript: (cb) => subscribe<TranscriptEntry>('transcript', cb),
   attach: (image) => ipcRenderer.invoke('attach', image),
   attachmentUrl: (name) => `attachment:${name}`,
+  openAttachment: (name) => ipcRenderer.send('openAttachment', name),
   search: (query) => ipcRenderer.invoke('search', query),
   prDiff: (repoId, number) => ipcRenderer.invoke('prDiff', repoId, number),
   changes: (session, scope) => ipcRenderer.invoke('changes', session, scope),

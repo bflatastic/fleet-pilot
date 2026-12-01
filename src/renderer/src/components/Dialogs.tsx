@@ -11,7 +11,7 @@ import { AGENT_EFFORTS, AGENT_LABEL, agentChoices, CLAUDE_MODELS, isTerminal, WO
 import { agoIso, priorityLabel } from '../lib/format'
 import { closeDialog, go, send, useUi, type Dialog, type RepoSource } from '../lib/store'
 import { REMOTE } from '../lib/web-api'
-import { ImageTray, useImages } from './Attachments'
+import { AttachmentTray, useAttachments } from './Attachments'
 import { Badge, Banner, Chip, Kbd, SearchInput, Segmented, Spinner, Toggle } from './ui'
 
 function Modal({ title, children, footer, width = 'w-[560px]' }: { title: string; children: ReactNode; footer: ReactNode; width?: string }) {
@@ -144,7 +144,7 @@ function NewTask({ s, repoId, ...preset }: { s: AppState; repoId?: Id | null; wo
   const [priority, setPriority] = useState(1)
   const [approved, setApproved] = useState(false)
   const [dependsOn, setDependsOn] = useState<Id[]>([])
-  const images = useImages()
+  const images = useAttachments()
   const valid = title.trim() && repo != null
   const submit = async () => {
     if (!valid) return
@@ -177,7 +177,7 @@ function NewTask({ s, repoId, ...preset }: { s: AppState; repoId?: Id | null; wo
       <AgentField s={s} value={agent} onChange={setAgent} also={also} onAlso={setAlso} />
       <Field label="Instructions">
         <textarea className="textarea textarea-sm h-36 w-full" placeholder="Context, acceptance criteria, links… (Markdown)" value={description} onChange={(e) => setDescription(e.target.value)} {...images.box} />
-        <ImageTray images={images} />
+        <AttachmentTray images={images} />
       </Field>
       {candidates.length > 0 && (
         <Field label="Runs after">
@@ -212,7 +212,7 @@ function NewSession({ s, repoId }: { s: AppState; repoId?: Id | null }) {
     setWorkflow(w)
     setAgent(coderOf(s, w) ?? agent)
   }
-  const images = useImages()
+  const images = useAttachments()
   const ready = prompt.trim() !== '' || images.images.length > 0
   const submit = async () => {
     if (!ready) return
@@ -245,7 +245,7 @@ function NewSession({ s, repoId }: { s: AppState; repoId?: Id | null }) {
           onKeyDown={(e) => e.key === 'Enter' && e.ctrlKey && submit()}
           {...images.box}
         />
-        <ImageTray images={images} />
+        <AttachmentTray images={images} />
       </Field>
       {repo != null && (
         <div>
@@ -447,7 +447,7 @@ function AddRepo({ s, projectId, ...preset }: { s: AppState; projectId: Id | nul
   const [source, setSource] = useState<RepoSource>(preset.source ?? 'github')
   const [app, setApp] = useState({ name: '', description: '', github: s.env.gh?.ok === true })
   const appReady = /[a-z0-9]/i.test(app.name) && app.description.trim().length > 0
-  const images = useImages()
+  const images = useAttachments()
   const createApp = async () => {
     if (!appReady) return
     const description = await images.attachTo(app.description)
@@ -555,7 +555,7 @@ function AddRepo({ s, projectId, ...preset }: { s: AppState; projectId: Id | nul
               onKeyDown={(e) => e.key === 'Enter' && e.ctrlKey && createApp()}
               {...images.box}
             />
-            <ImageTray images={images} />
+            <AttachmentTray images={images} />
           </Field>
           <div>
             <label className="flex cursor-pointer items-center gap-3 text-sm">

@@ -59,7 +59,7 @@ SQLite file, and the agent command-line tools you already have.
 **Sessions**
 
 - **A chat with each agent.** Markdown, folded tool calls ("Ran 3 commands, read 2 files"), images
-  you attach, and messages that queue while the agent is busy or repeat on a schedule.
+  and files you attach (on a phone: from the camera, the photo library or Files), and messages that queue while the agent is busy or repeat on a schedule.
 - **Changes.** The session's diff against the default branch. Comment on lines and send the
   comments to the agent as one message.
 - **A terminal** in the session's folder, for what only you can do: a login, a password.

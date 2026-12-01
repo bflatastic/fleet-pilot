@@ -5,7 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import type { AppState, ChangeScope, Command, TerminalPlace } from '../shared/api'
-import type { NewImage } from '../shared/attachments'
+import type { NewAttachment } from '../shared/attachments'
 import { Engine, REMOTE_OFF } from './engine/engine'
 import { dataDir } from './paths'
 import { createRemote, tailnet } from './remote'
@@ -146,7 +146,12 @@ app.whenReady().then(() => {
   ipcMain.on('terminal:write', (_e, id: string, data: string) => engine?.terminals.write(id, data))
   ipcMain.on('terminal:resize', (_e, id: string, cols: number, rows: number) => engine?.terminals.resize(id, cols, rows))
   ipcMain.on('terminal:close', (_e, id: string) => engine?.terminals.close(id))
-  ipcMain.handle('attach', (_e, image: NewImage) => engine!.attach(image))
+  ipcMain.handle('attach', (_e, a: NewAttachment) => engine!.attach(a))
+  // Shown in its folder, not opened: an attached program must never run from a click.
+  ipcMain.on('openAttachment', (_e, name: string) => {
+    const file = engine?.attachment(String(name))
+    if (file) shell.showItemInFolder(file)
+  })
   // The window loads an attached image as `attachment:<name>` (the phone gets it over HTTP).
   protocol.handle('attachment', (req) => {
     const file = engine?.attachment(new URL(req.url).pathname)

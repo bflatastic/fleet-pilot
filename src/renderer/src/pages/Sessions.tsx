@@ -9,7 +9,7 @@ import type { Session, TranscriptEntry } from '../../../shared/model'
 import { AGENT_LABEL, agentChoices, isLive, SESSION_STATUS_LABEL } from '../../../shared/model'
 import { MAX_PANES, sessionPanes } from '../../../shared/panes'
 import { QuestionCard } from './Inbox'
-import { AttachButton, AttachedImage, PickedImages, useImages } from '../components/Attachments'
+import { AttachButton, AttachedImage, PickedAttachments, useAttachments } from '../components/Attachments'
 import { SessionChanges } from '../components/Changes'
 import { ActionItems } from '../components/ContextMenu'
 import { Markdown } from '../components/Markdown'
@@ -665,7 +665,7 @@ function Composer({ x, queued, repeated, dense, entries }: { x: Session; queued:
     setRecalled(at < sent.length ? at : null)
     setText(sent[at] ?? '')
   }
-  const images = useImages()
+  const images = useAttachments()
   const busy = isLive(x.status)
   const who = AGENT_LABEL[x.agent]
   const ready = text.trim() !== '' || images.images.length > 0
@@ -684,7 +684,8 @@ function Composer({ x, queued, repeated, dense, entries }: { x: Session; queued:
         <div className="mb-2 space-y-1 border-b hairline pb-2">
           <div className="faint px-1 text-xs">Queued · sent when {who} finishes this turn</div>
           {queued.map((m) => {
-            const { text: words, images: attached } = splitImages(m.text, () => '')
+            const words = withoutImages(m.text)
+            const attached = splitImages(m.text).images
             return (
             <div key={m.id} className="flex items-center gap-2 rounded-md bg-base-content/4 py-1 pr-1 pl-2.5 text-sm">
               <Clock size={13} className="faint shrink-0" aria-hidden />
@@ -726,7 +727,7 @@ function Composer({ x, queued, repeated, dense, entries }: { x: Session; queued:
           ))}
         </div>
       )}
-      <PickedImages images={images} className="px-1 pt-1 pb-2" />
+      <PickedAttachments images={images} className="px-1 pt-1 pb-2" />
       {/* The box is one line that grows with what is typed, so the conversation keeps the height. In a pane the buttons sit beside it. */}
       <div className={dense ? 'flex items-end gap-1' : ''}>
         <textarea

@@ -11,7 +11,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 
 import type { AppState, Changes, ChangeScope, Command, SearchHit, TerminalEvent, TerminalInfo, TerminalPlace } from '../shared/api'
-import { MAX_IMAGE_BYTES, imageMime, type NewImage } from '../shared/attachments'
+import { MAX_FILE_BYTES, fileLabel, imageMime, isImageAttachment, type NewAttachment } from '../shared/attachments'
 import type { RemoteRepo } from '../shared/github'
 import type { TranscriptEntry } from '../shared/model'
 
@@ -28,7 +28,7 @@ export interface RemoteHost {
   openTerminal(session: string, place: TerminalPlace, cols: number, rows: number): TerminalInfo
   terminals: { write(id: string, data: unknown): void; resize(id: string, cols: unknown, rows: unknown): void; close(id: string): void }
   /** Stores an attached image and returns its name; `attachment` is where a stored one is kept. */
-  attach(image: NewImage): string
+  attach(a: NewAttachment): string
   attachment(name: string): string | null
   /** Phone notifications: the key to subscribe with, and adding or forgetting a subscription. */
   pushKey(): string
@@ -47,7 +47,7 @@ const TYPES: Record<string, string> = {
 }
 const MAX_BODY = 1_000_000
 // An image travels as base64 in JSON: a third larger than its bytes.
-const MAX_IMAGE_BODY = Math.ceil(MAX_IMAGE_BYTES * 1.4)
+const MAX_ATTACH_BODY = Math.ceil(MAX_FILE_BYTES * 1.4)
 
 /**
  * Only our own page may talk to the server. The address must be this computer or its tailnet name
@@ -209,7 +209,7 @@ export function createRemote(host: RemoteHost, dir: string) {
       else return text(req, res, 400, 'Not a terminal request')
       return void res.writeHead(204).end()
     }
-    if (method === 'POST' && url.pathname === '/api/attach') return json(req, res, { name: host.attach(JSON.parse(await body(req, MAX_IMAGE_BODY)) as NewImage) })
+    if (method === 'POST' && url.pathname === '/api/attach') return json(req, res, { name: host.attach(JSON.parse(await body(req, MAX_ATTACH_BODY)) as NewAttachment) })
     if (method === 'POST' && url.pathname === '/api/push') {
       const { subscription, on } = JSON.parse(await body(req)) as { subscription?: unknown; on?: boolean }
       host.pushSubscribe(subscription, on !== false)
@@ -226,9 +226,14 @@ export function createRemote(host: RemoteHost, dir: string) {
     if (url.pathname.startsWith('/attachments/')) {
       const name = url.pathname.slice('/attachments/'.length)
       const stored = host.attachment(name)
-      const image = stored ? await fs.readFile(stored).catch(() => null) : null
-      // A stored image never changes, so the phone keeps it.
-      return image ? reply(req, res, 200, imageMime(name), image, { 'cache-control': 'private, max-age=31536000, immutable' }) : text(req, res, 404, 'Not found')
+      const data = stored ? await fs.readFile(stored).catch(() => null) : null
+      if (!data) return text(req, res, 404, 'Not found')
+      // A stored attachment never changes, so the phone keeps it. Only images show in the page: any
+      // other file is a download, so an attached HTML page can't run as this site.
+      const cache = { 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' }
+      return isImageAttachment(name)
+        ? reply(req, res, 200, imageMime(name), data, cache)
+        : reply(req, res, 200, 'application/octet-stream', data, { ...cache, 'content-disposition': `attachment; filename="${fileLabel(name)}"` })
     }
 
     const file = path.resolve(root, `.${decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname)}`)

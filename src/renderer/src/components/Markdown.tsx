@@ -7,7 +7,7 @@ import { Fragment, memo, type ReactNode } from 'react'
 import { looksLikeCommand } from '../../../shared/commands'
 import { parseMarkdown, type Block, type Inline } from '../../../shared/markdown'
 import { typeInTerminal } from '../lib/store'
-import { AttachedImage } from './Attachments'
+import { AttachedFile, AttachedImage } from './Attachments'
 import { Code } from './ui'
 
 /** Beside a command in a session's message: opens the session's terminal with it typed in, ready for Enter. */
@@ -34,6 +34,8 @@ const inline = (nodes: Inline[], terminal?: string): ReactNode =>
       <em key={i}>{inline(n.children, terminal)}</em>
     ) : n.t === 'image' ? (
       <AttachedImage key={i} name={n.name} />
+    ) : n.t === 'file' ? (
+      <AttachedFile key={i} name={n.name} label={n.label} />
     ) : (
       // Links open in the default browser (or a new tab on a phone), never inside the app.
       <a

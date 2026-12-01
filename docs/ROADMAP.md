@@ -11,6 +11,9 @@
   server can work through far more at once.
 - On macOS and Linux, stopping an agent also ends everything it started (builds, test runs), and
   each session's CPU and memory are measured as on Windows.
+- Files of any kind can be attached to a message, up to 20 MB, as well as images: the paperclip,
+  paste or drop. On a phone the paperclip offers the camera, the photo library and Files. The
+  agent gets the file's path and reads it with its own tools; the message shows it by name.
 
 ### v0.7.3: phone navigation
 

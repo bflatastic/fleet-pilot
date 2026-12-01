@@ -8,7 +8,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { AppState, NewTask } from '../src/shared/api'
-import { withImages } from '../src/shared/attachments'
+import { fileMark, withAttachments, withImages } from '../src/shared/attachments'
 import type { Settings, TaskStatus } from '../src/shared/model'
 import { isTerminal, questionChoices } from '../src/shared/model'
 import { Engine } from '../src/main/engine/engine'
@@ -453,6 +453,20 @@ describe('attached images', () => {
     e.command({ type: 'sendMessage', session: sid, text: withImages('and this', [name]) })
     await waitFor(e, 'last turn', () => e.transcript(sid).some((x) => x.text === 'Working on: and this'))
     expect(e.transcript(sid).filter((x) => x.text.startsWith('Saw '))).toHaveLength(2)
+  })
+
+  it('stores any file and tells the agent where to read it', async () => {
+    const { e } = await setup({})
+    const data = Buffer.from('name,qty\nbolt,4\n').toString('base64')
+    const name = e.attach({ mime: 'text/csv', data, name: 'parts list.csv' })
+    expect(name).toMatch(/^[0-9a-f]{32}-parts_list\.csv$/)
+    expect(fs.readFileSync(e.attachment(name)!).toString('base64')).toBe(data)
+    expect(() => e.attach({ mime: 'text/csv', data: '', name: 'empty.csv' })).toThrow(/20 MB/)
+    e.command({ type: 'startSession', repoId: null, title: '', prompt: withAttachments('', [fileMark('parts list.csv', name)]), workflow: null, useWorktree: false })
+    await waitFor(e, 'session', (s) => s.sessions.length === 1)
+    const sid = e.state.sessions[0].id
+    expect(e.state.sessions[0].title).toBe('parts list.csv')
+    await waitFor(e, 'reply', () => e.transcript(sid).some((x) => x.text === `Working on: [Attached file "parts list.csv": ${e.attachment(name)}]`))
   })
 
   it('names an ad-hoc session after its words, not its images', async () => {
