@@ -339,6 +339,51 @@ function NewScript({ s, repoId }: { s: AppState; repoId: Id }) {
   )
 }
 
+/** `off` leaves that kind alone; `''` is no workflow. */
+const OFF = 'off'
+
+function NonStopDialog({ s, repoId }: { s: AppState; repoId: Id }) {
+  const now = s.nonStop[repoId]
+  const repo = s.repos.find((r) => r.id === repoId)
+  const usual = (key: string) => (s.workflows.some((w) => w.key === key) ? key : '')
+  const [issues, setIssues] = useState(now ? (now.issues === false ? OFF : now.issues) : usual('bug-fix'))
+  const [prs, setPrs] = useState(now ? (now.prs === false ? OFF : now.prs) : usual('pr-review'))
+  const kind = (v: string) => (v === OFF ? false : v)
+  const save = (on: boolean) => {
+    send({ type: 'setNonStop', repoId, issues: on ? kind(issues) : false, prs: on ? kind(prs) : false })
+    closeDialog()
+  }
+  const pick = (label: string, value: string, set: (v: string) => void) => (
+    <Field label={label}>
+      <select className="select select-sm w-full" value={value} onChange={(e) => set(e.target.value)}>
+        <option value={OFF}>Leave alone</option>
+        <option value="">No workflow</option>
+        {s.workflows.map((w) => <option key={w.key} value={w.key}>{w.name}</option>)}
+      </select>
+    </Field>
+  )
+  return (
+    <Modal
+      title={`Work non-stop on ${repo?.name ?? 'this repository'}`}
+      footer={
+        <>
+          {now && <button className="btn btn-ghost text-error" onClick={() => save(false)}>Stop</button>}
+          <Footer confirm={now ? 'Save' : 'Start'} disabled={issues === OFF && prs === OFF} onConfirm={() => save(true)} />
+        </>
+      }
+    >
+      <p className="muted text-sm">
+        Its open issues and pull requests become tasks that start without approval, as agents free up ({s.settings.maxConcurrent} at a time; raise it in Settings to go faster). Newest and oldest take turns, so new ones are picked up within minutes and the backlog clears too. It goes on until you stop it.
+      </p>
+      <div className="grid gap-3 md:grid-cols-2">
+        {pick('Issues', issues, setIssues)}
+        {pick('Pull requests', prs, setPrs)}
+      </div>
+      <p className="faint text-xs">An item a task already finished is taken again only when it changes on GitHub. Drafts are left alone. Stopping lets the tasks already started finish.</p>
+    </Modal>
+  )
+}
+
 function BatchTask({ s, d }: { s: AppState; d: Extract<Dialog, { kind: 'batch' }> }) {
   const [workflow, setWorkflow] = useState<string | null>(s.workflows.some((w) => w.key === d.workflow) ? d.workflow : null)
   const numbers = d.numbers.slice(0, BATCH_MAX)
@@ -724,6 +769,8 @@ export function Dialogs({ s }: { s: AppState }) {
       return <BatchTask s={s} d={d} />
     case 'newScript':
       return <NewScript s={s} repoId={d.repoId} />
+    case 'nonStop':
+      return <NonStopDialog s={s} repoId={d.repoId} />
     case 'workflowAgents': {
       const wf = s.workflows.find((w) => w.key === d.key)
       return wf ? <WorkflowAgents s={s} wf={wf} /> : null

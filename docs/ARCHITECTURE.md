@@ -98,6 +98,16 @@ checks, conflicts, review state and the start of each description, to one Markdo
 `<data>/digests`, which the agent reads instead of a session and a round of GitHub calls each.
 Claude sessions may read that folder (`--add-dir`). Items that already have a task are left out.
 
+**Non-stop work.** A repository can be worked on until the developer stops it
+(`AppState.nonStop`, kept in `kv`): each kind, issues and pull requests, names the workflow its
+tasks run, or is left alone. Every five seconds `Engine.workNonStop` tops up the queue: while
+fewer of these repositories' tasks wait or run than there are agent slots plus one, the next items
+(`nextUp` in `core.ts`) become approved tasks. Newest and oldest take turns, pull requests and
+issues too, and repositories take turns with each other. An item a task already finished is taken
+again only when it changed on GitHub since and half an hour has passed, so a pull request waiting
+for a person is not worked on in a loop; drafts are left alone. Such repositories are asked for
+new issues and pull requests every two minutes. Stopping lets the tasks already started finish.
+
 **Scheduled scripts.** A repository can have scripts: shell commands the engine runs in its folder
 on a schedule, without an agent (`AppState.scripts`, kept in `kv`). The tick starts those that are
 due; one runs at most 30 minutes, and the end of its output is kept. A failure is logged and
@@ -194,7 +204,7 @@ after a confirmation dialog and are audited.
 SQLite tables: `projects`, `repos`, `tasks`, `task_deps`, `task_events`, `sessions` (including
 the rule versions used and the composed instructions), `transcript`, `segments`, `questions`,
 `workflows` (with the coder and reviewer as JSON), `rules`, `rule_versions`, `activity`,
-`git_audit`, `kv` (settings, queued and repeating messages, scheduled scripts, usage). Timestamps are Unix milliseconds. Schema changes are numbered steps
+`git_audit`, `kv` (settings, queued and repeating messages, scheduled scripts, non-stop repositories, usage). Timestamps are Unix milliseconds. Schema changes are numbered steps
 (`user_version`), so an older database is brought up to date when it is opened.
 
 The data folder is `%LOCALAPPDATA%\FleetPilot\Fleet Pilot\data` on Windows. The app was called

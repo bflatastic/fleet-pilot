@@ -65,6 +65,39 @@ export function wouldCycle(deps: [Id, Id][], task: Id, dependsOn: Id): boolean {
   return false
 }
 
+/** How long non-stop work leaves an item alone after a task on it ended, even when it changed since. */
+export const NONSTOP_COOLDOWN = 30 * 60_000
+
+/** An open issue or pull request, as non-stop work sees it. */
+export interface Candidate {
+  number: number
+  isPr: boolean
+  updatedAt: string
+}
+
+/**
+ * What non-stop work takes on next in one repository, at most `count`. It skips what a task is on,
+ * and what a task already finished unless it changed on GitHub since (and the cooldown passed), so
+ * a pull request waiting for a person is not worked on again and again. Newest and oldest take
+ * turns, pull requests and issues too: new ones are picked up soon, and the backlog still clears.
+ */
+export function nextUp(items: Candidate[], tasks: Task[], repoId: Id, nowMs: number, count: number): Candidate[] {
+  const due = items.filter((x) => {
+    const mine = tasks.filter((t) => t.repoId === repoId && t.source === (x.isPr ? 'pr' : 'issue') && t.sourceNumber === x.number)
+    if (mine.some((t) => !isTerminal(t.status))) return false
+    const last = Math.max(0, ...mine.map((t) => t.finishedAt ?? t.updatedAt))
+    return !mine.length || (nowMs - last > NONSTOP_COOLDOWN && Date.parse(x.updatedAt) > last)
+  })
+  const newest = (isPr: boolean) => due.filter((x) => x.isPr === isPr).sort((a, b) => b.number - a.number)
+  const lanes = [newest(true), newest(false), newest(true).reverse(), newest(false).reverse()]
+  const out: Candidate[] = []
+  for (let i = 0; out.length < Math.min(count, due.length); i++) {
+    const next = lanes[i % lanes.length]!.find((x) => !out.includes(x))
+    if (next) out.push(next)
+  }
+  return out
+}
+
 /** An unfinished task already tracking the same issue/PR in the same repo. */
 export function findDuplicate(tasks: Task[], repoId: Id | null, source: TaskSource, number: number | null): Task | null {
   if (source === 'manual' || number == null) return null

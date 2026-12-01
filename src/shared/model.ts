@@ -274,6 +274,15 @@ export interface Script {
   last: ScriptRun | null
 }
 
+/**
+ * Non-stop work on a repository: its open issues and pull requests become tasks, as slots free up,
+ * until it is turned off. Each kind names the workflow its tasks run (`''`: none), or is `false`: left alone.
+ */
+export interface NonStop {
+  issues: string | false
+  prs: string | false
+}
+
 /** Built-in workflows the app itself starts tasks with. */
 export const WORKFLOW_PROJECT = 'project-work'
 export const WORKFLOW_NEW_APP = 'new-app'

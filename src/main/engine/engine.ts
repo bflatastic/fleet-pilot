@@ -28,6 +28,7 @@ import type {
   Id,
   Level,
   MergePolicy,
+  NonStop,
   Question,
   QuestionKind,
   QuestionStatus,
@@ -62,6 +63,7 @@ import {
   isMergeCommand,
   mergeNotice,
   nextRunnable,
+  nextUp,
   now,
   queueOrder,
   reorder,
@@ -87,6 +89,8 @@ const TOOL_RESULT_MAX = 4000
 /** How much of a script's output is kept, and how long it may run. */
 const SCRIPT_OUTPUT = 4000
 const SCRIPT_MINUTES = 30
+/** How often a repository worked on non-stop is asked for new issues and pull requests. */
+const NONSTOP_REFRESH_MINUTES = 2
 const HISTORY = 180
 
 // ----- session git guard -------------------------------------------------------------------
@@ -320,6 +324,8 @@ export class Engine {
   private sampling = false
   private ticks = 0
   private scriptProcs = new Map<Id, ChildProcess>()
+  /** Issues and pull requests (`prKey`) on their way to becoming non-stop tasks. */
+  private importing = new Set<string>()
   private timers: NodeJS.Timeout[] = []
   private emitTimer: NodeJS.Timeout | null = null
   /** Last seen CI/review state per PR, to report changes. */
@@ -379,6 +385,7 @@ export class Engine {
       queued: this.store.queued(),
       repeated: this.store.repeated(),
       scripts: this.store.scripts(),
+      nonStop: this.store.nonStop(),
       githubWrites: [],
     }
     this.queueSeq = Math.max(0, ...[this.state.queued, this.state.repeated].flatMap((x) => Object.values(x).flat()).map((m) => m.id))
@@ -729,6 +736,7 @@ export class Engine {
     this.checkLiveSessions()
     this.sendRepeated()
     this.runDueScripts()
+    if (this.ticks % 5 === 0) this.workNonStop()
     if (this.ticks % 2 === 0) void this.sampleResources()
     if (this.ticks % 30 === 0) this.autoRefreshGithub()
     if (this.ticks % 60 === 1) void this.sampleDisk()
@@ -968,6 +976,8 @@ export class Engine {
         return this.importFromGithub(c.repoId, c.number, c.isPr, c.workflow, c.startNow)
       case 'batchTask':
         return this.batchTask(c.repoId, c.numbers, c.isPr, c.workflow)
+      case 'setNonStop':
+        return this.setNonStop(c.repoId, c.issues, c.prs)
       case 'githubWrite':
         return void this.githubWrite(c.repoId, c.op)
       case 'updateSettings':
@@ -2186,6 +2196,10 @@ export class Engine {
     delete this.state.github[id]
     this.state.rules = this.state.rules.filter((r) => r.repoId !== id)
     for (const t of this.state.tasks) if (t.repoId === id) t.repoId = null
+    if (this.state.nonStop[id]) {
+      delete this.state.nonStop[id]
+      this.store.saveNonStop(this.state.nonStop)
+    }
     // Its scripts run in its folder: they go with it.
     for (const x of this.state.scripts) if (x.repoId === id) this.stopScript(x.id)
     this.setScripts(this.state.scripts.filter((x) => x.repoId !== id))
@@ -2303,12 +2317,59 @@ export class Engine {
   }
 
   private autoRefreshGithub() {
-    const minutes = this.state.settings.githubRefreshMinutes
-    if (!minutes) return
-    const cutoff = now() - minutes * 60_000
     for (const r of this.state.repos) {
+      // Non-stop work wants new issues and pull requests soon, whatever the setting.
+      const minutes = this.state.nonStop[r.id] ? NONSTOP_REFRESH_MINUTES : this.state.settings.githubRefreshMinutes
       const g = this.state.github[r.id]
-      if (r.github && (!g || (!g.loading && (g.fetchedAt ?? 0) < cutoff))) this.refreshGithub(r.id)
+      if (minutes && r.github && (!g || (!g.loading && (g.fetchedAt ?? 0) < now() - minutes * 60_000))) this.refreshGithub(r.id)
+    }
+  }
+
+  private setNonStop(repoId: Id, issues: unknown, prs: unknown) {
+    const repo = this.repo(repoId)
+    if (!repo) return
+    // A workflow that is gone runs as none.
+    const kind = (w: unknown): string | false => (typeof w !== 'string' ? false : this.workflow(w) ? w : '')
+    const next: NonStop = { issues: kind(issues), prs: kind(prs) }
+    const on = next.issues !== false || next.prs !== false
+    const { [repoId]: _, ...rest } = this.state.nonStop
+    this.state.nonStop = on ? { ...rest, [repoId]: next } : rest
+    this.store.saveNonStop(this.state.nonStop)
+    this.log('manual', 'info', on ? `Working non-stop on ${repo.name}` : `Stopped non-stop work on ${repo.name}; tasks already started finish`, { repo: repoId })
+    if (on) this.refreshGithub(repoId)
+    this.changed()
+  }
+
+  /**
+   * Keeps non-stop repositories' work flowing: while fewer of their tasks wait or run than there are
+   * agent slots (plus one ready to go), their next open issues and pull requests become approved
+   * tasks. Repositories take turns, so one long list does not hold up another. Drafts are left alone.
+   */
+  private workNonStop() {
+    const s = this.state
+    const repos = Object.keys(s.nonStop).map(Number).filter((id) => this.repo(id) && s.github[id]?.fetchedAt != null)
+    if (s.settings.schedulerPaused || !repos.length) return
+    const busy = s.tasks.filter((t) => t.repoId != null && s.nonStop[t.repoId] && t.source !== 'manual' && !isTerminal(t.status)).length + this.importing.size
+    let room = Math.max(1, s.settings.maxConcurrent) + 1 - busy
+    if (room <= 0) return
+    const picks = repos.map((id) => {
+      const { issues, prs } = s.nonStop[id]!
+      const g = s.github[id]!
+      const items = [
+        ...(prs === false ? [] : g.prs.filter((p) => !p.isDraft).map((p) => ({ number: p.number, isPr: true, updatedAt: p.updatedAt }))),
+        ...(issues === false ? [] : g.issues.map((i) => ({ number: i.number, isPr: false, updatedAt: i.updatedAt }))),
+      ]
+      return nextUp(items.filter((x) => !this.importing.has(prKey(id, x.number))), s.tasks, id, now(), room)
+    })
+    for (let i = 0; room > 0 && picks.some((p) => p.length); i = (i + 1) % repos.length) {
+      const x = picks[i]!.shift()
+      if (!x) continue
+      room--
+      const repoId = repos[i]!
+      const key = prKey(repoId, x.number)
+      const ns = s.nonStop[repoId]!
+      this.importing.add(key)
+      void this.importFromGithub(repoId, x.number, x.isPr, (x.isPr ? ns.prs : ns.issues) || null, true).finally(() => this.importing.delete(key))
     }
   }
 
