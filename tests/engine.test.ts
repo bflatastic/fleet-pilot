@@ -544,19 +544,19 @@ describe('non-stop work', () => {
     expect(e.state.nonStop).toEqual({})
   }, 90_000)
 
-  it('starts a fix task for each open issue a finished triage names', async () => {
+  it('starts a task for each open issue a finished triage names: bugs in Bug fix, features in Feature implementation', async () => {
     const { e, repoId } = await setup({ requireApproval: true })
     const issue = (number: number) => ({ number, title: `Issue ${number}`, body: 'b', state: 'OPEN', url: `u/${number}`, author: null, labels: [], assignees: [], updatedAt: '2026-11-30', createdAt: '2026-11-30' })
-    e.state.github[repoId] = { issues: [issue(1), issue(2), issue(3)], prs: [], loading: false, error: null, fetchedAt: 1 }
+    e.state.github[repoId] = { issues: [issue(1), issue(2), issue(3), issue(4)], prs: [], loading: false, error: null, fetchedAt: 1 }
     e.command({ type: 'importFromGithub', repoId, number: 2, isPr: false, workflow: 'issue-triage', startNow: true })
-    await waitFor(e, 'the fix tasks', (s) => s.tasks.length === 3)
-    // #99 is no open issue.
+    await waitFor(e, 'the tasks it hands on', (s) => s.tasks.length === 4)
+    // #99 is no open issue, and #3, named as both, goes the first way.
     expect(e.state.tasks[0]).toMatchObject({ sourceNumber: 2, workflow: 'issue-triage', status: 'completed' })
-    expect(e.state.tasks.slice(1)).toMatchObject([{ source: 'issue', sourceNumber: 1, workflow: 'bug-fix' }, { source: 'issue', sourceNumber: 3, workflow: 'bug-fix' }])
+    expect(e.state.tasks.slice(1).map((t) => [t.source, t.sourceNumber, t.workflow])).toEqual([['issue', 1, 'bug-fix'], ['issue', 3, 'bug-fix'], ['issue', 4, 'feature']])
     expect(e.state.tasks.every((t) => t.status !== 'draft')).toBe(true)
-    expect(e.state.activity.some((a) => a.message === `Triage #${e.state.tasks[0].id} handed #1, #3 on to be fixed`)).toBe(true)
-    await waitFor(e, 'the fixes', (s) => s.tasks.every((t) => isTerminal(t.status)))
-    expect(e.state.tasks).toHaveLength(3)
+    expect(e.state.activity.some((a) => a.message === `Triage #${e.state.tasks[0].id} handed on #1, #3 to Bug fix; #4 to Feature implementation`)).toBe(true)
+    await waitFor(e, 'the work', (s) => s.tasks.every((t) => isTerminal(t.status)))
+    expect(e.state.tasks).toHaveLength(4)
   }, 90_000)
 })
 
@@ -844,7 +844,7 @@ describe('engine with Codex', () => {
     expect(text).not.toContain('#2')
     expect(e.state.activity.some((a) => a.message === 'Left out 2 issues that already have a task or are no longer open')).toBe(true)
     await waitFor(e, 'completion', (s) => s.tasks[1]?.status === 'completed')
-    // A triage of many hands on the clear ones too.
+    // A triage of many hands on the clear ones too (#4 is no open issue here).
     await waitFor(e, 'the fixes', (s) => s.tasks.length === 4 && s.tasks.slice(2).every((x) => isTerminal(x.status)))
     expect(e.state.tasks.slice(2).map((x) => [x.sourceNumber, x.workflow])).toEqual([[1, 'bug-fix'], [3, 'bug-fix']])
   }, 90_000)

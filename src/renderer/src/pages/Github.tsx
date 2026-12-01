@@ -99,7 +99,7 @@ function issueActions(s: AppState, rid: Id, issue: Issue): [Actions, Actions] {
           toast('info', `Queued a fix for #${n}`)
         },
       },
-      { label: 'Triage', hint: 'Runs the issue-triage workflow; the issues it finds clear go on to Bug fix', icon: Tag, run: () => send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: workflow(s, WORKFLOW_TRIAGE), startNow: true }) },
+      { label: 'Triage', hint: 'Runs the issue-triage workflow; the clear bugs go on to Bug fix, feature requests to Feature implementation', icon: Tag, run: () => send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: workflow(s, WORKFLOW_TRIAGE), startNow: true }) },
       {
         label: 'Create task',
         icon: Plus,

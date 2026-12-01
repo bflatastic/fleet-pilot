@@ -15,7 +15,8 @@
 // LIMIT (without a token) is the account's weekly limit being used up: Claude refuses the turn.
 // With TEXTONLY it says so only in the result, like older CLIs.
 // A message that comes with images is a list of blocks; the reply then says what it saw.
-// Asked to triage (a message with a Hand-off section), it hands on #1, #3 and #99 to be fixed.
+// Asked to triage (a message with a Hand-off section), it names #1, #3 and #99 as bugs and #4 and #3
+// as feature requests.
 import readline from 'node:readline'
 
 const args = process.argv.slice(2)
@@ -133,7 +134,7 @@ for (let line = await next(); line != null; line = await next()) {
     type: 'result',
     subtype: failed ? 'error_during_execution' : 'success',
     is_error: failed,
-    result: failed ? 'it broke' : text.includes('## Hand-off') ? 'Triaged.\n\n**FIX: #1, #3 #99**' : 'all done',
+    result: failed ? 'it broke' : text.includes('## Hand-off') ? 'Triaged.\n\n**FIX: #1, #3 #99**\nFEATURE: #4 #3' : 'all done',
     total_cost_usd: cost,
     num_turns: 2,
     session_id: session,

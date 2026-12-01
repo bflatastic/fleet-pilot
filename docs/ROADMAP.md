@@ -2,10 +2,11 @@
 
 ## Done
 
-### Next release: triage, then fix
+### Next release: triage, then work
 
-- An issue triage ends by naming the issues clear enough to fix, and each becomes a Bug fix task
-  that starts at once. With non-stop work on Issue triage, triaged issues go straight on to be fixed.
+- An issue triage ends by naming the bugs and feature requests clear enough to work on, and each
+  becomes a Bug fix or Feature implementation task that starts at once. With non-stop work on Issue
+  triage, triaged issues go straight on to be worked on.
 
 ### v0.6: non-stop work
 

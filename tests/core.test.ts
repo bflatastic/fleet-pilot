@@ -22,7 +22,7 @@ import {
   slugify,
   taskMessage,
   templateVars,
-  toFix,
+  handOn,
   handoffMessage,
   truncate,
   VARIABLES,
@@ -144,12 +144,12 @@ describe('rules', () => {
     expect(m).not.toContain('## Hand-off')
     expect(taskMessage({ ...t, workflow: 'issue-triage' }, repo, null, 'C:/b', null)).toContain('## Hand-off')
   })
-  it('reads which issues a triage hands on to be fixed', () => {
-    expect(toFix('Two are clear.\n\nFIX: #12 #15')).toEqual([12, 15])
-    expect(toFix('#3 needs info.\n\n**Fix: #4, #4 and #9**\n\nThat is all.')).toEqual([4, 9])
-    expect(toFix('FIX: #1\n\nFIX: none')).toEqual([])
-    expect(toFix('Fixed #3 already.')).toEqual([])
-    expect(toFix(null)).toEqual([])
+  it('reads which issues a triage hands on, bugs to be fixed and feature requests to be built', () => {
+    expect(handOn('Three are clear.\n\nFIX: #12 #15\nFEATURE: #20')).toEqual([['bug-fix', [12, 15]], ['feature', [20]]])
+    expect(handOn('#3 needs info.\n\n**Fix: #4, #4 and #9**\n- feature: none\n\nThat is all.')).toEqual([['bug-fix', [4, 9]], ['feature', []]])
+    expect(handOn('FIX: #1\n\nFIX: none')).toEqual([['bug-fix', []], ['feature', []]])
+    expect(handOn('Fixed #3 already. Featured #4.')).toEqual([['bug-fix', []], ['feature', []]])
+    expect(handOn(null)).toEqual([['bug-fix', []], ['feature', []]])
   })
   it('classifies shell commands', () => {
     expect(isBuildCommand('cargo test -p x')).toBe(true)
