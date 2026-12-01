@@ -242,6 +242,19 @@ export const openTask = (id: Id) => {
 // It is shown alone: any sessions open beside each other give way.
 /** `entry`: a message of the session to scroll to and mark. */
 export const openSession = (id: string, entry: Id | null = null) => ui.set((s) => ({ page: 'sessions', sessionsView: 'list', sessionPanes: [id], selection: { ...s.selection, session: id }, focusEntry: entry }))
+
+// A tapped phone notification opens its session (see public/sw.js): from the address when it
+// opened the page, or by a message when the page was already open.
+if (REMOTE) {
+  const opened = new URLSearchParams(location.search).get('session')
+  if (opened) {
+    history.replaceState(history.state, '', location.pathname)
+    openSession(opened)
+  }
+  navigator.serviceWorker?.addEventListener('message', (e: MessageEvent<{ type?: string; session?: string }>) => {
+    if (e.data?.type === 'openSession' && e.data.session) openSession(e.data.session)
+  })
+}
 /** Opens a session's terminal with `command` typed in. It is not run: the developer presses Enter there. */
 export const typeInTerminal = (session: string, command: string) => {
   openSession(session)

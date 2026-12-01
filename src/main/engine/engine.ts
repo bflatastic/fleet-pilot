@@ -530,9 +530,10 @@ export class Engine {
     this.changed()
   }
 
-  private notify(title: string, body: string) {
+  /** `session` is what tapping the notification on a phone opens. */
+  private notify(title: string, body: string, session: string | null = null) {
     if (this.state.settings.notifications) this.hooks.notify(title, body)
-    void this.pushToPhones(title, body)
+    void this.pushToPhones(title, body, session)
   }
 
   // ----- phone notifications (see push.ts) --------------------------------------------
@@ -555,12 +556,12 @@ export class Engine {
     this.store.setKv('pushSubscriptions', on ? [...others, sub] : others)
   }
 
-  private async pushToPhones(title: string, body: string) {
+  private async pushToPhones(title: string, body: string, session: string | null) {
     const subs = this.store.kv<push.PushSubscription[]>('pushSubscriptions', [])
     if (!subs.length) return
     // Push services want to know who is sending: the address the phone subscribed on.
     const subject = this.state.remote.url ?? 'https://localhost'
-    const results = await Promise.allSettled(subs.map((s) => push.send(s, this.vapid(), subject, { title: truncate(title, 80), body: truncate(body, 240) })))
+    const results = await Promise.allSettled(subs.map((s) => push.send(s, this.vapid(), subject, { title: truncate(title, 80), body: truncate(body, 240), session })))
     // 404 and 410: that phone unsubscribed or reinstalled; stop sending to it.
     const gone = subs.filter((_, i) => { const r = results[i]!; return r.status === 'fulfilled' && (r.value === 404 || r.value === 410) })
     if (gone.length) this.store.setKv('pushSubscriptions', this.store.kv<push.PushSubscription[]>('pushSubscriptions', []).filter((s) => !gone.some((g) => g.endpoint === s.endpoint)))
@@ -1264,7 +1265,7 @@ export class Engine {
   private failTask(id: Id, error: string) {
     this.setTaskStatus(id, 'failed', truncate(error, 300))
     this.updateTask(id, (t) => (t.error = error))
-    this.notify('Task failed', `#${id} ${this.task(id)?.title ?? ''}: ${truncate(error, 120)}`)
+    this.notify('Task failed', `#${id} ${this.task(id)?.title ?? ''}: ${truncate(error, 120)}`, this.task(id)?.sessionId)
   }
 
   // ----- sessions -----------------------------------------------------------------------
@@ -1591,14 +1592,14 @@ export class Engine {
       for (const p of prs) this.mergesTold.add(`${repos[i]}#${p.number}`)
       const { title, body } = mergeNotice(repos[i]!, prs)
       this.log('github', 'success', `Agent ${title.replace('Merged', 'merged')}: ${body}`, refs)
-      this.notify(title, body)
+      this.notify(title, body, sid)
     })
     if (failed) this.log('github', 'error', `Agent merge failed: \`${command}\``, refs)
     else if (!found) {
       // GitHub could not say what was merged: name the session instead.
       const where = this.session(sid)?.title ?? command
       this.log('github', 'success', `Agent merged a pull request: ${where}`, refs)
-      this.notify('Pull request merged by an agent', where)
+      this.notify('Pull request merged by an agent', where, sid)
     }
     if (refs.repo != null) this.refreshGithub(refs.repo)
   }
@@ -1639,7 +1640,7 @@ export class Engine {
     if (s?.taskId != null) this.setTaskStatus(s.taskId, 'blocked', 'Waiting for input')
     const what = kind === 'question' ? 'has a question' : kind === 'plan' ? 'wants a plan approved' : `asks to run ${summary}`
     this.log('question', 'warning', `${s?.title ?? 'A session'} ${what}`, this.sessionRefs(sid))
-    this.notify(`${AGENT_LABEL[s?.agent ?? 'claude']} needs your input`, `${s?.title ?? ''} ${truncate(what, 120)}`)
+    this.notify(`${AGENT_LABEL[s?.agent ?? 'claude']} needs your input`, `${s?.title ?? ''} ${truncate(what, 120)}`, sid)
   }
 
   /** A session's last open prompt is gone: it works again. */
@@ -1665,7 +1666,7 @@ export class Engine {
     }
     this.state.questions.unshift({ ...q, id: this.store.insertQuestion(q) })
     this.log('question', 'warning', `${s?.title ?? 'A session'} was blocked from running ${truncate(command, 100)}`, this.sessionRefs(sid))
-    this.notify('Claude was blocked', `${s?.title ?? ''}: ${truncate(command, 120)}`)
+    this.notify('Claude was blocked', `${s?.title ?? ''}: ${truncate(command, 120)}`, sid)
   }
 
   /** Allow: tell Claude to run the command after all, optionally allowing its kind from now on. */
@@ -1809,10 +1810,10 @@ export class Engine {
     }
     if (status === 'ended') {
       this.log('session', 'success', `Session finished: ${s.title}`, refs)
-      if (s.taskId != null && !reviewStep) this.notify('Task finished', s.title)
+      if (s.taskId != null && !reviewStep) this.notify('Task finished', s.title, sid)
     } else if (status === 'failed') {
       this.log('session', 'error', `Session failed: ${s.title} — ${truncate(error ?? '', 200)}`, refs)
-      this.notify('Session failed', `${s.title}: ${truncate(error ?? '', 120)}`)
+      this.notify('Session failed', `${s.title}: ${truncate(error ?? '', 120)}`, sid)
     } else this.log('session', 'info', `Session stopped: ${s.title}`, refs)
     // Messages queued while the last turn wound down continue the conversation, unless it was stopped.
     const next = this.state.queued[sid]?.[0]
@@ -2084,7 +2085,7 @@ export class Engine {
         this.state.stalled.push(sid)
         const msg = `${sess.title} has produced no output for ${s.stallMinutes} min — it may be stalled`
         this.log('session', 'warning', msg, this.sessionRefs(sid))
-        this.notify('Session may be stalled', msg)
+        this.notify('Session may be stalled', msg, sid)
       }
       const limitMs = s.maxSessionMinutes * 60_000
       if (limitMs > 0 && live.stop == null && t - live.started > limitMs) this.stopSession(sid, 'timeLimit')

@@ -115,10 +115,11 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
   const solo = useUi((u) => u.sessionsFull) && !grid && session != null
   const q = search.toLowerCase()
   const archived = s.sessions.filter((x) => x.archived).length
-  // Archived sessions are only in their own list. Pinned ones come first, then the running ones.
+  // Archived sessions are only in their own list. Pinned ones come first, then the running ones,
+  // which keep their place while they work (newest started first); the rest by latest activity.
   const list = s.sessions
     .filter((x) => (show === 'archived' ? x.archived : !x.archived && (show === 'all' || isLive(x.status))) && (!q || x.title.toLowerCase().includes(q)))
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || Number(isLive(b.status)) - Number(isLive(a.status)) || b.lastActivity - a.lastActivity)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || Number(isLive(b.status)) - Number(isLive(a.status)) || (isLive(a.status) ? b.startedAt - a.startedAt : b.lastActivity - a.lastActivity))
 
   return (
     <>
