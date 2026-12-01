@@ -363,7 +363,7 @@ export function SettingsPage({ s }: { s: AppState }) {
 
           <Group title="Agents & limits">
             <SettingRow title="Concurrent agents" description="Tasks that may run at once. Extra tasks wait in the queue.">
-              {range('maxConcurrent', 'Concurrent agents', 1, 8, 1, String)}
+              {range('maxConcurrent', 'Concurrent agents', 1, Math.max(16, s.resources.cores), 1, String)}
             </SettingRow>
             <SettingRow title="Build jobs per agent" description="Passed to agents as CARGO_BUILD_JOBS. 0 lets cargo use every core.">
               {range('buildJobs', 'Build jobs per agent', 0, s.resources.cores || 16, 1, (n) => (n ? String(n) : 'Auto'))}

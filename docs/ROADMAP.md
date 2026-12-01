@@ -2,6 +2,12 @@
 
 ## Done
 
+### v0.7.1: more agents at once
+
+- Concurrent agents goes up to the number of CPU cores (at least 16), instead of stopping at 8.
+- Work non-stop starts issues on Issue triage, so bug reports and feature requests each go to
+  the workflow that fits them.
+
 ### v0.7: triage, then work
 
 - An issue triage ends by naming the bugs and feature requests clear enough to work on, and each
