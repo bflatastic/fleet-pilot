@@ -73,7 +73,7 @@ export function authorization(endpoint: string, vapid: Vapid, subject: string, n
  * Sends one notification. Resolves with the service's HTTP status: 201 is accepted, 404 and 410
  * mean the subscription is gone and should be forgotten.
  */
-export async function send(sub: PushSubscription, vapid: Vapid, subject: string, message: { title: string; body: string }): Promise<number> {
+export async function send(sub: PushSubscription, vapid: Vapid, subject: string, message: { title: string; body: string; session?: string | null }): Promise<number> {
   const res = await fetch(sub.endpoint, {
     method: 'POST',
     headers: { Authorization: authorization(sub.endpoint, vapid, subject), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: '86400', Urgency: 'high' },

@@ -187,7 +187,7 @@ function Sidebar({ s }: { s: AppState }) {
 }
 
 // The pages you reach for on a phone; the rest sit behind More.
-const TABS: Page[] = ['inbox', 'sessions', 'tasks', 'github']
+const TABS: Page[] = ['sessions', 'tasks', 'github', 'inbox']
 const MORE = PAGES.filter((p) => !TABS.includes(p))
 const TAB = 'relative flex h-full flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium'
 

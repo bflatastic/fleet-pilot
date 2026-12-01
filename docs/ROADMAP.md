@@ -2,6 +2,13 @@
 
 ## Done
 
+### v0.7.3: phone navigation
+
+- Tapping a phone notification opens the session it is about, whether Fleet Pilot was open or not.
+- Running sessions keep their place in the list while they work (newest started first), so one
+  can be tapped while many are busy.
+- The phone's tab bar starts with Sessions, then Tasks, Issues & PRs and Inbox.
+
 ### v0.7.2: a notifications menu on phones
 
 - On a phone, what needs you no longer pops up over the page: it waits behind a bell in the title
