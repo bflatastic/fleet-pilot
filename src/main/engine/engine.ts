@@ -33,6 +33,7 @@ import type {
   QuestionKind,
   QuestionStatus,
   Repo,
+  ReviewDecision,
   RuleScope,
   Script,
   SegmentState,
@@ -345,9 +346,12 @@ export class Engine {
     // Tasks mid-flight when the app closed are paused; `start` continues them (see resumeOnStart).
     // So are sessions that were working outside one: started by hand, or belonging to a task that
     // had already stopped while the developer kept talking to its session.
-    const active = tasks.filter((t) => isActive(t.status)).map((t) => t.id)
+    // A task waiting on a review decision has no agent running: it keeps waiting in the Inbox.
+    const deciding = new Set(this.store.reviewDecisions())
+    const midFlight = tasks.filter((t) => isActive(t.status) && !deciding.has(t.id))
+    const active = midFlight.map((t) => t.id)
     this.interrupted = { tasks: active, sessions: recovered.filter((r) => r.taskId == null || !active.includes(r.taskId)).map((r) => r.id) }
-    for (const t of tasks.filter((t) => isActive(t.status))) {
+    for (const t of midFlight) {
       t.status = 'paused'
       t.updatedAt = now()
       this.store.updateTask(t)
@@ -1690,6 +1694,7 @@ export class Engine {
     const q = this.state.questions.find((x) => x.id === questionId && x.status === 'pending')
     if (!q) return
     if (q.kind === 'blocked') return this.answerBlocked(q, answer)
+    if (q.kind === 'review') return this.answerReview(q, answer)
     const live = this.live.get(q.sessionId)
     const t = now()
     if (!live || !live.pending.delete(q.requestId)) {
@@ -1835,16 +1840,17 @@ export class Engine {
     if (!task || !wf?.reviewer) return false
     const r = task.review ?? { coder: sid, reviewer: null, round: 0, approved: false }
     const who = AGENT_LABEL[wf.reviewer.agent]
+    const rounds = r.limit ?? wf.reviewRounds
     if (sid === r.reviewer) {
       const approved = approves(reply)
       // Nothing unreviewed leaves the computer: when the rounds run out, the developer decides.
-      if (!approved && r.round >= wf.reviewRounds) {
-        this.failTask(id, `${who} still asked for changes after ${r.round} review rounds:\n\n${reply?.trim() ?? ''}`)
+      if (!approved && r.round >= rounds) {
+        this.askReview(id, sid, who, reply ?? '', r.round)
         return true
       }
       this.updateTask(id, (t) => (t.review = { ...r, approved }))
       this.log('task', approved ? 'success' : 'info', `${who} ${approved ? 'approved' : `asked for changes to (round ${r.round})`} #${id} ${task.title}`, this.taskRefs(id))
-      this.continueTask(id, r.coder, approved ? shipMessage(who) : fixMessage(who, reply ?? '', r.round, wf.reviewRounds))
+      this.continueTask(id, r.coder, approved ? shipMessage(who) : fixMessage(who, reply ?? '', r.round, rounds))
       return true
     }
     // The coder finished: after an approval that was the shipping, which ends the task.
@@ -1853,9 +1859,47 @@ export class Engine {
     const base = repo ? (repo.github ? `origin/${repo.defaultBranch}` : repo.defaultBranch) : 'the default branch'
     const reviewer = r.reviewer && this.session(r.reviewer) ? r.reviewer : randomUUID()
     const round = r.round + 1
-    this.updateTask(id, (t) => (t.review = { coder: sid, reviewer, round, approved: false }))
-    this.continueTask(id, reviewer, reviewMessage(base, round, wf.reviewRounds), { agent: wf.reviewer.agent, cwd: this.session(sid)?.cwd ?? task.worktree ?? '', title: `#${id} ${task.title} · review` })
+    this.updateTask(id, (t) => (t.review = { ...r, coder: sid, reviewer, round, approved: false }))
+    this.continueTask(id, reviewer, reviewMessage(base, round, rounds), { agent: wf.reviewer.agent, cwd: this.session(sid)?.cwd ?? task.worktree ?? '', title: `#${id} ${task.title} · review` })
     return true
+  }
+
+  /**
+   * The review rounds ran out with changes still asked for. That is not a failure: the task waits
+   * (Needs input) for the developer to choose another round, shipping anyway, or stopping.
+   */
+  private askReview(id: Id, sid: string, who: string, findings: string, round: number) {
+    const task = this.task(id)!
+    this.setTaskStatus(id, 'blocked', `${who} still asks for changes after ${round} review rounds`)
+    for (const old of this.state.questions.filter((q) => q.kind === 'review' && q.status === 'pending' && q.taskId === id)) this.resolveQuestion(old, 'expired', null, now())
+    const q: Omit<Question, 'id'> = {
+      sessionId: sid, taskId: id, repoId: task.repoId, kind: 'review', toolName: who, requestId: '',
+      input: { round }, context: findings.trim(), createdAt: now(), status: 'pending', answer: null, resolvedAt: null,
+    }
+    this.state.questions.unshift({ ...q, id: this.store.insertQuestion(q) })
+    this.log('question', 'warning', `${who} still asks for changes to #${id} ${task.title} after ${round} review rounds: another round, ship anyway, or stop`, this.taskRefs(id))
+    this.notify('Review needs you', `#${id} ${task.title}: ${who} still asks for changes after ${round} rounds`, task.review?.coder ?? sid)
+  }
+
+  private answerReview(q: Question, answer: Answer) {
+    const task = q.taskId != null ? this.task(q.taskId) : undefined
+    const r = task?.review
+    const choice = answer.kind === 'choices' ? (answer.answers[0]?.[1] as ReviewDecision | undefined) : undefined
+    if (!task || !r || task.status !== 'blocked' || !choice || !['again', 'ship', 'stop'].includes(choice)) return this.resolveQuestion(q, 'expired', null, now())
+    const who = q.toolName
+    const id = task.id
+    const label = { again: 'Another round', ship: 'Ship anyway', stop: 'Stop here' }[choice]
+    this.resolveQuestion(q, 'answered', label, now())
+    this.log('decision', 'info', `Review of #${id} ${task.title}: ${label.toLowerCase()}`, this.taskRefs(id))
+    if (choice === 'stop') return void this.setTaskStatus(id, 'cancelled', `Stopped after ${who}'s review`)
+    this.setTaskStatus(id, 'running', label)
+    if (choice === 'again') {
+      this.updateTask(id, (t) => (t.review = { ...r, limit: r.round + 1 }))
+      this.continueTask(id, r.coder, fixMessage(who, q.context, r.round, r.round + 1))
+    } else {
+      this.updateTask(id, (t) => (t.review = { ...r, approved: true }))
+      this.continueTask(id, r.coder, shipMessage(who, true))
+    }
   }
 
   /**

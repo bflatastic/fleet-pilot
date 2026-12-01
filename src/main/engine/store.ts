@@ -497,8 +497,8 @@ export class Store {
   recoverAfterRestart(): { id: string; taskId: Id | null }[] {
     const t = now()
     this.run(`UPDATE segments SET "end" = ?, state = 'paused' WHERE "end" IS NULL`, t)
-    // Prompts died with their process; a blocked action is still the developer's to decide.
-    this.run(`UPDATE questions SET status = 'expired', resolved_at = ? WHERE status = 'pending' AND kind != 'blocked'`, t)
+    // Prompts died with their process; a blocked action and a review's outcome are still the developer's to decide.
+    this.run(`UPDATE questions SET status = 'expired', resolved_at = ? WHERE status = 'pending' AND kind NOT IN ('blocked', 'review')`, t)
     const live = this.all(`SELECT id, task_id FROM sessions WHERE status IN ('starting', 'working', 'waiting')`).map((r) => ({ id: String(r.id), taskId: r.task_id == null ? null : Number(r.task_id) }))
     this.run(
       `UPDATE sessions SET status = 'stopped', ended_at = ?, error = 'Fleet Pilot exited while the session was running'
@@ -509,6 +509,11 @@ export class Store {
   }
 
   // ----- questions --------------------------------------------------------------------
+
+  /** Tasks whose review waits for the developer's decision: they stay as they are across a restart. */
+  reviewDecisions(): Id[] {
+    return this.all(`SELECT task_id FROM questions WHERE status = 'pending' AND kind = 'review' AND task_id IS NOT NULL`).map((r) => Number(r.task_id))
+  }
 
   questions(limit: number): Question[] {
     return this.all(`SELECT ${QUESTION_COLS} FROM questions ORDER BY created_at DESC LIMIT ?`, limit).map(questionRow)

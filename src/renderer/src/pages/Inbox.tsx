@@ -1,12 +1,12 @@
 // Everything that waits on you, in one place: tasks to approve, plus questions, permission
 // prompts, plan approvals and blocked actions from every session, answered in place.
 
-import { Check, CircleHelp, FileText, Inbox, ListTodo, Pencil, Send, ShieldAlert, ShieldCheck, X, type LucideIcon } from 'lucide-react'
+import { Check, CircleHelp, FileText, Inbox, ListChecks, ListTodo, Pencil, RotateCcw, Send, ShieldAlert, ShieldCheck, X, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 
 import type { Answer, AppState } from '../../../shared/api'
 import { allowPrefixes } from '../../../shared/commands'
-import type { Question, QuestionKind } from '../../../shared/model'
+import type { Question, QuestionKind, ReviewDecision } from '../../../shared/model'
 import { QUESTION_KIND_LABEL, questionChoices, questionSummary } from '../../../shared/model'
 import { Markdown } from '../components/Markdown'
 import { Badge, Card, Chip, Code, EmptyState, PageHeader, Row, SearchInput } from '../components/ui'
@@ -14,7 +14,7 @@ import { ago } from '../lib/format'
 import { openSession, openTask, send } from '../lib/store'
 import { taskMenu } from './Tasks'
 
-export const QUESTION_ICON: Record<QuestionKind, LucideIcon> = { question: CircleHelp, permission: ShieldCheck, plan: FileText, blocked: ShieldAlert }
+export const QUESTION_ICON: Record<QuestionKind, LucideIcon> = { question: CircleHelp, permission: ShieldCheck, plan: FileText, blocked: ShieldAlert, review: ListChecks }
 
 const pendingQuestions = (s: AppState) => s.questions.filter((q) => q.status === 'pending')
 const draftTasks = (s: AppState) => s.tasks.filter((t) => t.status === 'draft')
@@ -164,6 +164,33 @@ function BlockedAction({ s, q }: { s: AppState; q: Question }) {
   )
 }
 
+/** The review rounds ran out with changes still asked for: the developer decides what happens next. */
+function ReviewOutcome({ q, repo }: { q: Question; repo?: string | null }) {
+  const round = Number((q.input as { round?: unknown } | null)?.round) || 0
+  const decide = (d: ReviewDecision) => send({ type: 'answer', questionId: q.id, answer: { kind: 'choices', answers: [['review', d]] } })
+  return (
+    <div className="space-y-3">
+      <p className="text-sm">
+        {q.toolName} still asks for changes after {round} review {round === 1 ? 'round' : 'rounds'}. The changes are not pushed yet.
+      </p>
+      <div className="scroll-thin max-h-80 overflow-y-auto rounded-field border hairline bg-base-200 p-4">
+        <Markdown repo={repo}>{q.context}</Markdown>
+      </div>
+      <div className={ANSWERS}>
+        <button className="btn btn-primary btn-sm" title={`The coder works on these findings, then ${q.toolName} reviews once more`} onClick={() => decide('again')}>
+          <RotateCcw size={14} /> Another round
+        </button>
+        <button className="btn btn-sm" title="The coder pushes the changes as they are and lands them as the workflow says" onClick={() => decide('ship')}>
+          <Send size={14} /> Ship anyway
+        </button>
+        <button className="btn btn-ghost btn-sm" title="The task is cancelled; its branch and worktree stay" onClick={() => decide('stop')}>
+          <X size={14} /> Stop here
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /** A pending question with everything needed to answer it. `compact` hides the session line. */
 export function QuestionCard({ s, q, compact = false }: { s: AppState; q: Question; compact?: boolean }) {
   const choices = questionChoices(q)
@@ -273,6 +300,8 @@ export function QuestionCard({ s, q, compact = false }: { s: AppState; q: Questi
       )}
 
       {q.kind === 'blocked' && <BlockedAction s={s} q={q} />}
+
+      {q.kind === 'review' && <ReviewOutcome q={q} repo={repo?.github} />}
 
       {q.kind === 'permission' && (
         <div className="space-y-3">

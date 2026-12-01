@@ -216,8 +216,8 @@ export const fixMessage = (reviewer: string, findings: string, round: number, ro
   `${reviewer} reviewed your commits (round ${round} of ${rounds}) and asks for changes:\n\n${findings.trim().replace(/\n*[^A-Za-z\n]*CHANGES REQUESTED[^A-Za-z\n]*$/i, '')}\n\nFix what is right and commit. Where you disagree, say why in your reply. Do not push yet: the review runs again.`
 
 /** The review passed: the coder finishes the task as its workflow says. */
-export const shipMessage = (reviewer: string) =>
-  `${reviewer} approved your changes. Now finish the task: push the branch, open or update its pull request, wait for the checks and fix any that fail, then land it as the workflow directives say.`
+export const shipMessage = (reviewer: string, overruled = false) =>
+  `${overruled ? `${reviewer} still had findings, and the developer decided to ship your changes as they are.` : `${reviewer} approved your changes.`} Now finish the task: push the branch, open or update its pull request, wait for the checks and fix any that fail, then land it as the workflow directives say.`
 
 /** Shell commands whose result is worth a "build result" activity entry. */
 export function isBuildCommand(cmd: string): boolean {

@@ -11,6 +11,9 @@
   server can work through far more at once.
 - On macOS and Linux, stopping an agent also ends everything it started (builds, test runs), and
   each session's CPU and memory are measured as on Windows.
+- When a reviewer still asks for changes after the last review round, the task no longer fails: it
+  waits in the Inbox with the findings, and you choose another round, ship anyway, or stop. The
+  notification says the review needs you.
 
 ### v0.7.3: phone navigation
 
