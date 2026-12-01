@@ -17,6 +17,9 @@
   already on a `cp/…` branch keep it.
 - An agent pushes its own task branch without asking, and only that one: a branch of yours that
   shares a prefix (`feat/login`) is left to the usual checks.
+- Files of any kind can be attached to a message, up to 20 MB, as well as images: the paperclip,
+  paste or drop. On a phone the paperclip offers the camera, the photo library and Files. The
+  agent gets the file's path and reads it with its own tools; the message shows it by name.
 
 ### v0.7.3: phone navigation
 

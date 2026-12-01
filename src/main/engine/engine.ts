@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { IMAGE_EXT, MAX_IMAGE_BYTES, imageMime, isAttachment, splitImages, withoutImages, type NewImage } from '../../shared/attachments'
+import { IMAGE_EXT, MAX_FILE_BYTES, MAX_IMAGE_BYTES, imageMime, isAttachment, splitImages, storedFileName, withFilePaths, withoutImages, type NewAttachment } from '../../shared/attachments'
 import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '../../shared/commands'
 import type { Answer, AppState, Changes, ChangeScope, Command, NewTask, RepeatedMessage, SearchHit, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
 import { BATCH_MAX, prKey, REPEAT_MINUTES } from '../../shared/api'
@@ -493,26 +493,35 @@ export class Engine {
     return this.terminals.open(`${sessionId}:${place === 'project' ? 'project' : 'task'}`, cwd, cols, rows)
   }
 
-  /** Keeps an image the developer attached and returns its name, which the message that uses it carries. */
-  // shortcut: stored images are never deleted; clean up with their session if the folder grows large.
-  attach(image: NewImage): string {
-    const ext = IMAGE_EXT[image?.mime]
-    const bytes = Buffer.from(String(image?.data ?? ''), 'base64')
-    if (!ext || !bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error('Only PNG, JPEG, GIF and WebP images up to 5 MB can be attached')
-    const name = `${randomBytes(16).toString('hex')}.${ext}`
-    fs.mkdirSync(path.join(this.state.dataDir, 'attachments'), { recursive: true })
+  /** Keeps an image or file the developer attached and returns its name, which the message that uses it carries. */
+  // shortcut: stored attachments are never deleted; clean up with their session if the folder grows large.
+  attach(a: NewAttachment): string {
+    const bytes = Buffer.from(String(a?.data ?? ''), 'base64')
+    const id = randomBytes(16).toString('hex')
+    let name: string
+    if (typeof a?.name === 'string') {
+      if (!bytes.length || bytes.length > MAX_FILE_BYTES) throw new Error('Files up to 20 MB can be attached')
+      name = storedFileName(id, a.name)
+    } else {
+      const ext = IMAGE_EXT[a?.mime]
+      if (!ext || !bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error('Only PNG, JPEG, GIF and WebP images up to 5 MB can be attached')
+      name = `${id}.${ext}`
+    }
+    fs.mkdirSync(this.attachmentDir(), { recursive: true })
     fs.writeFileSync(this.attachment(name)!, bytes)
     return name
   }
 
-  /** Where an attached image is kept; null for a name that is not one. */
+  private attachmentDir = () => path.join(this.state.dataDir, 'attachments')
+
+  /** Where an attachment is kept; null for a name that is not one. */
   attachment(name: string): string | null {
-    return isAttachment(name) ? path.join(this.state.dataDir, 'attachments', name) : null
+    return isAttachment(name) ? path.join(this.attachmentDir(), name) : null
   }
 
-  /** Hands a message to an agent: its text, and the images it names as images. */
+  /** Hands a message to an agent: its text, the images it names as images, and its files as paths to read. */
   private say(proc: claude.Agent, message: string) {
-    const { text, images } = splitImages(message)
+    const { text, images } = splitImages(withFilePaths(message, (name) => this.attachment(name)!))
     const files = images.map((name) => ({ path: this.attachment(name)!, mime: imageMime(name) }))
     proc.user(text, files.filter((f) => fs.existsSync(f.path)))
   }
@@ -1377,7 +1386,8 @@ export class Engine {
           effort,
           appendSystemPromptFile: promptFile,
           settingsFile,
-          addDirs: fs.existsSync(this.digestDir()) ? [this.digestDir()] : [],
+          // Claude may read batch digests and attached files outside its folder.
+          addDirs: [this.digestDir(), this.attachmentDir()].filter((d) => fs.existsSync(d)),
           maxBudgetUsd: s.maxBudgetUsd,
           env: { ...jobs, ...this.accountEnv(account) },
         },

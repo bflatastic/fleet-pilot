@@ -1,16 +1,20 @@
-// Images on a message: picking, pasting and dropping them onto a message box, and showing the
-// ones a sent message carries (see shared/attachments.ts).
+// Images and files on a message: picking (on a phone: the camera, the photo library or files),
+// pasting and dropping them onto a message box, and showing the ones a sent message carries (see
+// shared/attachments.ts).
 
-import { ImagePlus, X } from 'lucide-react'
+import { FileText, Paperclip, X } from 'lucide-react'
 import { useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
 
-import { IMAGE_EXT, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, withImages } from '../../../shared/attachments'
+import { IMAGE_EXT, MAX_FILE_BYTES, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, fileMark, imageMark, withAttachments } from '../../../shared/attachments'
+import { bytes } from '../lib/format'
 import { toast } from '../lib/store'
+import { REMOTE } from '../lib/web-api'
 
-/** A picked image as a data URL: what the preview shows and what gets stored. */
+/** A picked image or file as a data URL: what the preview shows and what gets stored. A file has its name and size. */
 interface Picked {
   id: number
   url: string
+  file?: { name: string; size: number }
 }
 let picked = 0
 
@@ -36,28 +40,34 @@ async function prepare(file: File): Promise<string> {
   return png.length * 0.75 <= MAX_IMAGE_BYTES ? png : canvas.toDataURL('image/jpeg', 0.85)
 }
 
-/** The images picked for one message box, before the message is sent. */
-export function useImages() {
-  const [images, setImages] = useState<Picked[]>([])
+/** The images and files picked for one message box, before the message is sent. */
+export function useAttachments() {
+  const [items, setItems] = useState<Picked[]>([])
   const sending = useRef(false)
+  const push = (item: Omit<Picked, 'id'>) => setItems((cur) => [...cur, { ...item, id: ++picked }])
+  const asFile = (file: File) => {
+    if (file.size > MAX_FILE_BYTES) return toast('error', `${file.name} is larger than ${bytes(MAX_FILE_BYTES)}`)
+    read(file).then(
+      (url) => push({ url, file: { name: file.name || 'file', size: file.size } }),
+      () => toast('error', `Could not read ${file.name || 'the file'}`),
+    )
+  }
+  // An image the page can't decode (a camera's HEIC, say) still goes along, as a file.
   const add = (files: Iterable<File>) => {
     for (const file of files) {
-      if (!file.type.startsWith('image/')) continue
-      prepare(file).then(
-        (url) => setImages((cur) => [...cur, { id: ++picked, url }]),
-        () => toast('error', `Could not read ${file.name || 'the image'}`),
-      )
+      if (file.type.startsWith('image/')) prepare(file).then((url) => push({ url }), () => asFile(file))
+      else asFile(file)
     }
   }
   return {
-    images,
+    images: items,
     add,
-    remove: (id: number) => setImages((cur) => cur.filter((x) => x.id !== id)),
-    /** Spread onto the message box: images pasted or dropped on it are picked. */
+    remove: (id: number) => setItems((cur) => cur.filter((x) => x.id !== id)),
+    /** Spread onto the message box: images and files pasted or dropped on it are picked. */
     box: {
       // Copied text that comes with a picture of itself (a spreadsheet, a document) pastes as text.
       onPaste: (e: ClipboardEvent) => {
-        const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'))
+        const files = [...e.clipboardData.files]
         if (!files.length || e.clipboardData.getData('text/plain')) return
         e.preventDefault()
         add(files)
@@ -69,16 +79,21 @@ export function useImages() {
         add(e.dataTransfer.files)
       },
     },
-    /** Stores the picked images and resolves with `text` naming them; null when that failed (they stay picked). */
+    /** Stores what is picked and resolves with `text` naming it; null when that failed (it stays picked). */
     attachTo: async (text: string): Promise<string | null> => {
       if (sending.current) return null
       sending.current = true
       try {
-        const names = await Promise.all(images.map(({ url }) => window.api.attach({ mime: url.slice(5, url.indexOf(';')), data: url.slice(url.indexOf(',') + 1) })))
-        setImages([])
-        return withImages(text, names)
-      } catch {
-        toast('error', 'Could not attach the images')
+        const marks = await Promise.all(
+          items.map(async ({ url, file }) => {
+            const name = await window.api.attach({ mime: url.slice(5, url.indexOf(';')), data: url.slice(url.indexOf(',') + 1), ...(file && { name: file.name }) })
+            return file ? fileMark(file.name, name) : imageMark(name)
+          }),
+        )
+        setItems([])
+        return withAttachments(text, marks)
+      } catch (e) {
+        toast('error', `Could not attach: ${(e as Error).message}`)
         return null
       } finally {
         sending.current = false
@@ -86,17 +101,16 @@ export function useImages() {
     },
   }
 }
-export type Images = ReturnType<typeof useImages>
+export type Attachments = ReturnType<typeof useAttachments>
 
-/** Opens the file picker; on a phone that is the photo library or the camera. */
-export function AttachButton({ images }: { images: Images }) {
+/** Opens the picker: files on a computer; on a phone the system offers the camera, the photo library and files. */
+export function AttachButton({ images }: { images: Attachments }) {
   const input = useRef<HTMLInputElement>(null)
   return (
     <>
       <input
         ref={input}
         type="file"
-        accept="image/*"
         multiple
         hidden
         onChange={(e) => {
@@ -105,22 +119,34 @@ export function AttachButton({ images }: { images: Images }) {
           e.target.value = ''
         }}
       />
-      <button type="button" className="btn btn-ghost btn-sm btn-square shrink-0" title="Attach images (you can also paste or drop them)" aria-label="Attach images" onClick={() => input.current?.click()}>
-        <ImagePlus size={15} />
+      <button type="button" className="btn btn-ghost btn-sm btn-square shrink-0" title="Attach photos or files (you can also paste or drop them)" aria-label="Attach photos or files" onClick={() => input.current?.click()}>
+        <Paperclip size={15} />
       </button>
     </>
   )
 }
 
-/** The picked images, each with a button to take it off again. */
-export function PickedImages({ images, className = '' }: { images: Images; className?: string }) {
+const remove = 'btn btn-circle absolute -top-1.5 -right-1.5 size-5 min-h-0 border hairline bg-base-100 p-0'
+
+/** The picked images and files, each with a button to take it off again. */
+export function PickedAttachments({ images, className = '' }: { images: Attachments; className?: string }) {
   if (!images.images.length) return null
   return (
     <div className={`flex flex-wrap gap-2 ${className}`}>
       {images.images.map((x) => (
         <div key={x.id} className="relative">
-          <img src={x.url} alt="Attached image" className="size-14 rounded-field border hairline object-cover" />
-          <button type="button" className="btn btn-circle absolute -top-1.5 -right-1.5 size-5 min-h-0 border hairline bg-base-100 p-0" title="Remove image" aria-label="Remove image" onClick={() => images.remove(x.id)}>
+          {x.file ? (
+            <div className="flex h-14 max-w-48 items-center gap-2 rounded-field border hairline px-2.5" title={x.file.name}>
+              <FileText size={16} className="muted shrink-0" aria-hidden />
+              <div className="min-w-0">
+                <div className="truncate text-xs font-medium">{x.file.name}</div>
+                <div className="faint text-[11px] tabular-nums">{bytes(x.file.size)}</div>
+              </div>
+            </div>
+          ) : (
+            <img src={x.url} alt="Attached image" className="size-14 rounded-field border hairline object-cover" />
+          )}
+          <button type="button" className={remove} title="Remove" aria-label={`Remove ${x.file?.name ?? 'image'}`} onClick={() => images.remove(x.id)}>
             <X size={11} />
           </button>
         </div>
@@ -130,11 +156,11 @@ export function PickedImages({ images, className = '' }: { images: Images; class
 }
 
 /** Under a dialog's message box: the attach button and what is picked. */
-export function ImageTray({ images }: { images: Images }) {
+export function AttachmentTray({ images }: { images: Attachments }) {
   return (
     <div className="mt-1 flex items-center gap-2">
       <AttachButton images={images} />
-      {images.images.length ? <PickedImages images={images} /> : <span className="faint text-xs">Attach, paste or drop images</span>}
+      {images.images.length ? <PickedAttachments images={images} /> : <span className="faint text-xs">Attach, paste or drop photos and files</span>}
     </div>
   )
 }
@@ -145,6 +171,21 @@ export function AttachedImage({ name }: { name: string }) {
   return (
     <button type="button" className={large ? 'cursor-zoom-out' : 'cursor-zoom-in'} title={large ? 'Show smaller' : 'Show larger'} aria-expanded={large} onClick={() => setLarge(!large)}>
       <img src={window.api.attachmentUrl(name)} alt="Attached image" loading="lazy" className={`max-w-full rounded-field border hairline ${large ? '' : 'max-h-40'}`} />
+    </button>
+  )
+}
+
+/** A file a sent message carries: opens on a phone, shows in its folder on the computer. */
+export function AttachedFile({ name, label }: { name: string; label: string }) {
+  return (
+    <button
+      type="button"
+      className="inline-flex max-w-full items-center gap-1.5 rounded-field border hairline bg-base-100 px-2 py-1 align-middle text-xs hover:bg-base-content/5"
+      title={REMOTE ? `Open ${label}` : `Show ${label} in its folder`}
+      onClick={() => window.api.openAttachment(name)}
+    >
+      <FileText size={13} className="muted shrink-0" aria-hidden />
+      <span className="truncate">{label}</span>
     </button>
   )
 }

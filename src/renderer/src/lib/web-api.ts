@@ -84,6 +84,7 @@ function webApi(): Api {
       return ((await r.json()) as { name: string }).name
     },
     attachmentUrl: (name) => `/attachments/${name}`,
+    openAttachment: (name) => void window.open(`/attachments/${name}`, '_blank'),
     search: (query) => get(`/api/search?q=${encodeURIComponent(query)}`),
     prDiff: (repoId, number) => get(`/api/prDiff?repo=${repoId}&number=${number}`),
     changes: (session, scope) => get(`/api/changes?session=${encodeURIComponent(session)}&scope=${scope}`),

@@ -30,6 +30,7 @@ describe('phone access: who may connect', () => {
 })
 
 const STORED = `${'5c'.repeat(16)}.png`
+const STORED_FILE = `${'6d'.repeat(16)}-page.html`
 
 describe('phone access: server', () => {
   let remote: ReturnType<typeof createRemote> | null = null
@@ -51,12 +52,13 @@ describe('phone access: server', () => {
       command: (c: Command) => void commands.push(c),
       transcript: (id: string) => (id === 's1' ? [entry] : []),
       githubRepos: async () => [],
-      attach: (image: { mime: string; data: string }) => {
-        if (image.mime !== 'image/png') throw new Error('Not an image')
-        fs.writeFileSync(path.join(dir, '..', STORED), Buffer.from(image.data, 'base64'))
-        return STORED
+      attach: (a: { mime: string; data: string; name?: string }) => {
+        const stored = a.name ? STORED_FILE : STORED
+        if (!a.name && a.mime !== 'image/png') throw new Error('Not an image')
+        fs.writeFileSync(path.join(dir, '..', stored), Buffer.from(a.data, 'base64'))
+        return stored
       },
-      attachment: (name: string) => (name === STORED ? path.join(dir, '..', STORED) : null),
+      attachment: (name: string) => (name === STORED || name === STORED_FILE ? path.join(dir, '..', name) : null),
       pushKey: () => 'the-key',
       pushSubscribe: (sub: unknown) => {
         if (!(sub as { endpoint?: string } | null)?.endpoint) throw new Error('Not a push subscription')
@@ -131,6 +133,18 @@ describe('phone access: server', () => {
     expect((await attach({ mime: 'text/html', data })).status).toBe(400)
     expect((await fetch(`${origin}/attachments/..%2fcp-remote-secret.json`)).status).toBe(404)
     expect((await fetch(`${origin}/attachments/missing.png`)).status).toBe(404)
+  })
+
+  it('serves an attached file as a download, never as a page of this site', async () => {
+    const { origin } = await start()
+    const page = Buffer.from('<script>fetch("/api/command")</script>').toString('base64')
+    const stored = await fetch(`${origin}/api/attach`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ mime: 'text/html', data: page, name: 'page.html' }) })
+    expect(await stored.json()).toEqual({ name: STORED_FILE })
+    const file = await fetch(`${origin}/attachments/${STORED_FILE}`)
+    expect(file.headers.get('content-type')).toBe('application/octet-stream')
+    expect(file.headers.get('content-disposition')).toBe('attachment; filename="page.html"')
+    expect(file.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(Buffer.from(await file.arrayBuffer()).toString('base64')).toBe(page)
   })
 
   it('gives the phone a terminal only when the computer allowed it', async () => {
