@@ -48,6 +48,8 @@ SQLite file, and the agent command-line tools you already have.
   against importing it twice, or hand a whole list to one agent, which reads it from one file.
 - **Non-stop work.** Turn it on for a repository and its open issues and pull requests become
   tasks as agents free up, new ones within minutes and the backlog too, until you stop it.
+- **Triage, then fix.** An issue triage ends by naming the issues that are clear enough to fix, and
+  each of them becomes a Bug fix task on its own branch, started at once.
 - **Scheduled scripts.** Commands that run in a repository on a schedule, without an agent: keeping
   pull request branches up to date, say.
 - **Workflows.** Bug fix, feature, PR review, security review, testing, documentation and more.

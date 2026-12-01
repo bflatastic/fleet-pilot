@@ -9,7 +9,7 @@ import { prKey } from '../../../shared/api'
 import type { CheckSummary, Issue, PullRequest } from '../../../shared/github'
 import { checkLabel, checkState, checkUrl, hasConflicts, summarizeChecks } from '../../../shared/github'
 import type { Id } from '../../../shared/model'
-import { AGENT_LABEL } from '../../../shared/model'
+import { AGENT_LABEL, WORKFLOW_FIX, WORKFLOW_TRIAGE } from '../../../shared/model'
 import { coderOf, RepoSelect } from '../components/Dialogs'
 import { PullRequestChanges } from '../components/Changes'
 import { Markdown } from '../components/Markdown'
@@ -90,16 +90,16 @@ function issueActions(s: AppState, rid: Id, issue: Issue): [Actions, Actions] {
   return [
     [
       {
-        label: `Fix with ${agentFor(s, 'bug-fix')}`,
+        label: `Fix with ${agentFor(s, WORKFLOW_FIX)}`,
         hint: 'Creates an approved bug-fix task that starts right away',
         icon: Play,
         tone: 'primary',
         run: () => {
-          send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: workflow(s, 'bug-fix'), startNow: true })
+          send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: workflow(s, WORKFLOW_FIX), startNow: true })
           toast('info', `Queued a fix for #${n}`)
         },
       },
-      { label: 'Triage', hint: 'Runs the issue-triage workflow', icon: Tag, run: () => send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: workflow(s, 'issue-triage'), startNow: true }) },
+      { label: 'Triage', hint: 'Runs the issue-triage workflow; the issues it finds clear go on to Bug fix', icon: Tag, run: () => send({ type: 'importFromGithub', repoId: rid, number: n, isPr: false, workflow: workflow(s, WORKFLOW_TRIAGE), startNow: true }) },
       {
         label: 'Create task',
         icon: Plus,
@@ -212,7 +212,7 @@ export function GithubPage({ s }: { s: AppState }) {
               className="btn btn-sm"
               disabled={repo == null || !visible.length}
               title={repo == null ? 'Pick a repository first' : 'Hand the listed ones to one agent, in one session'}
-              onClick={() => repo != null && openDialog({ kind: 'batch', repoId: repo, numbers: visible.map(({ item }) => item.number), isPr: !showIssues, workflow: showIssues ? 'issue-triage' : 'pr-review' })}
+              onClick={() => repo != null && openDialog({ kind: 'batch', repoId: repo, numbers: visible.map(({ item }) => item.number), isPr: !showIssues, workflow: showIssues ? WORKFLOW_TRIAGE : 'pr-review' })}
             >
               <Layers size={14} /> One agent for these
             </button>

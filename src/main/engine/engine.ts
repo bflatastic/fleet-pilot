@@ -44,7 +44,7 @@ import type {
   TranscriptEntry,
   UsageWindow,
 } from '../../shared/model'
-import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_EFFORTS, AGENT_LABEL, AGENT_OPTIONS, DEFAULT_ACCOUNT, NO_PIPELINE, WORKFLOW_NEW_APP, isLimited, usageLabel, usageLevel, isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
+import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_EFFORTS, AGENT_LABEL, AGENT_OPTIONS, DEFAULT_ACCOUNT, NO_PIPELINE, WORKFLOW_FIX, WORKFLOW_NEW_APP, WORKFLOW_TRIAGE, isLimited, usageLabel, usageLevel, isActive, isLive, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../shared/model'
 import * as claude from './claude'
 import { AcpProcess } from './acp'
 import { CodexProcess } from './codex'
@@ -74,6 +74,7 @@ import {
   handoffMessage,
   taskMessage,
   templateVars,
+  toFix,
   truncate,
   wouldCycle,
 } from './core'
@@ -1801,8 +1802,9 @@ export class Engine {
     // A finished turn may be one step of a review: then the task goes on in its next session.
     const reviewStep = owner && taskStatus === 'completed' && this.advanceReview(s.taskId!, sid, live.lastResult)
     if (owner && s.taskId != null && !reviewStep) {
-      this.setTaskStatus(s.taskId, taskStatus, truncate(error ?? (limited ? 'Claude limit reached: continues when the account has room' : SESSION_STATUS_LABEL[status]), 300))
+      const moved = this.setTaskStatus(s.taskId, taskStatus, truncate(error ?? (limited ? 'Claude limit reached: continues when the account has room' : SESSION_STATUS_LABEL[status]), 300))
       if (error) this.updateTask(s.taskId, (x) => (x.error = error))
+      if (moved && taskStatus === 'completed') this.handToFix(s.taskId, live.lastResult)
     }
     if (status === 'ended') {
       this.log('session', 'success', `Session finished: ${s.title}`, refs)
@@ -1852,6 +1854,21 @@ export class Engine {
     this.updateTask(id, (t) => (t.review = { coder: sid, reviewer, round, approved: false }))
     this.continueTask(id, reviewer, reviewMessage(base, round, wf.reviewRounds), { agent: wf.reviewer.agent, cwd: this.session(sid)?.cwd ?? task.worktree ?? '', title: `#${id} ${task.title} · review` })
     return true
+  }
+
+  /**
+   * A finished triage starts a fix task for each open issue its reply names: each gets its own
+   * branch and review, and they run side by side. Numbers that are not open issues are left out.
+   */
+  private handToFix(id: Id, reply: string | null) {
+    const task = this.task(id)
+    if (task?.workflow !== WORKFLOW_TRIAGE || task.repoId == null) return
+    const open = this.state.github[task.repoId]?.issues ?? []
+    const numbers = toFix(reply).filter((n) => open.some((i) => i.number === n))
+    if (!numbers.length) return
+    const fix = this.workflow(WORKFLOW_FIX) ? WORKFLOW_FIX : null
+    for (const n of numbers) void this.importFromGithub(task.repoId, n, false, fix, true)
+    this.log('task', 'info', `Triage #${id} handed ${numbers.map((n) => `#${n}`).join(', ')} on to be fixed`, this.taskRefs(id))
   }
 
   /** Goes on with a task in one of its sessions: a new one (`fresh`) or one that exists, resumed. */

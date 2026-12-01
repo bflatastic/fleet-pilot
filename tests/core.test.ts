@@ -22,6 +22,7 @@ import {
   slugify,
   taskMessage,
   templateVars,
+  toFix,
   handoffMessage,
   truncate,
   VARIABLES,
@@ -140,6 +141,15 @@ describe('rules', () => {
     const vars = templateVars(t, repo, 'cp/1-crash', 'C:/wt/1', 'bug-fix')
     expect(VARIABLES.every(([k]) => k in vars)).toBe(true)
     expect(vars['task.number']).toBe('12')
+    expect(m).not.toContain('## Hand-off')
+    expect(taskMessage({ ...t, workflow: 'issue-triage' }, repo, null, 'C:/b', null)).toContain('## Hand-off')
+  })
+  it('reads which issues a triage hands on to be fixed', () => {
+    expect(toFix('Two are clear.\n\nFIX: #12 #15')).toEqual([12, 15])
+    expect(toFix('#3 needs info.\n\n**Fix: #4, #4 and #9**\n\nThat is all.')).toEqual([4, 9])
+    expect(toFix('FIX: #1\n\nFIX: none')).toEqual([])
+    expect(toFix('Fixed #3 already.')).toEqual([])
+    expect(toFix(null)).toEqual([])
   })
   it('classifies shell commands', () => {
     expect(isBuildCommand('cargo test -p x')).toBe(true)

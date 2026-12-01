@@ -5,7 +5,7 @@ import { withoutImages } from '../../shared/attachments'
 import type { Issue, PullRequest } from '../../shared/github'
 import { hasConflicts, summarizeChecks } from '../../shared/github'
 import type { Id, Repo, Task, TaskSource, TaskStatus, TranscriptEntry } from '../../shared/model'
-import { isTerminal } from '../../shared/model'
+import { isTerminal, WORKFLOW_TRIAGE } from '../../shared/model'
 
 export const now = () => Date.now()
 
@@ -130,6 +130,9 @@ export function reorder(order: [Id, number][], id: Id, newIndex: number): [Id, n
 
 export { applicableRules, compose, render, templateVars, VARIABLES, type Vars } from '../../shared/rules'
 
+/** How a triage reply names the issues to fix (see `toFix`). */
+const FIX = 'FIX:'
+
 /** First message of a task session. Neutral on purpose: *how* to work comes from the rules. */
 /** `reviewer`: who reviews the commits before they are pushed, when the task's workflow has one. */
 export function taskMessage(task: Task, repo: Repo | null, branch: string | null, cwd: string, previousError: string | null, reviewer: string | null = null): string {
@@ -142,7 +145,14 @@ export function taskMessage(task: Task, repo: Repo | null, branch: string | null
   if (task.description.trim()) m += `\n## ${task.source === 'manual' ? 'Instructions' : 'Description'}\n\n${task.description.trim()}\n`
   if (previousError?.trim()) m += `\n## Previous attempt\n\nA previous attempt at this task failed with:\n\n\`\`\`\n${previousError.trim()}\n\`\`\`\n`
   if (reviewer) m += `\n## Review\n\n${reviewer} reviews your work before it leaves this computer. Commit it on the branch, but do not push, open a pull request or merge yet: you will be told when the review has passed.\n`
+  if (task.workflow === WORKFLOW_TRIAGE) m += `\n## Hand-off\n\nEnd your reply with a last line that names the issues clear enough to fix now, like \`${FIX} #12 #15\`, or \`${FIX} none\`. Each one named gets its own fix task.\n`
   return m
+}
+
+/** The issue numbers a triage reply hands on to be fixed, from its last `FIX:` line. */
+export function toFix(reply: string | null): number[] {
+  const line = (reply ?? '').split('\n').reverse().find((l) => l.replace(/^[^A-Za-z]+/, '').toUpperCase().startsWith(FIX))
+  return [...new Set([...(line ?? '').matchAll(/#(\d+)/g)].map((m) => Number(m[1])))]
 }
 
 /** How much of each description a digest keeps. */

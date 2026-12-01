@@ -2,6 +2,11 @@
 
 ## Done
 
+### Next release: triage, then fix
+
+- An issue triage ends by naming the issues clear enough to fix, and each becomes a Bug fix task
+  that starts at once. With non-stop work on Issue triage, triaged issues go straight on to be fixed.
+
 ### v0.6: non-stop work
 
 - A repository can be worked on non-stop (Issues & PRs → Work non-stop): its open issues and pull
