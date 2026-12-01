@@ -2,7 +2,7 @@
 
 ## Done
 
-### Unreleased: faster issue and pull request work
+### v0.5: a coder and a reviewer, batch tasks, scheduled scripts
 
 - A workflow can name who does its work and who reviews it, each an agent with its own model and
   effort: Claude codes at medium effort, say, and Codex reviews. The reviewer reviews the commits
