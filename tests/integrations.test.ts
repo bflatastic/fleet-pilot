@@ -19,7 +19,7 @@ import { mergePrs, parseRepoSlug, type PullRequest } from '../src/shared/github'
 import { fileLabel, fileMark, imageMark, imageMime, isAttachment, splitImages, storedFileName, withAttachments, withFilePaths, withImages, withoutImages } from '../src/shared/attachments'
 import { parseDiff, reviewMessage } from '../src/shared/diff'
 import { parseInline, parseMarkdown } from '../src/shared/markdown'
-import { interrupts, isLimited, planLabel, usageLevel, usageWindows } from '../src/shared/model'
+import { interrupts, isLimited, isTaskBranch, planLabel, taskBranch, usageLevel, usageWindows } from '../src/shared/model'
 import { closeOnePane, openInNewPane, sessionPanes, showInPane } from '../src/shared/panes'
 import { spend } from '../src/renderer/src/lib/format'
 import { isTransient } from '../src/main/engine/github'
@@ -143,6 +143,24 @@ describe('claude protocol', () => {
     // A session in the developer's own checkout may be on main.
     expect(allow('main')).toBe(false)
     expect(allow(null)).toBe(false)
+    expect(allow('bug/12-login-crash')).toBe(true)
+    // One of the developer's own branches that happens to share a prefix is not a task's.
+    expect(allow('feat/login')).toBe(false)
+  })
+  it('names task branches for the kind of work, and pushes only the own one without asking', () => {
+    expect(taskBranch(12, 'login-crash', 'bug-fix', null)).toBe('bug/12-login-crash')
+    expect(taskBranch(3, 'dark-mode', 'feature', null)).toBe('feat/3-dark-mode')
+    expect(taskBranch(4, 'readme', 'documentation', null)).toBe('docs/4-readme')
+    expect(taskBranch(5, 'bump-deps', 'maintenance', null)).toBe('chore/5-bump-deps')
+    expect(taskBranch(6, 'misc', null, null)).toBe('task/6-misc')
+    expect(taskBranch(7, 'ignored', 'pr-review', 2714)).toBe('pr/2714-7')
+    for (const b of ['bug/12-login-crash', 'feat/3-dark-mode', 'pr/2714-7', 'task/6-misc', 'cp/2-fix', 'cp/pr-9-4']) expect([b, isTaskBranch(b)]).toEqual([b, true])
+    for (const b of ['feat/login', 'bug/fix-it', 'main', 'release/1.0']) expect([b, isTaskBranch(b)]).toEqual([b, false])
+
+    const allow = (branch: string) => JSON.parse(gitGuard({ merge: 'allow', branch })).permissions.allow as string[]
+    expect(allow('bug/12-login-crash')).toEqual(expect.arrayContaining(['Bash(git push -u origin bug/12-login-crash)', 'Bash(git push origin bug/12-login-crash *)', 'Bash(git push origin *:refs/heads/bug/12-login-crash)']))
+    // Another branch with the same prefix is not this session's to push.
+    expect(allow('bug/12-login-crash').some((r) => r.includes('bug/13') || r.includes('bug/*'))).toBe(false)
   })
   it('tells auto mode which repositories and steps are expected', () => {
     const guard = (merge: 'allow' | 'ask', auto: boolean) => JSON.parse(gitGuard({ merge, auto, repos: ['acme/editor', 'acme/libs'] })) as { autoMode?: { environment: string[]; allow: string[] } }

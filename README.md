@@ -236,7 +236,8 @@ Built with Electron, React, TypeScript, Tailwind CSS and daisyUI.
 
 ## How your repositories stay safe
 
-- Agents work in isolated git worktrees on `cp/…` branches. Your own checkout is never modified.
+- Agents work in isolated git worktrees, each on a branch named for the work: `bug/12-login-crash`,
+  `feat/…`, `docs/…`, `chore/…`. Your own checkout is never modified.
 - Pushes to `main` or `master` are always denied. Force pushes and deleting remote branches ask
   first, in the Inbox.
 - Whether agents may merge their own pull requests is a setting: allowed (the default), ask in the

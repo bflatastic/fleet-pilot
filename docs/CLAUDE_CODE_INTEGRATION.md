@@ -78,8 +78,9 @@ the host with `decision_reason_type: "rule"`.
 
 Every session gets a `--settings` file:
 
-- **allow** pushes of task branches: `git push [-u] origin cp/…`, and refspecs onto `cp/…`
-  (`HEAD:cp/…`, `fix:refs/heads/cp/…`). An explicit allow rule also keeps auto mode's classifier from
+- **allow** pushes of the session's own task branch: `git push [-u] origin bug/12-…`, and refspecs
+  onto it (`HEAD:bug/12-…`, `fix:refs/heads/bug/12-…`), plus `cp/…` branches from before 0.8. Only
+  that exact branch: a branch of the developer's that shares its prefix (`feat/login`) is not covered. An explicit allow rule also keeps auto mode's classifier from
   blocking the push on a shared repository.
 - **allow** read-only commands agents chain after a write: `gh pr view/list/checks/diff/status`,
   `gh issue view/list`, `gh run view/list`, `git fetch`. A chained command skips the classifier
@@ -91,7 +92,7 @@ Every session gets a `--settings` file:
   it: allowing sends Claude a message to run the command, and a finished session resumes with the
   new rule.
 - **allow** the everyday work of a task: `git add`, `git commit`, `gh pr create/comment/review/edit/ready`,
-  `gh issue comment`, and, when the session works on a task branch (`cp/…`), pushing the current
+  `gh issue comment`, and, when the session works on a task branch (`shared/model.ts` `isTaskBranch`), pushing the current
   branch (`git push`, `git push [-u] origin HEAD`). Auto mode's classifier refused
   `git add … && git commit … && git push -u origin HEAD` for a CI lock file; with every part
   allowed it is never asked (verified against the CLI: the chain prompted with the old rules and ran
@@ -109,10 +110,10 @@ Every session gets a `--settings` file:
   since that would take a real approval.
 - A blocked command with a loop or a condition gets no "Always allow": no prefix rule covers one,
   and `gh api` is never offered as a rule.
-- **deny** pushes to `main`/`master`, wherever `main` appears in the push (`origin cp/x main`,
-  `cp/x:main`, `…:refs/heads/main`). Agents work on task branches only.
+- **deny** pushes to `main`/`master`, wherever `main` appears in the push (`origin bug/1-x main`,
+  `bug/1-x:main`, `…:refs/heads/main`). Agents work on task branches only.
 - **ask** for force pushes and remote branch deletions anywhere in the command (`--force`, `-f`, `+ref`,
-  `--delete`, `:cp/…`).
+  `--delete`, `:<task branch>`).
 - **ask** for local git operations that can discard work: `reset --hard`, `clean`, `branch -D`,
   `restore`, `rebase`, `merge`, `stash drop/clear`, `worktree remove`. These land in the Inbox,
   **except in auto mode**: an ask rule always prompts, even in auto mode, so a trial `git merge` in a
@@ -134,7 +135,7 @@ Matching was verified against the CLI: `*` matches any text including spaces, a 
 prefix match (so a wildcard rule must never end in `:*`), and deny beats ask beats allow.
 
 The rules are generated per session from the current settings (`engine.gitGuard`). Together with
-isolated worktrees on `cp/…` branches, they enforce the default git rules.
+isolated worktrees on task branches, they enforce the default git rules.
 
 ## Session lifecycle
 
