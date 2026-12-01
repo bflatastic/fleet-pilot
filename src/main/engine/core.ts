@@ -5,7 +5,7 @@ import { withoutImages } from '../../shared/attachments'
 import type { Issue, PullRequest } from '../../shared/github'
 import { hasConflicts, summarizeChecks } from '../../shared/github'
 import type { Id, Repo, Task, TaskSource, TaskStatus, TranscriptEntry } from '../../shared/model'
-import { isTerminal } from '../../shared/model'
+import { isTerminal, WORKFLOW_FEATURE, WORKFLOW_FIX, WORKFLOW_TRIAGE } from '../../shared/model'
 
 export const now = () => Date.now()
 
@@ -130,6 +130,9 @@ export function reorder(order: [Id, number][], id: Id, newIndex: number): [Id, n
 
 export { applicableRules, compose, render, templateVars, VARIABLES, type Vars } from '../../shared/rules'
 
+/** How a triage reply names the issues ready for work, and the workflow each line hands them to (see `handOn`). */
+const HAND_ON: [string, string][] = [['FIX:', WORKFLOW_FIX], ['FEATURE:', WORKFLOW_FEATURE]]
+
 /** First message of a task session. Neutral on purpose: *how* to work comes from the rules. */
 /** `reviewer`: who reviews the commits before they are pushed, when the task's workflow has one. */
 export function taskMessage(task: Task, repo: Repo | null, branch: string | null, cwd: string, previousError: string | null, reviewer: string | null = null): string {
@@ -142,7 +145,17 @@ export function taskMessage(task: Task, repo: Repo | null, branch: string | null
   if (task.description.trim()) m += `\n## ${task.source === 'manual' ? 'Instructions' : 'Description'}\n\n${task.description.trim()}\n`
   if (previousError?.trim()) m += `\n## Previous attempt\n\nA previous attempt at this task failed with:\n\n\`\`\`\n${previousError.trim()}\n\`\`\`\n`
   if (reviewer) m += `\n## Review\n\n${reviewer} reviews your work before it leaves this computer. Commit it on the branch, but do not push, open a pull request or merge yet: you will be told when the review has passed.\n`
+  if (task.workflow === WORKFLOW_TRIAGE) m += `\n## Hand-off\n\nEnd your reply with two lines that name the issues clear enough to work on now: bugs on \`FIX: #12 #15\` and feature requests on \`FEATURE: #20\`, with \`none\` where there are none. Each one named gets its own task.\n`
   return m
+}
+
+/** The issues a triage reply hands on, per workflow: from its last `FIX:` and `FEATURE:` lines. */
+export function handOn(reply: string | null): [string, number[]][] {
+  const lines = (reply ?? '').split('\n').reverse().map((l) => l.replace(/^[^A-Za-z]+/, '').toUpperCase())
+  return HAND_ON.map(([tag, workflow]) => {
+    const line = lines.find((l) => l.startsWith(tag)) ?? ''
+    return [workflow, [...new Set([...line.matchAll(/#(\d+)/g)].map((m) => Number(m[1])))]]
+  })
 }
 
 /** How much of each description a digest keeps. */

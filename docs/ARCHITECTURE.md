@@ -108,6 +108,15 @@ again only when it changed on GitHub since and half an hour has passed, so a pul
 for a person is not worked on in a loop; drafts are left alone. Such repositories are asked for
 new issues and pull requests every two minutes. Stopping lets the tasks already started finish.
 
+**Triage, then work.** A task in the Issue triage workflow (`WORKFLOW_TRIAGE`) is told to end its
+reply with two lines such as `FIX: #12 #15` and `FEATURE: #20`, naming the bugs and the feature
+requests clear enough to work on now. When it completes, `Engine.handOnTriage` reads them (`handOn`
+in `core.ts`) and imports each named issue that is open as an approved task, bugs in Bug fix
+(`WORKFLOW_FIX`) and feature requests in Feature implementation (`WORKFLOW_FEATURE`): one task each,
+so each gets its own branch and review and they run side by side. An issue named on both lines goes
+to Bug fix. This works for one issue, for a batch task and in non-stop work, where triage then feeds
+the work.
+
 **Scheduled scripts.** A repository can have scripts: shell commands the engine runs in its folder
 on a schedule, without an agent (`AppState.scripts`, kept in `kv`). The tick starts those that are
 due; one runs at most 30 minutes, and the end of its output is kept. A failure is logged and

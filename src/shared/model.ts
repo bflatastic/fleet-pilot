@@ -286,6 +286,10 @@ export interface NonStop {
 /** Built-in workflows the app itself starts tasks with. */
 export const WORKFLOW_PROJECT = 'project-work'
 export const WORKFLOW_NEW_APP = 'new-app'
+/** A triage task's verdict (see `handOn`) starts tasks in the fix and feature workflows. */
+export const WORKFLOW_TRIAGE = 'issue-triage'
+export const WORKFLOW_FIX = 'bug-fix'
+export const WORKFLOW_FEATURE = 'feature'
 
 export interface Workflow {
   key: string
