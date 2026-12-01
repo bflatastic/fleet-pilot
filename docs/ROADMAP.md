@@ -7,6 +7,8 @@
 - On a phone, what needs you no longer pops up over the page: it waits behind a bell in the title
   bar, which counts what is new. A tap on an entry opens its session or task. Toasts for your own
   actions still show.
+- An agent's build and test commands no longer pop up when they pass or fail: they stay in
+  Activity. A merge GitHub could not name is told by its session, not the raw command.
 
 ### v0.7.1: more agents at once
 

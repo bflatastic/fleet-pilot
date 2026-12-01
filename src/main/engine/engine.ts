@@ -1596,8 +1596,9 @@ export class Engine {
     if (failed) this.log('github', 'error', `Agent merge failed: \`${command}\``, refs)
     else if (!found) {
       // GitHub could not say what was merged: name the session instead.
-      this.log('github', 'success', `Agent merged: \`${command}\``, refs)
-      this.notify('Pull request merged by an agent', this.session(sid)?.title ?? command)
+      const where = this.session(sid)?.title ?? command
+      this.log('github', 'success', `Agent merged a pull request: ${where}`, refs)
+      this.notify('Pull request merged by an agent', where)
     }
     if (refs.repo != null) this.refreshGithub(refs.repo)
   }
