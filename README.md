@@ -48,6 +48,7 @@ SQLite file, and the agent command-line tools you already have.
   against importing it twice, or hand a whole list to one agent, which reads it from one file.
 - **Non-stop work.** Turn it on for a repository and its open issues and pull requests become
   tasks as agents free up, new ones within minutes and the backlog too, until you stop it.
+  **Message all** on its banner tells every session it started something at once.
 - **Triage, then work.** An issue triage ends by naming the bugs and the feature requests clear
   enough to work on, and each becomes a Bug fix or Feature implementation task on its own branch,
   started at once.

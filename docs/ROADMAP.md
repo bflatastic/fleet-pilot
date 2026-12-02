@@ -2,6 +2,12 @@
 
 ## Done
 
+### Next
+
+- **Message all** on the non-stop banner sends one message to every running session that
+  non-stop work started (manual tasks and other sessions are left out). A busy one gets it when it
+  finishes what it is doing.
+
 ### v0.8: macOS, Linux and servers; branches named for the work
 
 - Fleet Pilot runs on macOS (a `.dmg` for Apple silicon and Intel) and Linux (`.AppImage` and

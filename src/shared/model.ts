@@ -71,6 +71,12 @@ export const SESSION_STATUS_LABEL = {
 export type SessionStatus = keyof typeof SESSION_STATUS_LABEL
 export const isLive = (s: SessionStatus) => s === 'starting' || s === 'working' || s === 'waiting'
 
+/** Running sessions that working non-stop started: an issue or PR task in a repository that is on non-stop. */
+export function nonStopSessions(s: { tasks: Task[]; sessions: Session[]; nonStop: Record<Id, unknown> }) {
+  const tasks = new Set(s.tasks.filter((t) => t.repoId != null && s.nonStop[t.repoId] && t.source !== 'manual').map((t) => t.id))
+  return s.sessions.filter((x) => x.taskId != null && tasks.has(x.taskId) && isLive(x.status))
+}
+
 export type SegmentState = 'running' | 'blocked' | 'paused' | 'completed' | 'failed'
 /** `blocked`: a command Claude Code's auto mode refused. The session carried on; the developer decides whether to allow it. */
 export type QuestionKind = 'question' | 'permission' | 'plan' | 'blocked' | 'review'
