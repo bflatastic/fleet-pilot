@@ -7,7 +7,7 @@ import type { AppState, Loadable } from '../../../shared/api'
 import { BATCH_MAX, REPEAT_MINUTES } from '../../../shared/api'
 import { MERGE_METHOD_LABEL, parseRepoSlug, type MergeMethod, type RemoteRepo } from '../../../shared/github'
 import type { AgentKind, AgentProfile, Id, Workflow } from '../../../shared/model'
-import { AGENT_EFFORTS, AGENT_LABEL, agentChoices, CLAUDE_MODELS, isTerminal, WORKFLOW_TRIAGE } from '../../../shared/model'
+import { AGENT_EFFORTS, AGENT_LABEL, agentChoices, CLAUDE_MODELS, isTerminal, nonStopSessions, WORKFLOW_TRIAGE } from '../../../shared/model'
 import { agoIso, priorityLabel } from '../lib/format'
 import { closeDialog, go, send, useUi, type Dialog, type RepoSource } from '../lib/store'
 import { REMOTE } from '../lib/web-api'
@@ -771,6 +771,14 @@ export function Dialogs({ s }: { s: AppState }) {
       return <NewScript s={s} repoId={d.repoId} />
     case 'nonStop':
       return <NonStopDialog s={s} repoId={d.repoId} />
+    case 'messageNonStop': {
+      const to = nonStopSessions(s)
+      return (
+        <TextDialog title="Message all non-stop sessions" label="Message" rows={5} confirm={`Send to ${to.length}`} onSubmit={(text) => to.forEach((x) => send({ type: 'sendMessage', session: x.id, text }))}>
+          <p className="muted text-sm">Goes to the {to.length === 1 ? 'session' : `${to.length} sessions`} working on issues and pull requests non-stop. A busy one gets it as soon as it finishes what it is doing. Tasks that start later don't get it: for those, add a rule.</p>
+        </TextDialog>
+      )
+    }
     case 'workflowAgents': {
       const wf = s.workflows.find((w) => w.key === d.key)
       return wf ? <WorkflowAgents s={s} wf={wf} /> : null

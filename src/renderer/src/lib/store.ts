@@ -86,6 +86,7 @@ export type Dialog =
   | { kind: 'newWorkflow' }
   | { kind: 'newScript'; repoId: Id }
   | { kind: 'nonStop'; repoId: Id }
+  | { kind: 'messageNonStop' }
   /** One task for the listed issues or pull requests of a repository; `workflow` is the one suggested. */
   | { kind: 'batch'; repoId: Id; numbers: number[]; isPr: boolean; workflow: string }
   /** Who does a workflow's work and who reviews it. */

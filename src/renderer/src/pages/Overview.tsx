@@ -3,7 +3,7 @@ import { CalendarDays, CircleCheck, CircleDollarSign, CircleX, FolderGit2, GitPu
 import type { AppState } from '../../../shared/api'
 import { LOW_DISK_BYTES } from '../../../shared/api'
 import { summarizeChecks } from '../../../shared/github'
-import { activeAccount, AGENT_LABEL, isLive, questionSummary } from '../../../shared/model'
+import { activeAccount, AGENT_LABEL, isLive, nonStopSessions, questionSummary } from '../../../shared/model'
 import { ActivityRow } from './Activity'
 import { CheckIcon, githubMenu } from './Github'
 import { decisionCount } from './Inbox'
@@ -25,8 +25,14 @@ export function nonStopBanner(s: AppState) {
   const names = ids.map((id) => s.repos.find((r) => r.id === id)?.name).filter(Boolean)
   if (!names.length) return null
   const stop = () => ids.forEach((repoId) => send({ type: 'setNonStop', repoId, issues: false, prs: false }))
+  const actions = (
+    <div className="flex shrink-0 gap-1">
+      {nonStopSessions(s).length > 0 && <button className="btn btn-xs btn-ghost" onClick={() => openDialog({ kind: 'messageNonStop' })}>Message all</button>}
+      <button className="btn btn-xs btn-ghost" onClick={stop}>Stop</button>
+    </div>
+  )
   return (
-    <Banner key="n" tone="success" action={<button className="btn btn-xs btn-ghost" onClick={stop}>Stop</button>}>
+    <Banner key="n" tone="success" action={actions}>
       Working non-stop on {names.join(', ')}: open issues and pull requests become tasks as agents free up, {s.settings.maxConcurrent} at a time.
       {s.settings.schedulerPaused && ' Waiting while the queue is paused.'}
     </Banner>

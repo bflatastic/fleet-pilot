@@ -30,7 +30,8 @@ import {
 } from '../src/main/engine/core'
 import { describeWriteOp, summarizeChecks, writeOpArgs } from '../src/shared/github'
 import type { Repo, Rule, Task, TaskStatus } from '../src/shared/model'
-import { questionChoices, questionSummary } from '../src/shared/model'
+import { nonStopSessions, questionChoices, questionSummary } from '../src/shared/model'
+import type { Session } from '../src/shared/model'
 
 function task(id: number, status: TaskStatus, priority = 1, position = id * 10): Task {
   return {
@@ -38,6 +39,17 @@ function task(id: number, status: TaskStatus, priority = 1, position = id * 10):
     assignedSession: null, sessionId: null, branch: null, worktree: null, attempts: 0, error: null, result: null, createdAt: id, updatedAt: id, startedAt: null, finishedAt: null, agent: 'claude', review: null,
   }
 }
+
+describe('nonStopSessions', () => {
+  it("picks running sessions of non-stop repos' issue and PR tasks, not manual tasks, other repos or finished sessions", () => {
+    const t = (id: number, repoId: number, source: Task['source']) => ({ ...task(id, 'running'), repoId, source })
+    const tasks = [t(1, 1, 'issue'), t(2, 1, 'pr'), t(3, 1, 'manual'), t(4, 2, 'issue'), t(5, 1, 'pr')]
+    const session = (id: string, taskId: number | null, status: Session['status']) => ({ id, taskId, status }) as Session
+    const sessions = [session('a', 1, 'working'), session('b', 2, 'waiting'), session('c', 3, 'working'), session('d', 4, 'working'), session('e', 5, 'ended'), session('f', null, 'working')]
+    expect(nonStopSessions({ tasks, sessions, nonStop: { 1: {} } }).map((x) => x.id)).toEqual(['a', 'b'])
+    expect(nonStopSessions({ tasks, sessions, nonStop: {} })).toEqual([])
+  })
+})
 
 describe('text helpers', () => {
   it('tells an agent that takes over what was said: the first request, then the latest that fits', () => {
