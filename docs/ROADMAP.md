@@ -2,6 +2,14 @@
 
 ## Done
 
+### Next: stopping shows at once; non-stop fills every agent slot
+
+- Stop, Pause and Cancel show **Stopping…** at once, on the session, its task and the buttons,
+  until the agent's process has exited (it can take a few seconds). Approve, Comment and Close on
+  GitHub show their own "…ing" while they run, as Merge did.
+- Non-stop work no longer counts paused tasks against the agent slots: they hold no agent, so
+  four stopped tasks left only six of ten agents working.
+
 ### v0.8.1: message all non-stop sessions; phone notifications; allowed commands
 
 - **Message all** on the non-stop banner sends one message to every running session that

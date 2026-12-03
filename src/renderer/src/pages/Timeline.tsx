@@ -6,8 +6,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 
 import type { AppState } from '../../../shared/api'
 import type { Segment, Session } from '../../../shared/model'
-import { isLive, questionSummary, SESSION_STATUS_LABEL } from '../../../shared/model'
-import { PageHeader, SEGMENT_TONE, SESSION_TONE, Segmented, toneBg } from '../components/ui'
+import { isLive, questionSummary } from '../../../shared/model'
+import { PageHeader, SEGMENT_TONE, Segmented, sessionLook, toneBg } from '../components/ui'
 import { clock, clockSecs, dateTime, dayLabel, duration, money, startOfToday } from '../lib/format'
 import { go, openSession, openTask } from '../lib/store'
 
@@ -239,7 +239,7 @@ export function SessionTimeline({ s, viewToggle }: { s: AppState; viewToggle: Re
               const top = i * LANE - scrollY
               if (top + LANE < 0 || top > size.h) return null
               const cy = top + LANE / 2
-              const stalled = s.stalled.includes(sess.id)
+              const look = sessionLook(s, sess)
               const first = segs[0]?.start ?? sess.startedAt
               const last = Math.max(...segs.map((g) => g.end ?? now), first)
               const repo = s.repos.find((r) => r.id === sess.repoId)?.name ?? '—'
@@ -251,10 +251,10 @@ export function SessionTimeline({ s, viewToggle }: { s: AppState; viewToggle: Re
                   <g
                     className="cursor-pointer"
                     onClick={() => openSession(sess.id)}
-                    onPointerMove={(e) => show(e, sess.title, [`${SESSION_STATUS_LABEL[sess.status]} · ${money(sess.costUsd)}`, 'Click to open the session'])}
+                    onPointerMove={(e) => show(e, sess.title, [`${look.label} · ${money(sess.costUsd)}`, 'Click to open the session'])}
                   >
                     <rect x={0} y={top} width={HEADER} height={LANE} fill="transparent" />
-                    <circle cx={16} cy={cy - 7} r={4} fill={FILL[stalled ? 'warning' : SESSION_TONE[sess.status] === 'ghost' ? 'ghost' : SESSION_TONE[sess.status]] ?? FILL.ghost} />
+                    <circle cx={16} cy={cy - 7} r={4} fill={FILL[look.tone] ?? FILL.ghost} />
                     <text x={28} y={cy - 3} className="fill-base-content text-[12.5px] font-medium">
                       {sess.title.length > 30 ? `${sess.title.slice(0, 29)}…` : sess.title}
                     </text>

@@ -8,7 +8,7 @@ import type { Id, Task, TaskStatus } from '../../../shared/model'
 import { AGENT_LABEL, isActive, isTerminal, isWaiting, TASK_STATUS_LABEL } from '../../../shared/model'
 import { PrioritySelect, RepoSelect, WorkflowSelect } from '../components/Dialogs'
 import { Markdown } from '../components/Markdown'
-import { ActionButtons, Banner, Card, Chip, DetailHeader, EmptyState, KeyValues, PageHeader, Row, SearchInput, Section, Spinner, SplitView, TASK_TONE, TaskBadge, toneBg } from '../components/ui'
+import { ActionButtons, Banner, Busy, Card, Chip, DetailHeader, EmptyState, isStopping, KeyValues, PageHeader, Row, SearchInput, Section, Spinner, SplitView, TASK_TONE, TaskBadge, toneBg } from '../components/ui'
 import { ago, clock, dateTime, duration, money, spend, used } from '../lib/format'
 import { closeDetail, confirmThen, go, openDialog, openGithub, openSession, send, ui, useUi, type Actions } from '../lib/store'
 
@@ -28,13 +28,15 @@ const PRIORITY_BAR = ['bg-base-content/10', 'bg-base-content/25', 'bg-primary', 
 export function taskMenu(s: AppState, t: Task): [Actions, Actions] {
   const id = t.id
   const session = t.sessionId ? s.sessions.find((x) => x.id === t.sessionId) : undefined
+  const stopping = isStopping(s, t.sessionId)
   return [
     [
       t.status === 'draft' && { label: 'Approve', icon: Check, tone: 'primary', run: () => send({ type: 'approveTask', id }) },
       t.status === 'paused' && { label: 'Resume', icon: Play, tone: 'primary', run: () => send({ type: 'resumeTask', id }) },
       t.status === 'failed' && { label: 'Retry', icon: RotateCcw, tone: 'primary', run: () => send({ type: 'retryTask', id }) },
       session && { label: 'Open session', icon: SquareTerminal, run: () => openSession(session.id) },
-      (t.status === 'queued' || isActive(t.status)) && { label: 'Pause', icon: Pause, run: () => send({ type: 'pauseTask', id }) },
+      (t.status === 'queued' || isActive(t.status)) &&
+        (stopping ? { label: 'Stopping…', icon: Busy, disabled: true, run: () => {} } : { label: 'Pause', icon: Pause, run: () => send({ type: 'pauseTask', id }) }),
       (t.status === 'completed' || t.status === 'cancelled') && { label: 'Run again', icon: RotateCcw, run: () => send({ type: 'retryTask', id }) },
     ],
     [
@@ -207,8 +209,8 @@ function TaskList({ s, filter, search, repo, selected }: { s: AppState; filter: 
                     </div>
                     <div className="faint truncate text-xs">{meta.join(' · ')}</div>
                   </div>
-                  <QuickAction t={t} />
-                  <TaskBadge status={t.status} />
+                  {!isStopping(s, t.sessionId) && <QuickAction t={t} />}
+                  <TaskBadge status={t.status} stopping={isStopping(s, t.sessionId)} />
                 </Row>
               )
             })}
@@ -257,7 +259,7 @@ function TaskDetail({ s, t }: { s: AppState; t: Task }) {
   return (
     <div>
       <DetailHeader title={t.title} onClose={closeDetail}>
-        <TaskBadge status={t.status} />
+        <TaskBadge status={t.status} stopping={isStopping(s, t.sessionId)} />
         <span className="faint text-xs">
           #{t.id} · created {ago(t.createdAt)}
           {t.attempts > 1 && ` · attempt ${t.attempts}`}

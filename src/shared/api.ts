@@ -140,6 +140,8 @@ export interface AppState {
   disk: Disk | null
   remote: RemoteStatus
   stalled: string[]
+  /** Sessions told to stop (Stop, Pause or Cancel) whose process has not exited yet. */
+  stopping: string[]
   /** Messages waiting for a busy session, per session id, oldest first. Kept across restarts. */
   queued: Record<string, QueuedMessage[]>
   /** Messages that repeat, per session id. Kept across restarts. */
@@ -148,7 +150,8 @@ export interface AppState {
   scripts: Script[]
   /** Repositories worked on non-stop, by id. Kept across restarts. */
   nonStop: Record<Id, NonStop>
-  githubWrites: string[]
+  /** GitHub writes under way. */
+  githubWrites: { repoId: Id; kind: WriteOp['kind']; number: number }[]
 }
 
 /** Phone access, when the `remoteAccess` setting is on. */

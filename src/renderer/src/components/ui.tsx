@@ -3,7 +3,8 @@
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronLeft, Info, Search, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
-import type { Level, SegmentState, SessionStatus, TaskStatus } from '../../../shared/model'
+import type { AppState } from '../../../shared/api'
+import type { Level, SegmentState, Session, SessionStatus, TaskStatus } from '../../../shared/model'
 import { SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../../shared/model'
 import { PAGE_META } from '../lib/pages'
 import { actions, openMenu, useUi, type Action, type Actions } from '../lib/store'
@@ -72,8 +73,37 @@ export function Badge({ tone, children, className = '' }: { tone: Tone; children
   return <span className={`badge badge-soft badge-sm whitespace-nowrap ${BADGE[tone]} ${className}`}>{children}</span>
 }
 
-export const TaskBadge = ({ status }: { status: TaskStatus }) => <Badge tone={TASK_TONE[status]}>{TASK_STATUS_LABEL[status]}</Badge>
-export const SessionBadge = ({ status }: { status: SessionStatus }) => <Badge tone={SESSION_TONE[status]}>{SESSION_STATUS_LABEL[status]}</Badge>
+/** A spinner the size of a small icon, for a button whose work is under way. */
+export const Busy = (_: { size?: number }) => <span className="loading loading-spinner loading-xs" />
+
+const STOPPING = 'Stopping…'
+const StoppingBadge = () => (
+  <Badge tone="ghost" className="gap-1">
+    <span className="loading loading-spinner size-2.5" /> {STOPPING}
+  </Badge>
+)
+
+/** The session was told to stop (Stop, Pause or Cancel) and its process has not exited yet. */
+export const isStopping = (s: Pick<AppState, 'stopping'>, sessionId: string | null) => sessionId != null && s.stopping.includes(sessionId)
+
+/** `stopping`: its session is winding down (see isStopping). */
+export const TaskBadge = ({ status, stopping = false }: { status: TaskStatus; stopping?: boolean }) =>
+  stopping ? <StoppingBadge /> : <Badge tone={TASK_TONE[status]}>{TASK_STATUS_LABEL[status]}</Badge>
+
+/** How a session shows: winding down, quiet for long enough to be stalled, or its status. */
+export function sessionLook(s: Pick<AppState, 'stalled' | 'stopping'>, x: Session): { tone: Tone; label: string; pulse: boolean; stopping: boolean; stalled: boolean } {
+  if (isStopping(s, x.id)) return { tone: 'ghost', label: STOPPING, pulse: true, stopping: true, stalled: false }
+  if (s.stalled.includes(x.id)) return { tone: 'warning', label: 'Stalled?', pulse: false, stopping: false, stalled: true }
+  return { tone: SESSION_TONE[x.status], label: SESSION_STATUS_LABEL[x.status], pulse: x.status === 'working', stopping: false, stalled: false }
+}
+export const SessionDot = ({ s, x }: { s: Pick<AppState, 'stalled' | 'stopping'>; x: Session }) => {
+  const look = sessionLook(s, x)
+  return <Dot tone={look.tone} pulse={look.pulse} />
+}
+export const SessionBadge = ({ s, x }: { s: Pick<AppState, 'stalled' | 'stopping'>; x: Session }) => {
+  const look = sessionLook(s, x)
+  return look.stopping ? <StoppingBadge /> : <Badge tone={look.tone}>{look.label}</Badge>
+}
 
 /** Status dot; `pulse` adds a soft ping for live work. */
 export function Dot({ tone, pulse = false }: { tone: Tone; pulse?: boolean }) {
