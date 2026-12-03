@@ -111,6 +111,20 @@ export async function tailnet(port: number, serve: boolean): Promise<Tailnet> {
   return { url: null, served: false, enableUrl: null }
 }
 
+/**
+ * Hands `use` what `lookup` finds, and while that has no address, looks again every `everyMs`:
+ * Fleet Pilot can start before Tailscale is up (at sign-in), and without the address phones get no
+ * notifications, as push services refuse the `https://localhost` stand-in. `wanted` turns false
+ * once phone access is off or started again. Resolves with the first answer.
+ */
+export async function followTailnet(lookup: () => Promise<Tailnet>, use: (t: Tailnet) => void, wanted: () => boolean, everyMs = 30_000): Promise<Tailnet> {
+  const t = await lookup()
+  if (!wanted()) return t
+  use(t)
+  if (!t.url) setTimeout(() => wanted() && void followTailnet(lookup, use, wanted, everyMs), everyMs).unref()
+  return t
+}
+
 const event = (name: string, json: string) => `event: ${name}\ndata: ${json}\n\n`
 
 export function createRemote(host: RemoteHost, dir: string) {

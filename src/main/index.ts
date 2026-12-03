@@ -8,7 +8,7 @@ import type { AppState, ChangeScope, Command, TerminalPlace } from '../shared/ap
 import type { NewAttachment } from '../shared/attachments'
 import { Engine, REMOTE_OFF } from './engine/engine'
 import { dataDir } from './paths'
-import { createRemote, tailnet } from './remote'
+import { createRemote, followTailnet, tailnet } from './remote'
 
 // Window chrome colours (base-300 in the daisyUI themes), shown before the renderer paints.
 const DARK_BG = '#0c0d0f'
@@ -20,6 +20,8 @@ let win: BrowserWindow | null = null
 let engine: Engine | null = null
 let remote: ReturnType<typeof createRemote> | null = null
 let remoteOn = false
+/** Counts phone access starts and stops, so a Tailscale lookup still under way can tell it is stale. */
+let remoteRun = 0
 const REMOTE_PORT = Number(process.env.FLEET_PILOT_PORT) || 4747
 
 /**
@@ -34,14 +36,16 @@ function toWindow(channel: string, payload: unknown) {
 async function syncRemote(on: boolean) {
   if (on === remoteOn || !engine || !remote) return
   remoteOn = on
+  const run = ++remoteRun
   if (!on) {
     await remote.close()
     return engine.setRemote(REMOTE_OFF)
   }
   try {
     await remote.listen(REMOTE_PORT)
+    const e = engine
     // A test instance on its own port must not take over the tailnet address from the real app.
-    engine.setRemote({ port: REMOTE_PORT, ...(await tailnet(REMOTE_PORT, !process.env.FLEET_PILOT_PORT)), error: null })
+    await followTailnet(() => tailnet(REMOTE_PORT, !process.env.FLEET_PILOT_PORT), (t) => e.setRemote({ port: REMOTE_PORT, ...t, error: null }), () => run === remoteRun)
   } catch (e) {
     const busy = (e as NodeJS.ErrnoException).code === 'EADDRINUSE'
     engine.setRemote({ ...REMOTE_OFF, error: busy ? `Port ${REMOTE_PORT} is used by another program. Close it, then turn phone access off and on.` : (e as Error).message })

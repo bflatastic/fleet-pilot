@@ -7,6 +7,9 @@
 - **Message all** on the non-stop banner sends one message to every running session that
   non-stop work started (manual tasks and other sessions are left out). A busy one gets it when it
   finishes what it is doing.
+- Phone notifications no longer stop when Fleet Pilot starts before Tailscale is up (at sign-in):
+  it looks for its tailnet address again every 30 seconds until it has it. Without it, Apple
+  refused every notification.
 
 ### v0.8: macOS, Linux and servers; branches named for the work
 

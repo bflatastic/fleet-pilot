@@ -2,12 +2,43 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { allowed, createRemote, type RemoteHost } from '../src/main/remote'
+import { allowed, createRemote, followTailnet, type RemoteHost, type Tailnet } from '../src/main/remote'
 import { Terminals } from '../src/main/engine/terminal'
 import type { AppState, Command, TerminalEvent, TerminalInfo } from '../src/shared/api'
 import type { Settings, TranscriptEntry } from '../src/shared/model'
+
+describe('phone access: the tailnet address', () => {
+  afterEach(() => vi.useRealTimers())
+  const none: Tailnet = { url: null, served: false, enableUrl: null }
+  const found: Tailnet = { url: 'https://pc.tail1234.ts.net', served: true, enableUrl: null }
+
+  it('looks again until Tailscale is up, then stops', async () => {
+    vi.useFakeTimers()
+    const answers = [none, none, found]
+    const lookup = vi.fn(async () => answers.shift()!)
+    const used: Tailnet[] = []
+    expect(await followTailnet(lookup, (t) => used.push(t), () => true, 1000)).toBe(none)
+    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(lookup).toHaveBeenCalledTimes(3)
+    expect(used.map((t) => t.url)).toEqual([null, null, found.url])
+  })
+
+  it('stops looking once phone access is off or started again', async () => {
+    vi.useFakeTimers()
+    let wanted = true
+    const lookup = vi.fn(async () => none)
+    const used: Tailnet[] = []
+    await followTailnet(lookup, (t) => used.push(t), () => wanted, 1000)
+    wanted = false
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(lookup).toHaveBeenCalledTimes(1)
+    expect(used).toHaveLength(1)
+  })
+})
 
 describe('phone access: who may connect', () => {
   const local = { host: 'localhost:4747' }

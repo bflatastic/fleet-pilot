@@ -11,7 +11,7 @@ import path from 'node:path'
 
 import { Engine } from './engine/engine'
 import { dataDir } from './paths'
-import { createRemote, tailnet } from './remote'
+import { createRemote, followTailnet, tailnet } from './remote'
 import { keyFile } from './secret'
 
 const PORT = Number(process.env.FLEET_PILOT_PORT) || 4747
@@ -38,8 +38,7 @@ try {
   engine.stop()
   process.exit(1)
 }
-const link = await tailnet(PORT, !flag('no-tailscale'))
-engine.setRemote({ port: PORT, ...link, error: null })
+const link = await followTailnet(() => tailnet(PORT, !flag('no-tailscale')), (t) => engine.setRemote({ port: PORT, ...t, error: null }), () => true)
 engine.start()
 console.log(`Fleet Pilot is running. Data: ${dir}`)
 console.log(`  On this machine: http://localhost:${PORT}`)
