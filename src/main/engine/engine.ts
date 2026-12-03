@@ -149,6 +149,12 @@ const cloneRoot = (s: Settings) => s.cloneRoot.trim() || path.join(os.homedir(),
  * reads the change (it refused a commit that touched a CI lock file).
  */
 const WORK_ALLOW = ['git add', 'git commit', 'gh pr create', 'gh pr comment', 'gh pr review', 'gh pr edit', 'gh pr ready', 'gh issue comment']
+/**
+ * Looking up a GitHub account (`gh api users/octocat --jq …`, `gh api user`), as reviews do to see
+ * who opened a pull request. `gh api` reads unless told otherwise; these ask when it would write.
+ */
+const USER_READ = ['gh api user', 'gh api user --jq *', 'gh api users/*']
+const USER_WRITE = ['-X', '--method', '-f', '-F', '--field', '--raw-field', '--input'].map((f) => `gh api user* ${f}*`)
 /** In a task's worktree, "push the current branch" pushes the task branch. The `*` forms take a trailing `2>&1`. */
 const PUSH_HEAD = ['git push', 'git push *>&1', ...['', '-u ', '--set-upstream '].flatMap((f) => [`git push ${f}origin HEAD`, `git push ${f}origin HEAD *`])]
 
@@ -210,13 +216,13 @@ export function guardRules({ merge, auto = false, extra = [], branch = null }: G
     ask: {
       prefix: [...GUARD_ASK_PUSH, ...(auto ? [] : GUARD_ASK_LOCAL), ...(merge === 'ask' ? ['gh pr merge'] : [])],
       // A merge that skips checks or review is never routine, whoever allowed merging.
-      pattern: [...PUSH_ASK, ...push.ask, 'gh pr merge * --admin*'],
+      pattern: [...PUSH_ASK, ...push.ask, 'gh pr merge * --admin*', ...USER_WRITE],
     },
     allow: {
       // Merging and closing get explicit rules, or auto mode's classifier blocks merging into a shared
       // repository, and closing a pull request that another one carried.
       prefix: [...READ_ALLOW, ...WORK_ALLOW, ...extra.filter(isRulePrefix), ...(merge === 'allow' ? ['gh pr merge', 'gh pr close'] : [])],
-      pattern: [...push.allow, ...(isTaskBranch(branch) ? PUSH_HEAD : [])],
+      pattern: [...push.allow, ...USER_READ, ...(isTaskBranch(branch) ? PUSH_HEAD : [])],
     },
   }
 }

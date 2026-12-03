@@ -5,6 +5,7 @@ import { CircleCheck, CircleX, Copy, FolderOpen, RefreshCw, X } from 'lucide-rea
 import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 
 import type { AppState, EnvCheck, RemoteStatus } from '../../../shared/api'
+import { isRulePrefix } from '../../../shared/commands'
 import type { MergePolicy, Settings } from '../../../shared/model'
 import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_EFFORTS, AGENT_LABEL, agentChoices, CLAUDE_MODELS, DEFAULT_ACCOUNT, isLimited, MERGE_POLICY_LABEL } from '../../../shared/model'
 import { usageSummary } from '../components/Usage'
@@ -50,6 +51,31 @@ function Field<T extends string | number>({
       onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
       {...rest}
     />
+  )
+}
+
+/** Adds an always-allowed command; the same rule as "Always allow" in the Inbox decides what may be added. */
+function AddAllowed({ known }: { known: string[] }) {
+  const [text, setText] = useState('')
+  const rule = text.trim().replace(/\s+/g, ' ')
+  const ok = isRulePrefix(rule) && !known.includes(rule)
+  const add = () => {
+    if (!ok) return
+    save({ extraAllow: [...known, rule] })
+    setText('')
+  }
+  return (
+    <div className="w-72">
+      <div className="join w-full">
+        <input className="input input-sm join-item min-w-0 flex-1 font-mono" placeholder="cargo publish" aria-label="Command to always allow" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+        <button className="btn btn-sm join-item" disabled={!ok} onClick={add}>Add</button>
+      </div>
+      {rule && !ok && (
+        <p className="faint mt-1 text-xs">
+          {known.includes(rule) ? 'Already allowed.' : 'A program and one or two words, without arguments. A whole program, gh api, and programs that run other code (npm, node, bash…) can’t be allowed.'}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -334,21 +360,24 @@ export function SettingsPage({ s }: { s: AppState }) {
             <SettingRow title="Free disk space by itself" description="When the worktree disk has less than this free, Fleet Pilot deletes build output (target, node_modules and the like) from the worktrees of tasks no agent is working in. Your files, uncommitted work and .env files stay. Off: it only warns, and you free space from Repositories.">
               {range('freeSpaceBelowGb', 'Free disk space by itself', 0, 200, 5, (n) => (n ? `Below ${n} GB` : 'Off'))}
             </SettingRow>
-            <SettingRow title="Always-allowed commands" description="Commands you chose to always allow from a blocked action in the Inbox. Agents run them without Claude Code's safety check; pushes to main stay blocked.">
-              {v.extraAllow.length ? (
-                <div className="flex max-w-72 flex-wrap justify-end gap-1.5">
-                  {v.extraAllow.map((r) => (
-                    <span key={r} className="badge badge-sm gap-1 border-0 bg-base-content/8 font-mono">
-                      {r}
-                      <button className="-mr-1 grid size-4 place-items-center rounded-full hover:bg-base-content/15" title={`Stop always allowing ${r}`} aria-label={`Stop always allowing ${r}`} onClick={() => save({ extraAllow: v.extraAllow.filter((x) => x !== r) })}>
-                        <X size={11} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <span className="faint text-xs">None yet</span>
-              )}
+            <SettingRow title="Always-allowed commands" description="Commands agents run without asking and without Claude Code's safety check: a program and one or two words, like cargo publish. Add them here or from a blocked action in the Inbox. Pushes to main stay blocked.">
+              <div className="flex max-w-72 flex-col items-end gap-2">
+                <AddAllowed known={v.extraAllow} />
+                {v.extraAllow.length ? (
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    {v.extraAllow.map((r) => (
+                      <span key={r} className="badge badge-sm gap-1 border-0 bg-base-content/8 font-mono">
+                        {r}
+                        <button className="-mr-1 grid size-4 place-items-center rounded-full hover:bg-base-content/15" title={`Stop always allowing ${r}`} aria-label={`Stop always allowing ${r}`} onClick={() => save({ extraAllow: v.extraAllow.filter((x) => x !== r) })}>
+                          <X size={11} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="faint text-xs">None yet</span>
+                )}
+              </div>
             </SettingRow>
             <SettingRow title="Clone folder" description={`Where repositories you add from GitHub are cloned. Empty uses ${s.cloneRoot}.`}>
             <Field className="input input-sm w-72" aria-label="Clone folder" placeholder="default" value={v.cloneRoot} parse={trim} onSave={(cloneRoot) => save({ cloneRoot })} />

@@ -10,6 +10,10 @@
 - Phone notifications no longer stop when Fleet Pilot starts before Tailscale is up (at sign-in):
   it looks for its tailnet address again every 30 seconds until it has it. Without it, Apple
   refused every notification.
+- Always-allowed commands can be added in Settings, not only from a blocked action in the Inbox,
+  under the same rule: a program and one or two words, never `gh api` or a program that runs code.
+- Agents look up GitHub accounts (`gh api users/<name>`, `gh api user`) without asking, as reviews
+  do to see who opened a pull request. The same call made to write (`-X`, `-f`, `--input`…) asks.
 
 ### v0.8: macOS, Linux and servers; branches named for the work
 
