@@ -9,6 +9,10 @@
   GitHub show their own "…ing" while they run, as Merge did.
 - Non-stop work no longer counts paused tasks against the agent slots: they hold no agent, so
   four stopped tasks left only six of ten agents working.
+- Non-stop work tries a failed issue or pull request once more after the 30-minute cooldown, even
+  if nothing changed on GitHub: most failures were the machine's (a full disk, a restart), and
+  they left 46 items untouched while only three agents worked. Task branches no longer track the
+  base branch, so tasks starting together don't race on `.git/config`.
 
 ### v0.8.1: message all non-stop sessions; phone notifications; allowed commands
 

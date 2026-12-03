@@ -78,15 +78,21 @@ export interface Candidate {
 /**
  * What non-stop work takes on next in one repository, at most `count`. It skips what a task is on,
  * and what a task already finished unless it changed on GitHub since (and the cooldown passed), so
- * a pull request waiting for a person is not worked on again and again. Newest and oldest take
+ * a pull request waiting for a person is not worked on again and again. A failed task gets one
+ * more try after the cooldown; a second failure waits for a change too. Newest and oldest take
  * turns, pull requests and issues too: new ones are picked up soon, and the backlog still clears.
  */
 export function nextUp(items: Candidate[], tasks: Task[], repoId: Id, nowMs: number, count: number): Candidate[] {
   const due = items.filter((x) => {
     const mine = tasks.filter((t) => t.repoId === repoId && t.source === (x.isPr ? 'pr' : 'issue') && t.sourceNumber === x.number)
     if (mine.some((t) => !isTerminal(t.status))) return false
-    const last = Math.max(0, ...mine.map((t) => t.finishedAt ?? t.updatedAt))
-    return !mine.length || (nowMs - last > NONSTOP_COOLDOWN && Date.parse(x.updatedAt) > last)
+    const ended = (t: Task) => t.finishedAt ?? t.updatedAt
+    const last = Math.max(0, ...mine.map(ended))
+    const changed = Date.parse(x.updatedAt)
+    // A failure is often the machine's (a full disk, a restart), not the item's: one more try.
+    const failures = mine.filter((t) => t.status === 'failed' && ended(t) > changed).length
+    const retry = failures === 1 && mine.find((t) => ended(t) === last)?.status === 'failed'
+    return !mine.length || (nowMs - last > NONSTOP_COOLDOWN && (changed > last || retry))
   })
   const newest = (isPr: boolean) => due.filter((x) => x.isPr === isPr).sort((a, b) => b.number - a.number)
   const lanes = [newest(true), newest(false), newest(true).reverse(), newest(false).reverse()]

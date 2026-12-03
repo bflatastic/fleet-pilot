@@ -259,4 +259,20 @@ describe('non-stop work', () => {
     ]
     expect(nextUp(items, tasks, 1, at, 10).map((x) => x.number)).toEqual([3])
   })
+  it('tries a failed item once more after the cooldown, without a change', () => {
+    const items = [1, 2, 3, 4].map((n) => item(n, false))
+    const long = at - 2 * NONSTOP_COOLDOWN
+    const tasks = [
+      done(1, 1, 'issue', long, 'failed'),
+      // Failed only five minutes ago.
+      done(2, 2, 'issue', at - 5 * 60_000, 'failed'),
+      // The second try failed too: it waits for a change.
+      done(3, 3, 'issue', long - 1000, 'failed'),
+      done(4, 3, 'issue', long, 'failed'),
+      // Failed, then a later task finished it.
+      done(5, 4, 'issue', long - 1000, 'failed'),
+      done(6, 4, 'issue', long),
+    ]
+    expect(nextUp(items, tasks, 1, at, 10).map((x) => x.number)).toEqual([1])
+  })
 })
