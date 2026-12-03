@@ -10,7 +10,7 @@ import { decisionCount } from './Inbox'
 import { sessionMenu } from './Sessions'
 import { taskMenu } from './Tasks'
 import { limitBanner, UsageCard } from '../components/Usage'
-import { Badge, Banner, Card, Dot, EmptyState, PageHeader, Row, SESSION_TONE, Sparkline, Spinner, Stat } from '../components/ui'
+import { Badge, Banner, Card, EmptyState, PageHeader, Row, SessionDot, sessionLook, Sparkline, Spinner, Stat } from '../components/ui'
 import { ago, bytes, duration, money, spend, startOfToday } from '../lib/format'
 import { confirmFreeSpace, go, openDialog, openGithub, openSession, openTask, send } from '../lib/store'
 
@@ -125,15 +125,15 @@ export function OverviewPage({ s }: { s: AppState }) {
                   {!live.length && <p className="muted px-3 text-sm">No agents are running. Queue a task or start a session to get going.</p>}
                   {live.map((sess) => {
                     const current = [...s.segments].reverse().find((g) => g.sessionId === sess.id && g.end == null)?.label ?? ''
-                    const stalled = s.stalled.includes(sess.id)
+                    const look = sessionLook(s, sess)
                     const res = s.resources.perSession[sess.id]
                     return (
                       <Row key={sess.id} onClick={() => openSession(sess.id)} menu={() => sessionMenu(s, sess)}>
-                        <Dot tone={stalled ? 'warning' : SESSION_TONE[sess.status]} pulse={sess.status === 'working' && !stalled} />
+                        <SessionDot s={s} x={sess} />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-sm font-medium">{sess.title}</div>
                           <div className="faint truncate text-xs">
-                            {s.repos.find((x) => x.id === sess.repoId)?.name ?? 'No repository'} · {stalled ? 'No output for a while — may be stalled' : current}
+                            {s.repos.find((x) => x.id === sess.repoId)?.name ?? 'No repository'} · {look.stopping ? 'Stopping…' : look.stalled ? 'No output for a while — may be stalled' : current}
                           </div>
                         </div>
                         {sess.status === 'waiting' && <Badge tone="warning">Needs input</Badge>}

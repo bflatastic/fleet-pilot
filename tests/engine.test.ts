@@ -242,9 +242,14 @@ describe('engine', () => {
     expect(status(e.state, 'B')).toBe('queued')
     const q = e.state.questions.find((x) => x.status === 'pending')!
     e.command({ type: 'answer', questionId: q.id, answer: { kind: 'deny', message: 'not now' } })
-    await waitFor(e, 'B running', (s) => status(s, 'B') === 'running')
+    // Its session started: pausing now has a process to stop.
+    const bSession = (s: AppState) => s.sessions.find((x) => x.id === s.tasks.find((t) => t.title === 'B')?.sessionId)
+    await waitFor(e, 'B running', (s) => status(s, 'B') === 'running' && bSession(s) != null)
     e.command({ type: 'pauseTask', id: e.state.tasks.find((t) => t.title === 'B')!.id })
+    // The pages show it stopping at once, before its process has exited.
+    expect(e.state.stopping).toEqual([bSession(e.state)!.id])
     await waitFor(e, 'B paused', (s) => status(s, 'B') === 'paused')
+    expect(e.state.stopping).toEqual([])
     expect(e.state.sessions.some((s) => ['starting', 'working', 'waiting'].includes(s.status))).toBe(false)
     expect(e.state.questions.find((x) => x.id === q.id)?.answer).toBe('Denied: not now')
   })
@@ -558,6 +563,21 @@ describe('non-stop work', () => {
     e.command({ type: 'setNonStop', repoId, issues: false, prs: false })
     expect(e.state.nonStop).toEqual({})
   }, 90_000)
+
+  it('leaves the slot of a paused task to the next item', async () => {
+    const { e, repoId } = await setup({ maxConcurrent: 1, schedulerPaused: true })
+    const issue = (number: number) => ({ number, title: `Issue ${number}`, body: 'b', state: 'OPEN', url: `u/${number}`, author: null, labels: [], assignees: [], updatedAt: '2026-11-30', createdAt: '2026-11-30' })
+    e.state.github[repoId] = { issues: [1, 2, 3, 4].map(issue), prs: [], loading: false, error: null, fetchedAt: 1 }
+    // Two tasks from non-stop work, paused before they ran: room for one slot plus one ready, but they hold none.
+    for (const n of [1, 2]) e.command({ type: 'createTask', task: { ...newTask(repoId, `Issue ${n}`, 'b'), source: 'issue', sourceNumber: n, approved: true } })
+    for (const t of e.state.tasks) e.command({ type: 'pauseTask', id: t.id })
+    expect(e.state.tasks.map((t) => t.status)).toEqual(['paused', 'paused'])
+    e.command({ type: 'setNonStop', repoId, issues: 'bug-fix', prs: false })
+    e.command({ type: 'setSchedulerPaused', paused: false })
+    await waitFor(e, 'the next two issues', (s) => s.tasks.length === 4)
+    expect(e.state.tasks.map((t) => t.sourceNumber).sort()).toEqual([1, 2, 3, 4])
+    e.command({ type: 'setNonStop', repoId, issues: false, prs: false })
+  }, 60_000)
 
   it('starts a task for each open issue a finished triage names: bugs in Bug fix, features in Feature implementation', async () => {
     const { e, repoId } = await setup({ requireApproval: true })

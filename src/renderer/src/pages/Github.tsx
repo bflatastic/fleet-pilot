@@ -6,14 +6,14 @@ import { useMemo, useState } from 'react'
 
 import type { AppState } from '../../../shared/api'
 import { prKey } from '../../../shared/api'
-import type { CheckSummary, Issue, PullRequest } from '../../../shared/github'
+import type { CheckSummary, Issue, PullRequest, WriteOp } from '../../../shared/github'
 import { checkLabel, checkState, checkUrl, hasConflicts, summarizeChecks } from '../../../shared/github'
 import type { Id } from '../../../shared/model'
 import { AGENT_LABEL, WORKFLOW_FIX, WORKFLOW_TRIAGE } from '../../../shared/model'
 import { coderOf, RepoSelect } from '../components/Dialogs'
 import { PullRequestChanges } from '../components/Changes'
 import { Markdown } from '../components/Markdown'
-import { ActionButtons, Avatar, Badge, Banner, Card, DetailHeader, EmptyState, LabelChip, PageHeader, Row, SearchInput, Section, Segmented, Spinner, SplitView, TaskBadge } from '../components/ui'
+import { ActionButtons, Avatar, Badge, Banner, Busy, Card, DetailHeader, EmptyState, isStopping, LabelChip, PageHeader, Row, SearchInput, Section, Segmented, Spinner, SplitView, TaskBadge } from '../components/ui'
 import { ago, agoIso } from '../lib/format'
 import { nonStopBanner } from './Overview'
 import { closeDetail, go, openDialog, openGithub, openTask, send, toast, ui, useUi, type Action, type Actions } from '../lib/store'
@@ -42,8 +42,16 @@ const workflow = (s: AppState, key: string) => (s.workflows.some((w) => w.key ==
 const agentFor = (s: AppState, key: string) => AGENT_LABEL[coderOf(s, workflow(s, key)) ?? s.settings.agent]
 const agentTasks = (s: AppState, repo: Id, n: number) => s.tasks.filter((t) => t.repoId === repo && t.sourceNumber === n).sort((a, b) => b.createdAt - a.createdAt)
 
-const Busy = () => <span className="loading loading-spinner loading-xs" />
 const onGithub = (url: string): Action => ({ label: 'Open on GitHub', icon: ExternalLink, tone: 'ghost', run: () => window.api.openExternal(url) })
+
+/**
+ * A GitHub write as an action: it asks first (`open`), and while it runs it shows `doing` with a
+ * spinner and can't be started again.
+ */
+function write(s: AppState, rid: Id, n: number, kind: WriteOp['kind'], label: string, doing: string, icon: Action['icon'], open: () => void, more: Partial<Action> = {}): Action {
+  const busy = s.githubWrites.some((w) => w.repoId === rid && w.number === n && w.kind === kind)
+  return { ...more, label: busy ? doing : label, icon: busy ? Busy : icon, disabled: busy || more.disabled, run: open }
+}
 
 /**
  * What can be done to a pull request, in two groups: work for an agent, then what is written to
@@ -51,8 +59,7 @@ const onGithub = (url: string): Action => ({ label: 'Open on GitHub', icon: Exte
  */
 function prActions(s: AppState, rid: Id, pr: PullRequest): [Actions, Actions] {
   const n = pr.number
-  const merging = s.githubWrites.some((w) => w.endsWith(`PR #${n}`) && w.includes('merge'))
-  const canMerge = !pr.isDraft && !hasConflicts(pr) && !merging
+  const canMerge = !pr.isDraft && !hasConflicts(pr)
   return [
     [
       {
@@ -76,10 +83,10 @@ function prActions(s: AppState, rid: Id, pr: PullRequest): [Actions, Actions] {
       onGithub(pr.url),
     ],
     [
-      { label: merging ? 'Merging…' : 'Merge…', hint: canMerge ? undefined : 'Drafts and conflicting PRs cannot be merged here', icon: merging ? Busy : GitMerge, tone: 'caution', disabled: !canMerge, run: () => openDialog({ kind: 'merge', repoId: rid, number: n, title: pr.title }) },
-      { label: 'Approve…', icon: ThumbsUp, run: () => openDialog({ kind: 'approve', repoId: rid, number: n }) },
-      { label: 'Comment…', icon: MessageSquare, run: () => openDialog({ kind: 'comment', repoId: rid, number: n, isPr: true }) },
-      { label: 'Close…', icon: X, tone: 'ghost', run: () => openDialog({ kind: 'close', repoId: rid, number: n, isPr: true }) },
+      write(s, rid, n, 'merge', 'Merge…', 'Merging…', GitMerge, () => openDialog({ kind: 'merge', repoId: rid, number: n, title: pr.title }), { tone: 'caution', disabled: !canMerge, hint: canMerge ? undefined : 'Drafts and conflicting PRs cannot be merged here' }),
+      write(s, rid, n, 'approve', 'Approve…', 'Approving…', ThumbsUp, () => openDialog({ kind: 'approve', repoId: rid, number: n })),
+      write(s, rid, n, 'comment', 'Comment…', 'Commenting…', MessageSquare, () => openDialog({ kind: 'comment', repoId: rid, number: n, isPr: true })),
+      write(s, rid, n, 'closePr', 'Close…', 'Closing…', X, () => openDialog({ kind: 'close', repoId: rid, number: n, isPr: true }), { tone: 'ghost' }),
     ],
   ]
 }
@@ -111,8 +118,8 @@ function issueActions(s: AppState, rid: Id, issue: Issue): [Actions, Actions] {
     ],
     [
       onGithub(issue.url),
-      { label: 'Comment…', icon: MessageSquare, run: () => openDialog({ kind: 'comment', repoId: rid, number: n, isPr: false }) },
-      { label: 'Close…', icon: X, tone: 'ghost', run: () => openDialog({ kind: 'close', repoId: rid, number: n, isPr: false }) },
+      write(s, rid, n, 'comment', 'Comment…', 'Commenting…', MessageSquare, () => openDialog({ kind: 'comment', repoId: rid, number: n, isPr: false })),
+      write(s, rid, n, 'closeIssue', 'Close…', 'Closing…', X, () => openDialog({ kind: 'close', repoId: rid, number: n, isPr: false }), { tone: 'ghost' }),
     ],
   ]
 }
@@ -290,7 +297,7 @@ function ItemRow({ s, rid, item, isPr, selected }: { s: AppState; rid: Id; item:
         {pr && <ReviewBadge decision={pr.reviewDecision} />}
         {pr && hasConflicts(pr) && <Badge tone="error">Conflicts</Badge>}
         {!pr && (item as Issue).assignees.slice(0, 3).map((a) => <Avatar key={a.login} name={a.login} />)}
-        {task && <TaskBadge status={task.status} />}
+        {task && <TaskBadge status={task.status} stopping={isStopping(s, task.sessionId)} />}
       </div>
     </Row>
   )
@@ -305,7 +312,7 @@ function AgentWork({ s, rid, n, title }: { s: AppState; rid: Id; n: number; titl
         {tasks.map((t) => (
           <Card key={t.id}>
             <div className="flex items-center gap-2 text-sm">
-              <TaskBadge status={t.status} />
+              <TaskBadge status={t.status} stopping={isStopping(s, t.sessionId)} />
               <button className="link link-hover" onClick={() => openTask(t.id)}>
                 Task #{t.id} · {t.workflow ? (s.workflows.find((w) => w.key === t.workflow)?.name ?? t.workflow) : 'no workflow'}
               </button>

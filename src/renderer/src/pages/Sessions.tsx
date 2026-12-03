@@ -6,14 +6,14 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type Reac
 import type { AppState, QueuedMessage, RepeatedMessage } from '../../../shared/api'
 import { splitImages, withoutImages } from '../../../shared/attachments'
 import type { Session, TranscriptEntry } from '../../../shared/model'
-import { AGENT_LABEL, agentChoices, isLive, SESSION_STATUS_LABEL } from '../../../shared/model'
+import { AGENT_LABEL, agentChoices, isLive } from '../../../shared/model'
 import { MAX_PANES, sessionPanes } from '../../../shared/panes'
 import { QuestionCard } from './Inbox'
 import { AttachButton, AttachedImage, PickedAttachments, useAttachments } from '../components/Attachments'
 import { SessionChanges } from '../components/Changes'
 import { ActionItems } from '../components/ContextMenu'
 import { Markdown } from '../components/Markdown'
-import { ActionButtons, Badge, Banner, Chip, Code as CodeBlock, Dot, EmptyState, Kbd, PageHeader, Row, SearchInput, Section, SESSION_TONE, SessionBadge, Spinner, SplitView, Segmented } from '../components/ui'
+import { ActionButtons, Badge, Banner, Busy, Chip, Code as CodeBlock, EmptyState, isStopping, Kbd, PageHeader, Row, SearchInput, Section, SessionBadge, SessionDot, sessionLook, Spinner, SplitView, Segmented } from '../components/ui'
 import { bytes, clockSecs, duration, money, shortModel, spend, startOfToday, tokens, used } from '../lib/format'
 import { closeDetail, closePane, confirmThen, openBeside, openDialog, openMenu, openRule, openSession, openTask, send, showSession, toast, ui, useUi, type Action, type Actions, type SessionsView } from '../lib/store'
 import { REMOTE, useMedia } from '../lib/web-api'
@@ -29,7 +29,8 @@ const COPY_ID: Record<Session['agent'], string> = {
 /** What can be done to a session: the buttons of its header and the lines of its right-click menu. */
 function sessionActions(s: AppState, x: Session): { tools: Actions; handOver: Action[]; state: Actions; stop: Action | false; remove: Action | false } {
   const live = isLive(x.status)
-  const stop: Action | false = live && { label: 'Stop', hint: 'Interrupt and stop; send a message later to resume', icon: Square, tone: 'caution', run: () => send({ type: 'stopSession', id: x.id }) }
+  const stop: Action | false =
+    live && (isStopping(s, x.id) ? { label: 'Stopping…', icon: Busy, tone: 'caution', disabled: true, run: () => {} } : { label: 'Stop', hint: 'Interrupt and stop; send a message later to resume', icon: Square, tone: 'caution', run: () => send({ type: 'stopSession', id: x.id }) })
   return {
     tools: [
       // Not from a phone: the folder would open on the computer.
@@ -158,7 +159,6 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
           ) : (
             <div>
               {list.map((x) => {
-                const stalled = s.stalled.includes(x.id)
                 const open = grid ? panes.includes(x) : selected === x.id
                 return (
                   <Row
@@ -174,7 +174,7 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
                       openBeside(x.id)
                     }}
                   >
-                    <Dot tone={stalled ? 'warning' : SESSION_TONE[x.status]} pulse={x.status === 'working' && !stalled} />
+                    <SessionDot s={s} x={x} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 text-sm font-medium">
                         {x.pinned && <Pin size={12} className="shrink-0 text-primary" aria-label="Pinned" />}
@@ -198,7 +198,7 @@ function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) 
                       </button>
                     )}
                     {/* Beside the grid the list is a narrow rail: the dot carries the status. */}
-                    {!grid && (stalled ? <Badge tone="warning">Stalled?</Badge> : <SessionBadge status={x.status} />)}
+                    {!grid && <SessionBadge s={s} x={x} />}
                   </Row>
                 )
               })}
@@ -275,7 +275,6 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
   const full = useUi((u) => u.sessionsFull)
   const res = s.resources.perSession[x.id]
   const a = sessionActions(s, x)
-  const stalled = s.stalled.includes(x.id)
 
   return (
     // `data-chat`: on a phone the app's own bars step aside for an open session (styles.css), so the
@@ -289,17 +288,17 @@ function SessionDetail({ s, x }: { s: AppState; x: Session }) {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="flex md:hidden">
-              <Dot tone={stalled ? 'warning' : SESSION_TONE[x.status]} pulse={x.status === 'working' && !stalled} />
+              <SessionDot s={s} x={x} />
             </span>
             <h2 className="truncate text-[15px] leading-6 font-semibold md:text-[17px]" title={x.title}>
               {x.title}
             </h2>
             <span className="flex shrink-0 max-md:hidden">
-              <SessionBadge status={x.status} />
+              <SessionBadge s={s} x={x} />
             </span>
           </div>
           <p className="faint truncate text-xs tabular-nums">
-            <span className="md:hidden">{SESSION_STATUS_LABEL[x.status]} · </span>
+            <span className="md:hidden">{sessionLook(s, x).label} · </span>
             {[
               shortModel(x.model),
               duration((x.endedAt ?? Date.now()) - x.startedAt),
@@ -397,7 +396,7 @@ function Conversation({ s, x, toolsOnly = false, dense = false }: { s: AppState;
           ))}
         </div>
       )}
-      <Transcript entries={entries} who={AGENT_LABEL[x.agent]} repo={s.repos.find((r) => r.id === x.repoId)?.github ?? null} toolsOnly={toolsOnly} dense={dense} working={x.status === 'working'} waitingOn={[...s.segments].reverse().find((g) => g.sessionId === x.id && g.end == null)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
+      <Transcript entries={entries} who={AGENT_LABEL[x.agent]} repo={s.repos.find((r) => r.id === x.repoId)?.github ?? null} toolsOnly={toolsOnly} dense={dense} working={x.status === 'working' && !isStopping(s, x.id)} waitingOn={[...s.segments].reverse().find((g) => g.sessionId === x.id && g.end == null)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
       <Composer x={x} queued={s.queued[x.id] ?? []} repeated={s.repeated[x.id] ?? NONE} dense={dense} entries={entries} />
     </>
   )
@@ -405,19 +404,25 @@ function Conversation({ s, x, toolsOnly = false, dense = false }: { s: AppState;
 
 /** One session in the side-by-side grid: a one-line header, the conversation and a small message box. */
 function SessionPane({ s, x, active, className }: { s: AppState; x: Session; active: boolean; className: string }) {
-  const stalled = s.stalled.includes(x.id)
+  const stopping = isStopping(s, x.id)
   return (
     // A click anywhere in a pane gives it the focus: list clicks then replace this pane.
     <section className={`surface flex min-h-0 min-w-0 flex-col p-3 animate-in ${active ? 'outline-1 -outline-offset-1 outline-primary/60' : ''} ${className}`} onPointerDownCapture={() => active || showSession(x.id)}>
       <div className="mb-2 flex items-center gap-1.5" onContextMenu={(e) => openMenu(e, sessionMenu(s, x))}>
-        <Dot tone={stalled ? 'warning' : SESSION_TONE[x.status]} pulse={x.status === 'working' && !stalled} />
+        <SessionDot s={s} x={x} />
         <h2 className="ml-1 min-w-0 flex-1 truncate text-sm font-semibold" title={`${x.title} · ${shortModel(x.model)} · ${x.turns} turns · ${used(x)}`}>
           {x.title}
         </h2>
         {x.taskId != null && <button className="btn btn-ghost btn-xs" onClick={() => openTask(x.taskId!)}>#{x.taskId}</button>}
         {isLive(x.status) && (
-          <button className="btn btn-ghost btn-xs btn-square text-error" title="Interrupt and stop; send a message later to resume" aria-label={`Stop ${x.title}`} onClick={() => send({ type: 'stopSession', id: x.id })}>
-            <Square size={12} />
+          <button
+            className="btn btn-ghost btn-xs btn-square text-error"
+            title={stopping ? 'Stopping…' : 'Interrupt and stop; send a message later to resume'}
+            aria-label={stopping ? `Stopping ${x.title}` : `Stop ${x.title}`}
+            disabled={stopping}
+            onClick={() => send({ type: 'stopSession', id: x.id })}
+          >
+            {stopping ? <Busy /> : <Square size={12} />}
           </button>
         )}
         <button className="btn btn-ghost btn-xs btn-square" title="Show this session alone, with tool activity and instructions" aria-label={`Show ${x.title} alone`} onClick={() => openSession(x.id)}>

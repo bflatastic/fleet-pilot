@@ -404,6 +404,7 @@ export class Engine {
       disk: null,
       remote: REMOTE_OFF,
       stalled: [],
+      stopping: [],
       queued: this.store.queued(),
       repeated: this.store.repeated(),
       scripts: this.store.scripts(),
@@ -1828,6 +1829,7 @@ export class Engine {
       x.pid = null
     })
     this.state.stalled = this.state.stalled.filter((x) => x !== sid)
+    this.state.stopping = this.state.stopping.filter((x) => x !== sid)
     delete this.state.resources.perSession[sid]
     if (!s) return
     const refs = this.sessionRefs(sid)
@@ -1975,6 +1977,11 @@ export class Engine {
     live.stop = reason
     live.proc.interrupt()
     live.proc.closeStdin()
+    // The process can take seconds to exit: the pages show it stopping until then.
+    if (!this.state.stopping.includes(sid)) {
+      this.state.stopping = [...this.state.stopping, sid]
+      this.changed()
+    }
     const gen = live.generation
     setTimeout(() => {
       const l = this.live.get(sid)
@@ -2452,7 +2459,8 @@ export class Engine {
     const s = this.state
     const repos = Object.keys(s.nonStop).map(Number).filter((id) => this.repo(id) && s.github[id]?.fetchedAt != null)
     if (s.settings.schedulerPaused || !repos.length) return
-    const busy = s.tasks.filter((t) => t.repoId != null && s.nonStop[t.repoId] && t.source !== 'manual' && !isTerminal(t.status)).length + this.importing.size
+    // A paused task holds no agent, so it leaves its slot to the next item.
+    const busy = s.tasks.filter((t) => t.repoId != null && s.nonStop[t.repoId] && t.source !== 'manual' && !isTerminal(t.status) && t.status !== 'paused').length + this.importing.size
     let room = Math.max(1, s.settings.maxConcurrent) + 1 - busy
     if (room <= 0) return
     const picks = repos.map((id) => {
@@ -2588,8 +2596,9 @@ export class Engine {
     const repo = this.repo(repoId)
     if (!repo?.github) return
     const what = describeWriteOp(op)
-    if (this.state.githubWrites.includes(what)) return
-    this.state.githubWrites.push(what)
+    const same = (w: AppState['githubWrites'][number]) => w.repoId === repoId && w.kind === op.kind && w.number === op.number
+    if (this.state.githubWrites.some(same)) return
+    this.state.githubWrites = [...this.state.githubWrites, { repoId, kind: op.kind, number: op.number }]
     this.changed()
     let out: string
     let ok = true
@@ -2599,7 +2608,7 @@ export class Engine {
       ok = false
       out = (e as Error).message
     }
-    this.state.githubWrites = this.state.githubWrites.filter((w) => w !== what)
+    this.state.githubWrites = this.state.githubWrites.filter((w) => !same(w))
     // Bodies can be long; the audit keeps the command shape, not the full text.
     const command = `gh ${writeOpArgs(op, repo.github).map((a) => truncate(a, 60)).join(' ')}`
     this.pushAudit({ at: now(), repoId, actor: 'app', command, cwd: repo.path, exitCode: ok ? 0 : 1, output: truncate(out, 2000) })
