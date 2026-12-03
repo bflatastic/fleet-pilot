@@ -124,7 +124,8 @@ export async function createWorktree(repo: string, wtPath: string, branch: strin
   if (fs.existsSync(wtPath)) throw new Error(`worktree path ${wtPath} already exists`)
   fs.mkdirSync(path.dirname(wtPath), { recursive: true })
   const exists = (await run(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])).code === 0
-  await mutate(repo, exists ? ['worktree', 'add', wtPath, branch] : ['worktree', 'add', '-b', branch, wtPath, base], log)
+  // --no-track: a task branch must not push to the base, and tasks starting together would race on .git/config.
+  await mutate(repo, exists ? ['worktree', 'add', wtPath, branch] : ['worktree', 'add', '--no-track', '-b', branch, wtPath, base], log)
 }
 
 /** A new repository at `dir` with one commit holding `readme`, so task worktrees have something to branch from. */
