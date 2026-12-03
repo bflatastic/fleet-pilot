@@ -2,7 +2,7 @@
 
 ## Done
 
-### Next
+### v0.8.1: message all non-stop sessions; phone notifications; allowed commands
 
 - **Message all** on the non-stop banner sends one message to every running session that
   non-stop work started (manual tasks and other sessions are left out). A busy one gets it when it
