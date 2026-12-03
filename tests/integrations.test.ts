@@ -255,6 +255,12 @@ describe('codex protocol', () => {
     expect(verdict('gh pr merge 7 --squash')).toBe('allow')
     expect(verdict('gh pr merge 7 --squash', 'ask')).toBe('ask')
     expect(verdict('gh pr merge 7 --squash', 'deny')).toBe('deny')
+    // Looking up an account reads; the same call made to write asks.
+    expect(verdict("gh api users/octocat --jq '{login,created_at,followers}'")).toBe('allow')
+    expect(verdict('gh api users/octocat; gh pr list --repo o/r --author octocat')).toBe('allow')
+    expect(verdict('gh api user --jq .login')).toBe('allow')
+    for (const write of ['gh api users/octocat -X DELETE', 'gh api users/o/../../repos/o/r --method=DELETE', 'gh api users/o/../../repos/o/r/issues -f title=x', 'gh api user -XPATCH', 'gh api user --jq x --input body.json', 'gh api user/following/octocat', 'gh api repos/o/r'])
+      expect([write, verdict(write)]).toEqual([write, 'ask'])
   })
 })
 
