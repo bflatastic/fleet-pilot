@@ -1,8 +1,8 @@
 // GitHub via the `gh` CLI, reusing the developer's `gh auth`. Writes only run after the UI
 // confirmed them.
 
-import type { Check, Issue, PrDetail, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
-import { writeOpArgs } from '../../shared/github'
+import type { Check, GqlNotes, Issue, PrDetail, PrNote, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
+import { toPrNotes, writeOpArgs } from '../../shared/github'
 import { exec } from './git'
 
 const ENV = { GH_PROMPT_DISABLED: '1', NO_COLOR: '1' }
@@ -90,7 +90,29 @@ export async function listMerged(repo: string, sinceMs: number): Promise<{ numbe
   return (JSON.parse(out) as { number: number; title: string; mergedAt: string }[]).filter((p) => Date.parse(p.mergedAt) >= sinceMs)
 }
 
-export const prDetail =async (repo: string, n: number): Promise<PrDetail> =>
+const notesQuery = (numbers: number[]) => `query($owner: String!, $name: String!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) { ${numbers.map((n) => `p${n}: pullRequest(number: ${n}) { ...F }`).join(' ')} }
+}
+fragment F on PullRequest { number
+  comments(last: 20) { nodes { author { login __typename } body url createdAt } }
+  reviews(last: 20) { nodes { author { login } state body url submittedAt comments(first: 1) { nodes { path body } } } }
+}`
+
+/**
+ * The recent comments and reviews on the given pull requests, for PR Watch: one request.
+ * shortcut: no batching like `listChecks`; fine for the few PRs whose `updatedAt` moved, batch if one repo watches dozens.
+ */
+export async function prNotes(repo: string, numbers: number[]): Promise<Map<number, PrNote[]>> {
+  const [owner, name] = repo.split('/')
+  const out = JSON.parse(await gh(['api', 'graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=${notesQuery(numbers)}`])) as {
+    data: { viewer: { login: string }; repository: Record<string, (GqlNotes & { number: number }) | null> }
+  }
+  const me = out.data.viewer.login
+  return new Map(Object.values(out.data.repository).flatMap((p) => (p ? [[p.number, toPrNotes(p, me)] as const] : [])))
+}
+
+export const prDetail = async (repo: string, n: number): Promise<PrDetail> =>
   JSON.parse(await gh(['pr', 'view', String(n), '--repo', repo, '--json', 'body,mergeable,additions,deletions,changedFiles,files,reviews,closingIssuesReferences,mergeStateStatus,statusCheckRollup']))
 
 /** What a pull request changes, as GitHub's unified diff. */
