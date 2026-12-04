@@ -2,7 +2,7 @@
 
 ## Done
 
-### Next: a session-first layout; PR Watch; stopping shows at once; non-stop fills every agent slot
+### v0.9: a session-first layout; an iPhone app; PR Watch; smoother with many agents
 
 - The window is laid out around the sessions, like T3 Code. The sidebar lists every session under
   its repository (a dot for how it is, the time since it last did something, or the word when it
