@@ -95,8 +95,8 @@ SQLite file, and the agent command-line tools you already have.
 **Phone**
 
 - **The same interface on your phone** through [Tailscale](https://tailscale.com), with a phone
-  layout: the sidebar as a sheet from the menu button, full-screen conversations and dialogs as
-  bottom sheets.
+  layout: a tab bar (Sessions, Tasks, Issues & PRs, Inbox, and More for the whole sidebar as a
+  sheet), full-screen conversations and dialogs as bottom sheets.
 - **Notifications** when an agent needs you, a task finishes or a command is blocked.
 - Off until you turn it on. The server listens on your computer only; other devices reach it
   through your own Tailscale network.

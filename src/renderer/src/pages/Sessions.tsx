@@ -247,10 +247,10 @@ function SessionView({ s, x, phone }: { s: AppState; x: Session; phone: boolean 
   const close = () => ui.set({ sessionSide: null })
 
   return (
-    // `data-chat`: on a phone the browser's title bar steps aside for an open session (styles.css).
-    // It bleeds to the panel's edges (App pads the page), as the panels inside run to them; on a
-    // phone what App adds for the home indicator stays below the message box.
-    <div data-chat="" className="-mx-4 -mb-6 flex min-h-0 flex-1 flex-col md:-mx-6">
+    // `data-chat`: on a phone the tab bar and the browser's title bar step aside for an open session
+    // (styles.css), so it keeps clear of the home indicator itself. It bleeds to the panel's edges
+    // (App pads the page), as the panels inside run to them.
+    <div data-chat="" className="-mx-4 -mb-6 flex min-h-0 flex-1 flex-col max-md:pb-[env(safe-area-inset-bottom)] md:-mx-6">
       <header className="flex min-h-11 shrink-0 items-center gap-1 border-b border-base-content/6 px-4 py-1 md:px-6" onContextMenu={(e) => openMenu(e, sessionMenu(s, x))}>
         <button className="btn btn-ghost btn-sm btn-square -ml-2 md:hidden" aria-label="Back to the sessions" onClick={closeDetail}>
           <ChevronLeft size={22} />

@@ -223,10 +223,11 @@
       display: none;
     }
     /*
-     * An open session is a chat that takes the whole screen (data-chat, pages/Sessions.tsx): in a
-     * browser the title bar steps aside. The desktop window keeps its title bar, which holds the
-     * window buttons.
+     * An open session is a chat that takes the whole screen (data-chat, pages/Sessions.tsx): the tab
+     * bar steps aside, and in a browser the title bar too. The desktop window keeps its title bar,
+     * which holds the window buttons.
      */
+    #root:has([data-chat]) > div > nav,
     [data-remote] #root:has([data-chat]) > div > header {
       display: none;
     }

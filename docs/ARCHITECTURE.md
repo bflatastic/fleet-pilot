@@ -45,7 +45,8 @@ src/
     src/lib/       store.ts (state + UI state), format.ts, pages.ts,
                    web-api.ts (`window.api` over HTTP, for the phone page)
     src/components ui.tsx (design system), TitleBar (frameless window chrome), Sidebar (the fleet's
-                   pages and every session by repository; a sheet on a phone), CommandPalette,
+                   pages and every session by repository; on a phone a tab bar, whose More opens
+                   it as a sheet), CommandPalette,
                    Dialogs, Toasts, ContextMenu, Markdown, Usage (Claude plan and limits),
                    Attachments (picking images and showing them),
                    Terminal (a session's shell on screen; loaded on demand),
@@ -65,9 +66,9 @@ agent is running. A task and a session carry their agent. Each driver has its co
 the same `Api` over HTTP on the loopback address only; Tailscale Serve forwards the developer's
 own Tailscale address to it. State goes out as server-sent events, at most once a second and only
 the parts that changed. In a browser, `web-api.ts` provides `window.api`, so the pages are the
-same code as in the window, with a phone layout below 768 px: the sidebar is a sheet opened from
-the title bar, and an open detail or session takes the screen. Phones that opt in get Web Push
-notifications (`push.ts`, `sw.js`).
+same code as in the window, with a phone layout below 768 px: a tab bar under the page, whose More
+opens the sidebar as a sheet, and an open detail or session takes the screen. Phones that opt in
+get Web Push notifications (`push.ts`, `sw.js`).
 
 **The iPhone app.** `mobile/` is a native app (Expo Router, React Native) over the same HTTP API
 and event stream as the phone page. It imports `src/shared` directly (Metro watches that folder;
@@ -180,10 +181,10 @@ the numbers), the conversation in a centred column, and a message box one line t
 what is typed. The changes, tool activity and instructions open in a panel on the right (Ctrl D),
 over the conversation below 1024 px; the terminal in a drawer under it (Ctrl J). Both are dragged to
 size (`ResizeHandle` in `ui.tsx`, which `SplitView` uses too). Ctrl+click in the sidebar opens
-sessions side by side. On a phone the session is the whole screen: the browser page's title bar
-steps aside (`data-chat`, `styles.css`), and the header's menu shows one view at a time and holds
-every action. The sidebar is a sheet there; the back gesture closes it before an open detail (both
-are history entries, `lib/store.ts`).
+sessions side by side. On a phone the session is the whole screen: the tab bar and the browser
+page's title bar step aside (`data-chat`, `styles.css`), and the header's menu shows one view at a
+time and holds every action. The sidebar is a sheet there (the tab bar's More); the back gesture
+closes it before an open detail (both are history entries, `lib/store.ts`).
 
 **Right-click menus.** What can be done to a row is one list of `Action`s (`lib/store.ts`), built
 by a function per kind (`sessionMenu`, `taskMenu`, `githubMenu`, `repoActions`). The detail panel
