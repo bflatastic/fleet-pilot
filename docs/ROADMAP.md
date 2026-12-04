@@ -2,7 +2,7 @@
 
 ## Done
 
-### Next: the phone's tab bar is back
+### v0.9.2: the phone's tab bar is back
 
 - On a phone the tab bar is back under the page: Sessions, Tasks, Issues & PRs and Inbox (with the
   count of what waits for you), and More, which opens the whole sidebar as a sheet. It steps aside
