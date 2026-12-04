@@ -1232,9 +1232,6 @@ describe('PR Watch', () => {
     const { e, repoId } = await setup({ requireApproval: false })
     e.command({ type: 'createTask', task: newTask(repoId, 'Fix login', 'open a pull request') })
     await waitFor(e, 'completion', (s) => status(s, 'Fix login') === 'completed')
-    // A GitHub remote once the worktree is made (before, the engine would fetch from it).
-    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/widget.git'], { cwd: e.state.repos[0].path })
-    e.state.repos[0].github = 'acme/widget'
     const t = e.state.tasks[0]
     const sid = t.sessionId!
     const ended = e.state.sessions.find((x) => x.id === sid)!.endedAt!
@@ -1246,6 +1243,8 @@ describe('PR Watch', () => {
       isDraft: false, mergeable: 'MERGEABLE', reviewDecision: null, statusCheckRollup: [run(1)], additions: 1, deletions: 0, changedFiles: 1, updatedAt: at(1000), ...over,
     })
     const fetched = (prs: object[]) => {
+      // The repository is on GitHub. Set each time: a look at the checkout that finishes late (it has no remote) clears it.
+      e.state.repos[0].github = 'acme/widget'
       e.state.github[repoId] = { issues: [], prs: [], loading: false, error: null, fetchedAt: Date.now() }
       ;(e as unknown as { onGithubFetched(id: number, i: unknown, p: unknown): void }).onGithubFetched(repoId, ok([]), ok(prs))
     }
