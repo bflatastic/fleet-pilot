@@ -80,8 +80,9 @@ describe('phone access: server', () => {
     const entry = { id: 1, sessionId: 's1', text: 'hello' } as unknown as TranscriptEntry
     const terminals = Object.assign(new Terminals((e) => terminals.onEvent(e)), { onEvent: (_e: TerminalEvent) => {} })
     const diff = stateDiff()
+    const pushed: [string, string | null][] = []
     const host = {
-      state: { tasks: [], stalled: ['a'], segments: [] } as unknown as AppState,
+      state: { tasks: [], stalled: ['a'], segments: [], devices: [{ id: 'd1' }] } as unknown as AppState,
       stateJson: () => {
         diff.next(host.state)
         return diff.all()
@@ -106,18 +107,21 @@ describe('phone access: server', () => {
       // Real shells, started in the served folder.
       openTerminal: (session: string, place: string, cols: number, rows: number) => terminals.open(`${session}:${place}`, dir, cols, rows),
       terminals,
+      pair: (code: string) => (code === '123456' ? { token: 'app-token', id: 'd1' } : null),
+      device: (token: string): string | null => (token === 'app-token' && host.state.devices.length ? 'd1' : null),
+      devicePush: (device: string, token: string | null) => void pushed.push([device, token]),
     } satisfies RemoteHost
     const made = createRemote(host, dir)
     shells.push(terminals)
     terminals.onEvent = (e) => void made.terminal(e)
     remote = made
     const origin = `http://localhost:${await remote.listen(0)}`
-    return { origin, host, commands, entry, remote, diff }
+    return { origin, host, commands, entry, remote, diff, pushed }
   }
 
   /** Reads server-sent events as [name, parsed data] pairs. */
-  async function* events(url: string, signal: AbortSignal) {
-    const res = await fetch(url, { signal })
+  async function* events(url: string, signal: AbortSignal, headers: Record<string, string> = {}) {
+    const res = await fetch(url, { signal, headers })
     let buf = ''
     for await (const chunk of res.body!.pipeThrough(new TextDecoderStream()) as unknown as AsyncIterable<string>) {
       buf += chunk
@@ -155,6 +159,38 @@ describe('phone access: server', () => {
     const subscribe = (subscription: unknown) => fetch(`${origin}/api/push`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ subscription }) })
     expect((await subscribe({ endpoint: 'https://web.push.apple.com/x' })).status).toBe(204)
     expect((await subscribe({})).status).toBe(400)
+  })
+
+  it('pairs the iPhone app with the code from Settings, then takes its commands by its token', async () => {
+    const { origin, host, commands, remote, diff, pushed } = await start()
+    // The app is no browser: it sends no Origin.
+    const app = (path: string, body: unknown, token?: string) =>
+      fetch(`${origin}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) }, body: JSON.stringify(body) })
+    const pause = { type: 'setSchedulerPaused', paused: true }
+    expect((await app('/api/command', pause)).status).toBe(403)
+    expect((await app('/api/pair', { code: '000000', name: 'iPhone' })).status).toBe(403)
+    // Another site can't pair: a browser says where it comes from.
+    expect((await fetch(`${origin}/api/pair`, { method: 'POST', headers: { origin: 'https://evil.example' }, body: JSON.stringify({ code: '123456' }) })).status).toBe(403)
+    const paired = (await (await app('/api/pair', { code: '123456', name: 'iPhone' })).json()) as { token: string; id: string }
+    expect(paired).toEqual({ token: 'app-token', id: 'd1' })
+    const { token } = paired
+    expect((await app('/api/command', pause, token)).status).toBe(204)
+    expect((await app('/api/command', pause, 'guessed')).status).toBe(401)
+    // Only the computer shows a pairing code.
+    expect((await app('/api/command', { type: 'startPairing' }, token)).status).toBe(403)
+    expect(commands).toEqual([pause])
+    expect((await app('/api/push', { expoToken: 'ExponentPushToken[abc]' }, token)).status).toBe(204)
+    expect((await app('/api/push', { on: false }, token)).status).toBe(204)
+    expect(pushed).toEqual([['d1', 'ExponentPushToken[abc]'], ['d1', null]])
+
+    // Removed in Settings: its stream ends with the next update, and its token stops working.
+    const abort = new AbortController()
+    const stream = events(`${origin}/events`, abort.signal, { authorization: `Bearer ${token}` })
+    expect((await stream.next()).value).toMatchObject(['state', { stalled: ['a'] }])
+    host.state.devices = []
+    remote.push(diff.next(host.state)!)
+    expect((await stream.next()).done).toBe(true)
+    expect((await app('/api/command', pause, token)).status).toBe(401)
   })
 
   it('stores an attached image and serves it back, and nothing under another name', async () => {
@@ -225,7 +261,7 @@ describe('phone access: server', () => {
     const { origin, host, entry, remote, diff } = await start()
     const abort = new AbortController()
     const stream = events(`${origin}/events`, abort.signal)
-    expect((await stream.next()).value).toEqual(['state', { tasks: [], stalled: ['a'], segments: [] }])
+    expect((await stream.next()).value).toEqual(['state', { tasks: [], stalled: ['a'], segments: [], devices: [{ id: 'd1' }] }])
     host.state.stalled = ['a', 'b']
     remote.push(diff.next(host.state)!)
     expect((await stream.next()).value).toEqual(['state', { stalled: ['a', 'b'] }])

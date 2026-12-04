@@ -35,7 +35,7 @@ src/
       acp.ts       Agent Client Protocol (Gemini through `agy acp`), likewise (GEMINI_INTEGRATION.md)
       rpc.ts       JSON-RPC over stdio, shared by those two drivers
       terminal.ts  Shells the developer opens in session folders (node-pty)
-      push.ts      Web Push: notifications to the developer's phones
+      push.ts      Web Push to phone browsers, and Expo push to the iPhone app
       git.ts       git CLI: inspection, worktrees, protected branches, audit log
       github.ts    gh CLI: issues, PRs, checks, approved write operations
       monitor.ts   CPU / memory sampling, including per-session process trees
@@ -50,6 +50,7 @@ src/
                    Terminal (a session's shell on screen; loaded on demand),
                    Changes (a session's diff, with line comments for the agent)
     src/pages/     One file per page
+mobile/           The iPhone app (Expo, React Native): its own package, sharing src/shared (README.md)
 tests/             Vitest: core logic, integrations, phone access, and the engine end to end
                    against fake CLIs (fake-claude, fake-codex, fake-agy)
 ```
@@ -65,6 +66,17 @@ own Tailscale address to it. State goes out as server-sent events, at most once 
 the parts that changed. In a browser, `web-api.ts` provides `window.api`, so the pages are the
 same code as in the window, with a phone layout below 768 px. Phones that opt in get Web Push
 notifications (`push.ts`, `sw.js`).
+
+**The iPhone app.** `mobile/` is a native app (Expo Router, React Native) over the same HTTP API
+and event stream as the phone page. It imports `src/shared` directly (Metro watches that folder;
+`@shared/*` in its tsconfig), so it applies the same state patches. It pairs once: Settings →
+Phone access → Pair an iPhone (or `server.ts --pair`) shows a six-digit code, good once for ten
+minutes, ended after five wrong tries. The app trades it at `POST /api/pair` for a random device
+token, kept in the iPhone's Keychain; the engine stores only its SHA-256 (`devices` in kv). The
+token, as `Authorization: Bearer`, lets the app send commands without the browser's same-origin
+checks; a token that names no device gets 401, and removing a device in Settings closes its event
+stream. The app registers an Expo push token through `/api/push`; notifications to it carry the
+title and the session's name only, since they pass through Expo's servers.
 
 **Attached images.** An image the developer adds to a message is stored once, as a file in
 `<data>/attachments`, and the message names it in Markdown (`![image](attachment:<file>)`). Task
