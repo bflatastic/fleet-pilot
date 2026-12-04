@@ -13,6 +13,9 @@
   if nothing changed on GitHub: most failures were the machine's (a full disk, a restart), and
   they left 46 items untouched while only three agents worked. Task branches no longer track the
   base branch, so tasks starting together don't race on `.git/config`.
+- Opening Fleet Pilot while it already runs no longer pauses its running tasks. The second launch
+  still opened the database before quitting, marked every running task "Interrupted: Fleet Pilot
+  was closed" and left them paused for good.
 
 ### v0.8.1: message all non-stop sessions; phone notifications; allowed commands
 
