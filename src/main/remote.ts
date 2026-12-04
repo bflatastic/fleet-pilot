@@ -14,10 +14,13 @@ import type { AppState, Changes, ChangeScope, Command, SearchHit, TerminalEvent,
 import { MAX_FILE_BYTES, fileLabel, imageMime, isImageAttachment, type NewAttachment } from '../shared/attachments'
 import type { RemoteRepo } from '../shared/github'
 import type { TranscriptEntry } from '../shared/model'
+import { combine, patchJson, type Patch } from '../shared/state-patch'
 
 /** The part of the engine a remote client can reach: the same calls the desktop window makes. */
 export interface RemoteHost {
   readonly state: AppState
+  /** The whole state as JSON, up to date: what a page gets when it connects. */
+  stateJson(): string
   command(c: Command): void
   transcript(sessionId: string): TranscriptEntry[]
   githubRepos(): Promise<RemoteRepo[]>
@@ -130,10 +133,9 @@ const event = (name: string, json: string) => `event: ${name}\ndata: ${json}\n\n
 export function createRemote(host: RemoteHost, dir: string) {
   const root = path.resolve(dir)
   const clients = new Set<zlib.Gzip>()
-  /** The JSON last sent for each top-level part of the state. */
-  const sent = new Map<string, string>()
+  /** What changed since the last update went out. */
+  let pending: Patch | null = null
   let timer: NodeJS.Timeout | null = null
-  let dirty = false
 
   const emit = (text: string, to: Iterable<zlib.Gzip> = clients) => {
     for (const c of to) {
@@ -142,27 +144,19 @@ export function createRemote(host: RemoteHost, dir: string) {
     }
   }
 
-  // The state is large and changes every second or so; a phone only gets the parts that changed.
-  function flush() {
-    dirty = false
-    const changed: string[] = []
-    for (const [k, v] of Object.entries(host.state)) {
-      const json = JSON.stringify(v)
-      if (sent.get(k) === json) continue
-      sent.set(k, json)
-      changed.push(`${JSON.stringify(k)}:${json}`)
-    }
-    if (changed.length) emit(event('state', `{${changed.join(',')}}`))
-  }
-
-  /** Call when the engine's state changed. At most one update a second goes out. */
-  function push() {
+  /** Call with each change of the engine's state. A phone gets only what changed, at most once a second. */
+  function push(patch: Patch) {
     if (!clients.size) return
-    if (timer) return void (dirty = true)
-    flush()
+    pending = pending ? combine(pending, patch) : patch
+    if (!timer) send()
+  }
+  function send() {
+    if (!pending) return
+    emit(event('state', patchJson(pending)))
+    pending = null
     timer = setTimeout(() => {
       timer = null
-      if (dirty) push()
+      send()
     }, 1000)
   }
 
@@ -188,10 +182,11 @@ export function createRemote(host: RemoteHost, dir: string) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'content-encoding': 'gzip' })
     const gz = zlib.createGzip()
     gz.pipe(res)
-    // Bring everyone up to date first, so `sent` is exactly what the new client receives.
-    flush()
+    // The whole state is up to date: a change still waiting for the others is in it already, and
+    // comes again with their next update, which does no harm.
+    const all = host.stateJson()
     clients.add(gz)
-    emit(event('state', `{${[...sent].map(([k, v]) => `${JSON.stringify(k)}:${v}`).join(',')}}`), [gz])
+    emit(event('state', all), [gz])
     req.on('close', () => {
       clients.delete(gz)
       gz.end()
@@ -283,7 +278,7 @@ export function createRemote(host: RemoteHost, dir: string) {
       new Promise<void>((resolve) => {
         for (const c of clients) c.end()
         clients.clear()
-        sent.clear()
+        pending = null
         if (!server.listening) return resolve()
         server.close(() => resolve())
         server.closeAllConnections()

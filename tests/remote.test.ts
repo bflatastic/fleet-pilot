@@ -8,6 +8,7 @@ import { allowed, createRemote, followTailnet, type RemoteHost, type Tailnet } f
 import { Terminals } from '../src/main/engine/terminal'
 import type { AppState, Command, TerminalEvent, TerminalInfo } from '../src/shared/api'
 import type { Settings, TranscriptEntry } from '../src/shared/model'
+import { stateDiff } from '../src/shared/state-patch'
 
 describe('phone access: the tailnet address', () => {
   afterEach(() => vi.useRealTimers())
@@ -78,8 +79,13 @@ describe('phone access: server', () => {
     const commands: Command[] = []
     const entry = { id: 1, sessionId: 's1', text: 'hello' } as unknown as TranscriptEntry
     const terminals = Object.assign(new Terminals((e) => terminals.onEvent(e)), { onEvent: (_e: TerminalEvent) => {} })
+    const diff = stateDiff()
     const host = {
-      state: { tasks: [], stalled: ['a'] } as unknown as AppState,
+      state: { tasks: [], stalled: ['a'], segments: [] } as unknown as AppState,
+      stateJson: () => {
+        diff.next(host.state)
+        return diff.all()
+      },
       command: (c: Command) => void commands.push(c),
       transcript: (id: string) => (id === 's1' ? [entry] : []),
       githubRepos: async () => [],
@@ -106,7 +112,7 @@ describe('phone access: server', () => {
     terminals.onEvent = (e) => void made.terminal(e)
     remote = made
     const origin = `http://localhost:${await remote.listen(0)}`
-    return { origin, host, commands, entry, remote }
+    return { origin, host, commands, entry, remote, diff }
   }
 
   /** Reads server-sent events as [name, parsed data] pairs. */
@@ -216,13 +222,19 @@ describe('phone access: server', () => {
   }, 30_000)
 
   it('streams the whole state first, then only the parts that changed', async () => {
-    const { origin, host, entry, remote } = await start()
+    const { origin, host, entry, remote, diff } = await start()
     const abort = new AbortController()
     const stream = events(`${origin}/events`, abort.signal)
-    expect((await stream.next()).value).toEqual(['state', { tasks: [], stalled: ['a'] }])
+    expect((await stream.next()).value).toEqual(['state', { tasks: [], stalled: ['a'], segments: [] }])
     host.state.stalled = ['a', 'b']
-    remote.push()
+    remote.push(diff.next(host.state)!)
     expect((await stream.next()).value).toEqual(['state', { stalled: ['a', 'b'] }])
+    // Changes within the second after an update go together in the next one.
+    host.state.stalled = []
+    remote.push(diff.next(host.state)!)
+    host.state.tasks = [{ id: 1 }] as AppState['tasks']
+    remote.push(diff.next(host.state)!)
+    expect((await stream.next()).value).toEqual(['state', { stalled: [], tasks: [{ id: 1 }] }])
     remote.transcript(entry)
     expect((await stream.next()).value).toEqual(['transcript', entry])
     abort.abort()

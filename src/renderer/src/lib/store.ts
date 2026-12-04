@@ -5,8 +5,9 @@ import { useSyncExternalStore, type ComponentType, type MouseEvent } from 'react
 import { flushSync } from 'react-dom'
 
 import type { AppState, Command } from '../../../shared/api'
-import type { Id, Level } from '../../../shared/model'
+import type { Id, Level, Segment } from '../../../shared/model'
 import { closeOnePane, openInNewPane, showInPane } from '../../../shared/panes'
+import { applyPatch, type StatePatch } from '../../../shared/state-patch'
 import { REMOTE } from './web-api'
 
 /** Minimal external store with selector subscriptions. */
@@ -30,8 +31,8 @@ function createStore<T>(initial: T) {
 
 let appState: AppState | null = null
 const stateListeners = new Set<() => void>()
-window.api.onState((s) => {
-  appState = s
+window.api.onState((patch) => {
+  appState = applyPatch(appState, JSON.parse(patch) as StatePatch)
   stateListeners.forEach((l) => l())
 })
 
@@ -46,6 +47,24 @@ export function useAppState(): AppState | null {
 }
 
 export const send = (c: Command) => window.api.send(c)
+
+/** Each timeline, by session: worked out once per change of the timeline, not on every draw. */
+const bySession = new WeakMap<Segment[], Map<string, Segment[]>>()
+export function sessionSegments(segments: Segment[]): Map<string, Segment[]> {
+  let m = bySession.get(segments)
+  if (!m) {
+    m = new Map()
+    for (const g of segments) {
+      const list = m.get(g.sessionId)
+      if (list) list.push(g)
+      else m.set(g.sessionId, [g])
+    }
+    bySession.set(segments, m)
+  }
+  return m
+}
+/** What a session is doing now: its open timeline segment. */
+export const currentSegment = (segments: Segment[], sessionId: string) => sessionSegments(segments).get(sessionId)?.findLast((g) => g.end == null)
 
 // ----- UI state ----------------------------------------------------------------------------
 

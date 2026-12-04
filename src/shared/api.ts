@@ -322,7 +322,8 @@ export type Command =
 /** Exposed to the renderer by the preload script as `window.api`. */
 export interface Api {
   send(cmd: Command): void
-  onState(cb: (s: AppState) => void): () => void
+  /** The engine's state as JSON patches (shared/state-patch.ts): the first one is the whole state. */
+  onState(cb: (patch: string) => void): () => void
   transcript(sessionId: string): Promise<TranscriptEntry[]>
   onTranscript(cb: (e: TranscriptEntry) => void): () => void
   /** Stores an image or file to attach and resolves with its name, which the message then carries (see shared/attachments.ts). */

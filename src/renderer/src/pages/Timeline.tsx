@@ -9,7 +9,7 @@ import type { Segment, Session } from '../../../shared/model'
 import { isLive, questionSummary } from '../../../shared/model'
 import { PageHeader, SEGMENT_TONE, Segmented, sessionLook, toneBg } from '../components/ui'
 import { clock, clockSecs, dateTime, dayLabel, duration, money, startOfToday } from '../lib/format'
-import { go, openSession, openTask } from '../lib/store'
+import { go, openSession, openTask, sessionSegments } from '../lib/store'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -82,9 +82,10 @@ export function SessionTimeline({ s, viewToggle }: { s: AppState; viewToggle: Re
   const tOf = (px: number) => start + ((px - HEADER) / plotW) * viewSpan
 
   const lanes = useMemo(() => {
+    const timelines = sessionSegments(s.segments)
     const list: { sess: Session; segs: Segment[] }[] = []
     for (const sess of s.sessions) {
-      const segs = s.segments.filter((g) => g.sessionId === sess.id && (g.end ?? now) >= start && g.start <= viewEnd)
+      const segs = (timelines.get(sess.id) ?? []).filter((g) => (g.end ?? now) >= start && g.start <= viewEnd)
       if (segs.length || isLive(sess.status)) list.push({ sess, segs })
     }
     return list.sort((a, b) => (a.segs[0]?.start ?? a.sess.startedAt) - (b.segs[0]?.start ?? b.sess.startedAt))

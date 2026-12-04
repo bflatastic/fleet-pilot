@@ -12,7 +12,7 @@ import { taskMenu } from './Tasks'
 import { limitBanner, UsageCard } from '../components/Usage'
 import { Badge, Banner, Card, EmptyState, PageHeader, Row, SessionDot, sessionLook, Sparkline, Spinner, Stat } from '../components/ui'
 import { ago, bytes, duration, money, spend, startOfToday } from '../lib/format'
-import { confirmFreeSpace, go, openDialog, openGithub, openSession, openTask, send } from '../lib/store'
+import { confirmFreeSpace, currentSegment, go, openDialog, openGithub, openSession, openTask, send } from '../lib/store'
 
 function greeting() {
   const h = new Date().getHours()
@@ -124,7 +124,7 @@ export function OverviewPage({ s }: { s: AppState }) {
                 <Card list title="Active sessions" action={<button className="btn btn-ghost btn-xs" onClick={() => go('sessions')}>View all</button>}>
                   {!live.length && <p className="muted px-3 text-sm">No agents are running. Queue a task or start a session to get going.</p>}
                   {live.map((sess) => {
-                    const current = [...s.segments].reverse().find((g) => g.sessionId === sess.id && g.end == null)?.label ?? ''
+                    const current = currentSegment(s.segments, sess.id)?.label ?? ''
                     const look = sessionLook(s, sess)
                     const res = s.resources.perSession[sess.id]
                     return (

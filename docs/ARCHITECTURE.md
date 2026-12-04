@@ -12,6 +12,7 @@ src/
   shared/          Types and pure logic used by both processes
     model.ts       Domain model, status labels, settings defaults, question helpers
     api.ts         The main ↔ renderer contract: AppState, Command, Api
+    state-patch.ts How the state reaches the pages: only what changed since the last update
     github.ts      gh JSON types, check summaries, write-operation arguments
     rules.ts       Rule composition (global → repo → workflow) and {{templating}}
     attachments.ts Images on a message: how a message names them, and reading them back out
@@ -182,9 +183,11 @@ child processes; it reads `AppState` and sends `Command`s through `window.api`.
 
 - **Single writer.** Node's event loop gives the engine actor semantics: every mutation runs on
   one thread, so it is persisted first and then published. No locks.
-- **Read model.** `AppState` is pushed to the renderer, coalesced to at most one update per
-  30 ms. Transcripts can be large, so they are fetched on demand and streamed as
-  `transcript` events.
+- **Read model.** `AppState` is pushed to the renderer as patches (`shared/state-patch.ts`): the
+  whole state first, then only the top-level parts that changed, and the timeline (`segments`,
+  thousands of rows a day) as changed rows. A lone change goes out within 30 ms; while agents are
+  busy, at most every 250 ms. Parts a patch leaves out keep their identity in the renderer.
+  Transcripts can be large, so they are fetched on demand and streamed as `transcript` events.
 - **Nothing blocks the UI.** git, gh and sampling are async child processes. The renderer only
   renders.
 - **With or without a window.** The engine knows nothing of Electron: `index.ts` hands it a

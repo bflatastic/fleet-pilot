@@ -1,7 +1,7 @@
 // Claude Code sessions: live output, conversation history, tool activity and follow-ups.
 
 import { Archive, ArchiveRestore, ArrowRightLeft, Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, Ellipsis, FileDiff, FolderOpen, ListTodo, Maximize2, MessageSquare, Minimize2, Pencil, Pin, PinOff, Plus, Repeat, ScrollText, Send, Square, SquareTerminal, Trash2, Wrench, X } from 'lucide-react'
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState, QueuedMessage, RepeatedMessage } from '../../../shared/api'
 import { splitImages, withoutImages } from '../../../shared/attachments'
@@ -15,7 +15,7 @@ import { ActionItems } from '../components/ContextMenu'
 import { Markdown } from '../components/Markdown'
 import { ActionButtons, Badge, Banner, Busy, Chip, Code as CodeBlock, EmptyState, isStopping, Kbd, PageHeader, Row, SearchInput, Section, SessionBadge, SessionDot, sessionLook, Spinner, SplitView, Segmented } from '../components/ui'
 import { bytes, clockSecs, duration, money, shortModel, spend, startOfToday, tokens, used } from '../lib/format'
-import { closeDetail, closePane, confirmThen, openBeside, openDialog, openMenu, openRule, openSession, openTask, send, showSession, toast, ui, useUi, type Action, type Actions, type SessionsView } from '../lib/store'
+import { closeDetail, closePane, confirmThen, currentSegment, openBeside, openDialog, openMenu, openRule, openSession, openTask, send, showSession, toast, ui, useUi, type Action, type Actions, type SessionsView } from '../lib/store'
 import { REMOTE, useMedia } from '../lib/web-api'
 import { SessionTimeline } from './Timeline'
 
@@ -396,7 +396,7 @@ function Conversation({ s, x, toolsOnly = false, dense = false }: { s: AppState;
           ))}
         </div>
       )}
-      <Transcript entries={entries} who={AGENT_LABEL[x.agent]} repo={s.repos.find((r) => r.id === x.repoId)?.github ?? null} toolsOnly={toolsOnly} dense={dense} working={x.status === 'working' && !isStopping(s, x.id)} waitingOn={[...s.segments].reverse().find((g) => g.sessionId === x.id && g.end == null)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
+      <Transcript entries={entries} who={AGENT_LABEL[x.agent]} repo={s.repos.find((r) => r.id === x.repoId)?.github ?? null} toolsOnly={toolsOnly} dense={dense} working={x.status === 'working' && !isStopping(s, x.id)} waitingOn={currentSegment(s.segments, x.id)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
       <Composer x={x} queued={s.queued[x.id] ?? []} repeated={s.repeated[x.id] ?? NONE} dense={dense} entries={entries} />
     </>
   )
@@ -444,7 +444,8 @@ function SessionPane({ s, x, active, className }: { s: AppState; x: Session; act
 
 /** `waitingOn`: a background job Claude is waiting for (say, CI), shown instead of "working". */
 /** `repo`: the session's GitHub repository, so `#123` in the agent's messages links to it. `who`: the agent's name. */
-function Transcript({ entries, who, repo, toolsOnly, dense, working, waitingOn }: { entries: TranscriptEntry[] | null; who: string; repo: string | null; toolsOnly: boolean; dense: boolean; working: boolean; waitingOn: string | null }) {
+// Memo: a conversation thousands of messages long is laid out again only when it or these change, not with every update of the state.
+const Transcript = memo(function Transcript({ entries, who, repo, toolsOnly, dense, working, waitingOn }: { entries: TranscriptEntry[] | null; who: string; repo: string | null; toolsOnly: boolean; dense: boolean; working: boolean; waitingOn: string | null }) {
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const list = entries?.filter((e) => !toolsOnly || e.kind === 'tool_use' || e.kind === 'tool_result') ?? []
@@ -505,7 +506,7 @@ function Transcript({ entries, who, repo, toolsOnly, dense, working, waitingOn }
       )}
     </div>
   )
-}
+})
 
 const isTool = (e: TranscriptEntry) => e.kind === 'tool_use' || e.kind === 'tool_result'
 
