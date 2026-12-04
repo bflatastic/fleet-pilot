@@ -14,7 +14,10 @@ import { createRemote, followTailnet, tailnet } from './remote'
 const DARK_BG = '#0c0d0f'
 const LIGHT_BG = '#eaedf0'
 
-if (!app.requestSingleInstanceLock()) app.quit()
+// A second launch only hands focus to the first. Its app still gets ready before it quits, so it
+// must not open the engine: that would mark the first one's running tasks as interrupted.
+const primary = app.requestSingleInstanceLock()
+if (!primary) app.quit()
 
 let win: BrowserWindow | null = null
 let engine: Engine | null = null
@@ -107,6 +110,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (!primary) return
   try {
     engine = new Engine(dataDir(), {
       onChange: (state) => {
