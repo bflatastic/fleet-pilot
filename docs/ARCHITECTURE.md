@@ -116,6 +116,22 @@ again only when it changed on GitHub since and half an hour has passed, so a pul
 for a person is not worked on in a loop; drafts are left alone. Such repositories are asked for
 new issues and pull requests every two minutes. Stopping lets the tasks already started finish.
 
+**PR Watch.** With the `prWatch` setting on, each GitHub refresh (`Engine.watchPrs`) looks at the
+open pull requests a task owns: the one whose head is the task's branch (the agent opened it), or
+the one the task was started from, unless it only reviewed it (`pr-review`). The task must be over
+(completed or failed) and its session ended by itself; a session the developer stopped, a paused
+or cancelled task and a paused queue are left alone. `watchPr` in `core.ts` compares the pull
+request with what was seen last (`PrWatchMark`, kept in `kv` as `prWatch`): a failing check run
+not failing before (a run is its name and link, so a new push fails anew), mergeability turning
+`CONFLICTING`, and comments and reviews newer than the last ones told. Comments come from one
+GraphQL request per repository (`github.prNotes`), only for pull requests whose `updatedAt` moved;
+`toPrNotes` leaves out the developer's own login (agents use it), bots' comments and approvals. A
+change resumes the session with `prWatchMessage` through `sendMessage`, logged in Activity, up to
+`PR_WATCH_WAKES` per pull request; the next change after that is logged and notified instead. A
+pull request first seen with a session that ended before this run started is taken as it is, so
+turning the feature on wakes nobody for old news. Marks of pull requests no longer open are dropped,
+and a repository with a watched pull request refreshes every two minutes.
+
 **Triage, then work.** A task in the Issue triage workflow (`WORKFLOW_TRIAGE`) is told to end its
 reply with two lines such as `FIX: #12 #15` and `FEATURE: #20`, naming the bugs and the feature
 requests clear enough to work on now. When it completes, `Engine.handOnTriage` reads them (`handOn`

@@ -49,6 +49,9 @@ SQLite file, and the agent command-line tools you already have.
 - **Non-stop work.** Turn it on for a repository and its open issues and pull requests become
   tasks as agents free up, new ones within minutes and the backlog too, until you stop it.
   **Message all** on its banner tells every session it started something at once.
+- **PR Watch.** When a pull request an agent opened gets a failing check, a merge conflict, or a
+  new review or comment, its session wakes up, is told what changed (check names and links,
+  reviewers and what they said) and fixes it. A few times per pull request, then it hands back to you.
 - **Triage, then work.** An issue triage ends by naming the bugs and the feature requests clear
   enough to work on, and each becomes a Bug fix or Feature implementation task on its own branch,
   started at once.
@@ -61,9 +64,11 @@ SQLite file, and the agent command-line tools you already have.
 
 - **A chat with each agent.** Markdown, folded tool calls ("Ran 3 commands, read 2 files"), images
   and files you attach (on a phone: from the camera, the photo library or Files), and messages that queue while the agent is busy or repeat on a schedule.
-- **Changes.** The session's diff against the default branch. Comment on lines and send the
-  comments to the agent as one message.
-- **A terminal** in the session's folder, for what only you can do: a login, a password.
+- **Sessions in the sidebar**, grouped by repository, with their status at a glance.
+- **Changes.** The session's diff against the default branch, in a panel beside the chat (`Ctrl+D`).
+  Comment on lines and send the comments to the agent as one message.
+- **A terminal** in the session's folder, in a drawer below the chat (`Ctrl+J`), for what only you
+  can do: a login, a password.
 - **Side by side.** Two to four sessions next to each other, or a timeline with one lane per session.
 - **Find things.** Pin, archive, rename and delete sessions; the command palette (`Ctrl+K`)
   searches every conversation.
@@ -90,7 +95,8 @@ SQLite file, and the agent command-line tools you already have.
 **Phone**
 
 - **The same interface on your phone** through [Tailscale](https://tailscale.com), with a phone
-  layout: a tab bar, full-screen conversations and dialogs as bottom sheets.
+  layout: the sidebar as a sheet from the menu button, full-screen conversations and dialogs as
+  bottom sheets.
 - **Notifications** when an agent needs you, a task finishes or a command is blocked.
 - Off until you turn it on. The server listens on your computer only; other devices reach it
   through your own Tailscale network.

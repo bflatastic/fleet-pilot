@@ -124,6 +124,43 @@ export function summarizeChecks(checks: Check[] | null | undefined): CheckSummar
 
 export const hasConflicts = (pr: PullRequest) => pr.mergeable?.toUpperCase() === 'CONFLICTING'
 
+/** A comment or review on a pull request: what PR Watch tells the agent about. */
+export interface PrNote {
+  author: string
+  /** A review's state (`CHANGES_REQUESTED`, `COMMENTED`); null for a comment. */
+  review: string | null
+  body: string
+  url: string
+  at: string
+}
+
+type GqlAuthor = { login: string; __typename?: string } | null
+/** A pull request's `comments` and `reviews` as GraphQL returns them (see `prNotes` in engine/github.ts). */
+export interface GqlNotes {
+  comments: { nodes: { author: GqlAuthor; body: string; url: string; createdAt: string }[] }
+  reviews: { nodes: { author: GqlAuthor; state: string; body: string; url: string; submittedAt: string | null; comments: { nodes: { path: string; body: string }[] } }[] }
+}
+
+/**
+ * The comments and reviews worth waking an agent for. Left out: `me`, as agents write with the
+ * developer's own GitHub account; bots' comments (deploy previews, coverage), though bots' reviews
+ * stay; and approvals, which ask for nothing. A review without a summary shows its first line comment.
+ */
+export function toPrNotes(pr: GqlNotes, me: string): PrNote[] {
+  const by = (a: GqlAuthor) => !!a && a.login !== me
+  return [
+    ...pr.comments.nodes.filter((c) => by(c.author) && c.author!.__typename !== 'Bot').map((c) => ({ author: c.author!.login, review: null, body: c.body, url: c.url, at: c.createdAt })),
+    ...pr.reviews.nodes
+      .filter((r) => by(r.author) && r.submittedAt && !['APPROVED', 'DISMISSED', 'PENDING'].includes(r.state))
+      .map((r) => {
+        const first = r.comments.nodes[0]
+        return { author: r.author!.login, review: r.state, body: r.body.trim() || (first ? `${first.path}: ${first.body}` : ''), url: r.url, at: r.submittedAt! }
+      })
+      // A "commented" review with nothing in it asks for nothing either.
+      .filter((r) => r.body || r.review === 'CHANGES_REQUESTED'),
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+}
+
 export type MergeMethod = 'squash' | 'merge' | 'rebase'
 export const MERGE_METHOD_LABEL: Record<MergeMethod, string> = {
   squash: 'Squash and merge',
