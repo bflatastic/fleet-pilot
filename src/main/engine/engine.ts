@@ -237,18 +237,22 @@ export function gitGuard(o: GuardOptions): string {
 
 /** Command substitution, the call operator and redirection: what runs is then more than how the command starts. */
 const HIDES_COMMANDS = /`|\$\(|[&<>]/
+/** `2>&1`: errors join the output, which still goes where it went. */
+const JOIN_ERRORS = /\s+2>&1(?=\s|$)/g
+/** Filters chained after a command (`… | tail -3`): they only read what it printed. */
+const FILTERS = /^(head|tail|grep|wc)(\s|$)/
 const covers = (part: string, r: Rules) =>
   r.prefix.some((p) => part === p.trim() || part.startsWith(p.endsWith(' ') ? p : `${p} `)) ||
   r.pattern.some((p) => new RegExp(`^${p.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 's').test(part))
 
 /**
  * What the rules say about a command an agent asks leave to run (Codex, Gemini; Claude Code applies its
- * copy of the rules itself). Allowed only when every part is; whatever no rule covers asks.
+ * copy of the rules itself, mostly: see `onBlocked`). Allowed only when every part is; whatever no rule covers asks.
  */
 export function guardVerdict(command: string, rules: Record<Verdict, Rules>): Verdict {
-  const parts = commandParts(command)
+  const parts = commandParts(command).map((p) => p.replace(JOIN_ERRORS, ''))
   if (parts.some((p) => covers(p, rules.deny))) return 'deny'
-  return parts.length > 0 && parts.every((p) => !HIDES_COMMANDS.test(p) && !covers(p, rules.ask) && covers(p, rules.allow)) ? 'allow' : 'ask'
+  return parts.length > 0 && parts.every((p) => !HIDES_COMMANDS.test(p) && !covers(p, rules.ask) && (covers(p, rules.allow) || FILTERS.test(p))) ? 'allow' : 'ask'
 }
 
 // ----- types -----------------------------------------------------------------------------
@@ -332,6 +336,9 @@ export class Engine {
   private generation = 0
   /** Merges already reported (`owner/name#7`), so two merge commands close together don't repeat one. */
   private mergesTold = new Set<string>()
+  /** Blocked commands the developer's rules cover that were run without a card (`session
+command`). */
+  private ranBlocked = new Set<string>()
   /** Tasks whose worktree is being prepared (they hold a slot). */
   private preparing = new Set<Id>()
   /** Tasks to continue in their previous Claude session next launch. */
@@ -1710,6 +1717,18 @@ export class Engine {
     // Claude often retries a refused command; one card per command is enough.
     if (this.state.questions.some((q) => q.kind === 'blocked' && q.status === 'pending' && q.sessionId === sid && (q.input as { command?: unknown } | null)?.command === command)) return
     const s = this.session(sid)
+    // Claude Code does not always apply the allow rules to a chained command (`gh pr merge … | tail -3; gh pr view …`)
+    // and asks its classifier instead. What the developer's rules cover runs without a card, once: blocked again, it gets one.
+    const { mergePolicy, extraAllow } = this.state.settings
+    const key = `${sid}
+${command}`
+    if (!this.ranBlocked.has(key) && guardVerdict(command, guardRules({ merge: mergePolicy, extra: extraAllow, branch: this.task(s?.taskId)?.branch })) === 'allow') {
+      this.ranBlocked.add(key)
+      this.log('decision', 'info', `Blocked action run: your allowed commands cover ${truncate(command, 100)}`, this.sessionRefs(sid))
+      return this.sendMessage(sid, `I allow this command in Fleet Pilot's settings, but Claude Code's safety check blocked it. Run it now exactly as written, then carry on:
+
+${command}`)
+    }
     const reason = /Reason: ([^.]+)\./.exec(message)?.[1]
     const q: Omit<Question, 'id'> = {
       sessionId: sid, taskId: s?.taskId ?? null, repoId: s?.repoId ?? null, kind: 'blocked', toolName, requestId: '',
@@ -2559,11 +2578,12 @@ export class Engine {
     try {
       const detail = await github.prDetail(slug, n)
       this.state.prDetails[k] = { status: 'ready', value: detail }
-      // The list entry gets what the detail knows: this completes a `partial` one.
-      const pr = this.state.github[repoId]?.prs.find((p) => p.number === n)
-      if (pr) {
+      // The list entry gets what the detail knows: this completes a `partial` one. A new list, as
+      // GitHub's lists are never edited in place (see shared/state-patch.ts).
+      const g = this.state.github[repoId]
+      if (g?.prs.some((p) => p.number === n)) {
         const { body, mergeable, additions, deletions, changedFiles, statusCheckRollup } = detail
-        Object.assign(pr, { body, mergeable, additions, deletions, changedFiles, statusCheckRollup, partial: false })
+        g.prs = g.prs.map((p) => (p.number === n ? { ...p, body, mergeable, additions, deletions, changedFiles, statusCheckRollup, partial: false } : p))
       }
     } catch (e) {
       this.state.prDetails[k] = { status: 'failed', error: (e as Error).message }

@@ -184,9 +184,12 @@ child processes; it reads `AppState` and sends `Command`s through `window.api`.
 - **Single writer.** Node's event loop gives the engine actor semantics: every mutation runs on
   one thread, so it is persisted first and then published. No locks.
 - **Read model.** `AppState` is pushed to the renderer as patches (`shared/state-patch.ts`): the
-  whole state first, then only the top-level parts that changed, and the timeline (`segments`,
-  thousands of rows a day) as changed rows. A lone change goes out within 30 ms; while agents are
-  busy, at most every 250 ms. Parts a patch leaves out keep their identity in the renderer.
+  whole state first, then only the top-level parts that changed. The long lists (sessions, tasks,
+  the timeline, questions, activity, git audit) go as changed rows, with their order only when rows
+  came, went or moved; a closed timeline row is never compared again. GitHub's lists are turned
+  into JSON again only when the engine replaces one (it never edits them in place). A lone change
+  goes out within 30 ms; while agents are busy, at most every 250 ms. Parts and rows a patch leaves
+  out keep their identity in the renderer.
   Transcripts can be large, so they are fetched on demand and streamed as `transcript` events.
 - **Nothing blocks the UI.** git, gh and sampling are async child processes. The renderer only
   renders.

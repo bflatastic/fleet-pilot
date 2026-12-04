@@ -21,6 +21,13 @@
   phones did, and the timeline as new rows only. Updates go out at once, but at most four times a
   second while agents are busy. The Overview, the Sessions page and the timeline no longer search
   every timeline row on each redraw, and an open conversation is laid out again only when it changes.
+  Sessions, tasks, questions and activity now go as changed rows too, and GitHub's lists are not
+  turned into JSON again unless they changed: an update takes about 20 ms of work instead of 40–60.
+- A blocked action in the Inbox shows the pull request or issue its command acts on (checks,
+  conflicts, its task; a click opens it) and what Claude said when it stopped.
+- A blocked command that your allowed commands cover runs without a card. Claude Code does not
+  always apply its allow rules to a chained command (`gh pr merge … 2>&1 | tail -3; gh pr view …`),
+  so merges still landed in the Inbox with merging allowed. A command blocked again still gets a card.
 
 ### v0.8.1: message all non-stop sessions; phone notifications; allowed commands
 

@@ -90,7 +90,11 @@ Every session gets a `--settings` file:
   narrow prefixes only, see `shared/commands.ts`). When auto mode's classifier refuses a command, the
   tool result says so; the engine turns that into a `blocked` question in the Inbox. Nothing waits on
   it: allowing sends Claude a message to run the command, and a finished session resumes with the
-  new rule.
+  new rule. The rules do not always hold for a chained command: `gh pr merge … 2>&1 | tail -3;
+  gh pr view …` was refused by the classifier in a session whose settings allowed `gh pr merge`, and
+  the same command with the same settings ran when replayed (2.1.335). So when every part of a
+  blocked command is covered by the rules (`guardVerdict`, where `2>&1` and `head`/`tail`/`grep`/`wc`
+  filters count as covered), the engine sends that message itself, once per command and session.
 - **allow** the everyday work of a task: `git add`, `git commit`, `gh pr create/comment/review/edit/ready`,
   `gh issue comment`, and, when the session works on a task branch (`shared/model.ts` `isTaskBranch`), pushing the current
   branch (`git push`, `git push [-u] origin HEAD`). Auto mode's classifier refused

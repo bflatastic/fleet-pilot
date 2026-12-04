@@ -12,6 +12,7 @@ import { Markdown } from '../components/Markdown'
 import { Badge, Card, Chip, Code, EmptyState, PageHeader, Row, SearchInput } from '../components/ui'
 import { ago } from '../lib/format'
 import { openSession, openTask, send } from '../lib/store'
+import { ItemRow } from './Github'
 import { taskMenu } from './Tasks'
 
 export const QUESTION_ICON: Record<QuestionKind, LucideIcon> = { question: CircleHelp, permission: ShieldCheck, plan: FileText, blocked: ShieldAlert, review: ListChecks }
@@ -131,17 +132,40 @@ const ANSWERS = 'flex flex-wrap gap-2 max-md:flex-col max-md:*:h-11 max-md:*:w-f
 
 /**
  * A command Claude Code's auto mode refused. Claude carried on without it, so nothing is waiting:
- * allowing it sends Claude back to run it.
+ * allowing it sends Claude back to run it. To decide, the card shows the pull request or issue the
+ * command acts on, and what Claude said when it stopped.
  */
-function BlockedAction({ s, q }: { s: AppState; q: Question }) {
+function BlockedAction({ s, q, repo }: { s: AppState; q: Question; repo?: string | null }) {
   const command = String((q.input as { command?: unknown } | null)?.command ?? '')
   const rules = allowPrefixes(command, s.settings.extraAllow)
   const answer = (a: Answer) => send({ type: 'answer', questionId: q.id, answer: a })
+  // `gh pr merge 7 …`: that pull request, when it is in the session's repository.
+  const target = /\bgh (pr|issue) [a-z-]+ (\d+)/.exec(command)
+  const otherRepo = /--repo[= ]["']?([\w.-]+\/[\w.-]+)/.exec(command)?.[1]
+  const github = q.repoId != null && (!otherRepo || otherRepo.toLowerCase() === repo?.toLowerCase()) ? s.github[q.repoId] : undefined
+  const isPr = target?.[1] === 'pr'
+  const item = target && github ? (isPr ? github.prs : github.issues).find((x) => x.number === Number(target[2])) : undefined
+  // Told to stop and explain, Claude ends its turn saying what the command was for.
+  const task = s.tasks.find((t) => t.id === q.taskId && t.sessionId === q.sessionId)
+  const note = task?.result && (task.finishedAt ?? 0) >= q.createdAt ? task.result : null
   return (
     <div className="space-y-3">
       <p className="text-sm">Claude Code's safety check stopped this command, and Claude carried on without it.</p>
       <Code maxHeight={220}>{command}</Code>
       {q.context && <p className="faint text-xs">{q.context}</p>}
+      {item && (
+        <div className="rounded-field border hairline">
+          <ItemRow s={s} rid={q.repoId!} item={item} isPr={isPr} selected={false} />
+        </div>
+      )}
+      {note && (
+        <div>
+          <div className="section-label mb-1">What Claude said</div>
+          <div className="scroll-thin max-h-60 overflow-y-auto rounded-field border hairline bg-base-200 p-4">
+            <Markdown repo={repo}>{note}</Markdown>
+          </div>
+        </div>
+      )}
       {rules.length > 0 && (
         <p className="faint text-xs">
           Always allow lets agents run {rules.map((r, i) => <span key={r}>{i > 0 && ', '}<code className="font-mono">{r} …</code></span>)} without this check from now on. Pushes to main stay blocked, and you can remove it in Settings.
@@ -299,7 +323,7 @@ export function QuestionCard({ s, q, compact = false }: { s: AppState; q: Questi
         </div>
       )}
 
-      {q.kind === 'blocked' && <BlockedAction s={s} q={q} />}
+      {q.kind === 'blocked' && <BlockedAction s={s} q={q} repo={repo?.github} />}
 
       {q.kind === 'review' && <ReviewOutcome q={q} repo={repo?.github} />}
 
