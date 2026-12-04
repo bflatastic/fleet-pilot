@@ -5,10 +5,11 @@
 ### Next: a session-first layout; PR Watch; stopping shows at once; non-stop fills every agent slot
 
 - The window is laid out around the sessions, like T3 Code. The sidebar lists every session under
-  its repository (a dot for how it is, the time since it last did something, or the word when it
-  needs you), with Pin and Archive under the pointer, its menu on a right click, and a **+** per
-  repository for a new session there. The fleet's pages sit in a compact list above it, which
-  folds into a row of icons. Drag the sidebar's edge to make it wider; Ctrl B hides it.
+  its repository (a dot while it runs or needs you, the time since it last did something, or the
+  word when it needs you), with Pin and Archive under the pointer, its menu on a right click, and a
+  **+** per repository for a new session there. The fleet's pages sit in a compact list above it,
+  which folds into a row of icons and scrolls away with the sessions; usage, the queue and Settings
+  are three slim rows at the bottom. Drag the sidebar's edge to make it wider; Ctrl B hides it.
 - An open session gets the whole panel: a one-line header (repository / title, status, numbers),
   the conversation in a centred column and the message box. Its changes, tool activity and
   instructions open in a panel on the right (Ctrl D), its terminal in a drawer below (Ctrl J);

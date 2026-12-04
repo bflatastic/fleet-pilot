@@ -73,9 +73,9 @@ function NavItem({ page, badge, icon = false }: { page: Page; badge?: number; ic
 }
 
 /** A small heading of the sidebar, with buttons on the right. `onToggle` makes it fold what is under it. */
-function SectionHeading({ label, folded, onToggle, children }: { label: string; folded?: boolean; onToggle?: () => void; children?: React.ReactNode }) {
+function SectionHeading({ label, folded, onToggle, className = '', children }: { label: string; folded?: boolean; onToggle?: () => void; className?: string; children?: React.ReactNode }) {
   return (
-    <div className="flex h-7 items-center gap-1 pl-2">
+    <div className={`flex h-7 items-center gap-1 pl-2 ${className}`}>
       {onToggle ? (
         <button className="section-label group flex min-w-0 flex-1 items-center gap-1 text-left hover:text-muted" aria-expanded={!folded} onClick={onToggle}>
           {label}
@@ -117,23 +117,27 @@ function Fleet({ s }: { s: AppState }) {
   )
 }
 
-/** What a row shows of how its session is: the dot, and a word on the right when it needs you. */
+/**
+ * What a row shows of how its session is: a dot while it runs or needs you, and then a word on the
+ * right. Finished and stopped sessions get no dot, so the ones that matter stand out.
+ */
 interface Look {
   tone: Tone
   pulse: boolean
+  dot: boolean
   flag: string | null
 }
 const lookOf = (s: AppState, x: Session): Look => {
   const look = sessionLook(s, x)
   const flag = look.stopping || look.stalled || x.status === 'waiting' || x.status === 'failed' ? look.label : null
-  return { tone: look.tone, pulse: look.pulse, flag }
+  return { tone: look.tone, pulse: look.pulse, dot: flag != null || isLive(x.status), flag }
 }
 
 /**
  * One session in the list. Memo: its props are the session's row, which keeps its identity until
  * the session changes, and plain values, so an update of the state redraws only the rows it touched.
  */
-const SessionRow = memo(function SessionRow({ x, selected, tone, pulse, flag }: { x: Session; selected: boolean; /** Changes once a minute, so the time is drawn again. */ now: number } & Look) {
+const SessionRow = memo(function SessionRow({ x, selected, tone, pulse, dot, flag }:{ x: Session; selected: boolean; /** Changes once a minute, so the time is drawn again. */ now: number } & Look) {
   const live = isLive(x.status)
   const beside = () => {
     const u = ui.get()
@@ -155,7 +159,7 @@ const SessionRow = memo(function SessionRow({ x, selected, tone, pulse, flag }: 
       onDoubleClick={() => openDialog({ kind: 'renameSession', id: x.id, title: x.title })}
       menu={() => sessionMenu(getAppState(), x, [beside() && { label: 'Open beside the open sessions', icon: Columns2, run: () => openBeside(x.id) }])}
     >
-      <Dot tone={tone} pulse={pulse} />
+      {dot ? <Dot tone={tone} pulse={pulse} /> : <span className="size-2 shrink-0" />}
       {x.pinned && <Pin size={11} className="-mr-0.5 shrink-0 text-primary" aria-label="Pinned" />}
       <span className={`min-w-0 flex-1 truncate ${selected ? 'font-medium text-base-content' : 'text-base-content/85'}`}>{x.title}</span>
       {/* The time gives way to the row's buttons under the pointer, or when the keyboard reaches the row. */}
@@ -195,13 +199,14 @@ const SessionRow = memo(function SessionRow({ x, selected, tone, pulse, flag }: 
 })
 
 /** A repository's heading: folds its sessions, and starts a new one there. */
-function RepoHeading({ repo, folded, busy }: { repo: Repo | null; folded: boolean; busy: Tone | null }) {
+function RepoHeading({ repo, folded, busy, empty }: { repo: Repo | null; folded: boolean; busy: Tone | null; empty: boolean }) {
   const name = repo?.name ?? 'No repository'
   const toggle = () => repo && ui.set((u) => ({ foldedRepos: folded ? u.foldedRepos.filter((id) => id !== repo.id) : [...u.foldedRepos, repo.id] }))
   const repoId = repo?.id ?? null
   return (
     <div
-      className="group flex h-7 items-center gap-1 rounded-md pr-1 pl-1.5 pointer-coarse:h-9 text-[13px] font-medium text-muted hover:bg-base-content/4 hover:text-base-content"
+      // A repository without sessions stays, for its +, but steps back.
+      className={`group flex h-7 items-center gap-1 rounded-md pr-1 pl-1.5 pointer-coarse:h-9 text-[13px] font-medium hover:bg-base-content/4 hover:text-base-content ${empty ? 'text-faint' : 'text-muted'}`}
       onContextMenu={(e) =>
         openMenu(e, [
           [
@@ -212,8 +217,8 @@ function RepoHeading({ repo, folded, busy }: { repo: Repo | null; folded: boolea
         ])
       }
     >
-      <button className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch text-left" aria-expanded={!folded} onClick={toggle} disabled={!repo}>
-        <ChevronRight size={13} className={`shrink-0 text-faint transition-transform ${folded ? '' : 'rotate-90'} ${repo ? '' : 'invisible'}`} />
+      <button className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch text-left" aria-expanded={!folded} onClick={toggle} disabled={!repo || empty}>
+        <ChevronRight size={13} className={`shrink-0 text-faint transition-transform ${folded ? '' : 'rotate-90'} ${repo && !empty ? '' : 'invisible'}`} />
         <span className="min-w-0 truncate">{name}</span>
         {/* Folded, a repository still says when one of its sessions runs or waits. */}
         {busy && <Dot tone={busy} />}
@@ -235,7 +240,7 @@ function Group({ s, g, folded, open, now }: { s: AppState; g: SessionGroup; fold
   const hidden = g.sessions.length - shown.length
   return (
     <div>
-      <RepoHeading repo={g.repo} folded={folded} busy={folded ? busy : null} />
+      <RepoHeading repo={g.repo} folded={folded} busy={folded ? busy : null} empty={!g.sessions.length} />
       {!folded && (
         <div className="space-y-px">
           {shown.map(([x, look]) => (
@@ -254,8 +259,11 @@ function Group({ s, g, folded, open, now }: { s: AppState; g: SessionGroup; fold
 
 const NO_PANES: string[] = []
 
-/** Every session, under its repository: the way into the conversations. Also the phone's Sessions page. */
-export function SessionList({ s }: { s: AppState }) {
+/**
+ * Every session, under its repository: the way into the conversations. Also the phone's Sessions page.
+ * `lead` scrolls with the list above it (the sidebar's fleet pages); its heading then stays in view.
+ */
+export function SessionList({ s, lead }: { s: AppState; lead?: React.ReactNode }) {
   const archived = useUi((u) => u.showArchived)
   const folded = useUi((u) => u.foldedRepos)
   const selected = useUi((u) => (u.page === 'sessions' ? u.selection.session : null))
@@ -268,8 +276,9 @@ export function SessionList({ s }: { s: AppState }) {
   const live = s.sessions.filter((x) => isLive(x.status)).length
   const any = groups.some((g) => g.sessions.length)
   return (
-    <section className="flex min-h-0 flex-1 flex-col">
-      <SectionHeading label={archived ? 'Archived sessions' : 'Sessions'}>
+    <section className="scroll-thin -mx-1 min-h-0 flex-1 overflow-y-auto px-1 pb-2">
+      {lead}
+      <SectionHeading label={archived ? 'Archived sessions' : 'Sessions'} className={lead ? 'sticky top-0 z-10 bg-base-300' : ''}>
         {live > 0 && !archived && <span className="faint mr-1 text-[11px] tabular-nums">{live} running</span>}
         <button className={`${SMALL} ${archived ? 'bg-base-content/8 text-base-content' : ''}`} title={archived ? 'Back to the sessions' : 'Show archived sessions'} aria-pressed={archived} onClick={() => ui.set({ showArchived: !archived })}>
           <Archive size={14} />
@@ -278,7 +287,7 @@ export function SessionList({ s }: { s: AppState }) {
           <SquarePen size={14} />
         </button>
       </SectionHeading>
-      <div className="scroll-thin -mx-1 min-h-0 flex-1 space-y-1 overflow-y-auto px-1 pb-2">
+      <div className="space-y-1">
         {!s.repos.length && !any ? (
           <Hint text="Add a repository to start sessions in it." action="Add repository" onClick={() => openDialog({ kind: 'addRepo', projectId: null })} />
         ) : archived && !any ? (
@@ -308,25 +317,28 @@ function Hint({ text, action, onClick }: { text: string; action?: string; onClic
   )
 }
 
-/** The queue's state and its pause button, then the Claude usage and Settings. */
+/** The Claude usage, the queue's state with its pause button, and Settings: flat rows like the pages above. */
 function Footer({ s, toasts }: { s: AppState; toasts: boolean }) {
   const live = s.sessions.filter((x) => isLive(x.status)).length
   const paused = s.settings.schedulerPaused
   return (
-    <div className="relative shrink-0 space-y-2 border-t border-base-content/6 py-3">
+    <div className="relative shrink-0 space-y-px border-t border-base-content/6 py-2">
       {/* Toasts dock over the sidebar's empty part, where they cover no content and no message box. */}
       {toasts && <Toasts className="absolute bottom-full left-0 w-full" />}
       <UsageMeter account={activeAccount(s)} named={s.accounts.length > 1} onClick={() => go('settings')} />
-      <div className="flex items-center gap-3 rounded-lg border border-base-content/8 bg-base-content/3 py-2 pr-2 pl-3">
-        <Dot tone={paused ? 'warning' : live ? 'primary' : 'success'} pulse={live > 0 && !paused} />
-        <div className="min-w-0 flex-1">
-          <div className="text-xs leading-4 font-medium">{paused ? 'Queue paused' : 'Queue running'}</div>
-          <div className="faint text-[11px] leading-4">
-            {live} of {s.settings.maxConcurrent} agents busy
-          </div>
-        </div>
+      <div className="flex h-7 items-center gap-2.5 pr-0.5 pl-2 text-[13px] pointer-coarse:h-9">
+        <span className="grid w-4 shrink-0 place-items-center">
+          <Dot tone={paused ? 'warning' : live ? 'primary' : 'success'} pulse={live > 0 && !paused} />
+        </span>
+        <span className="min-w-0 flex-1 truncate">
+          <span className="font-medium">{paused ? 'Queue paused' : 'Queue running'}</span>
+          <span className="faint text-[11px] tabular-nums">
+            {' '}
+            · {live} of {s.settings.maxConcurrent} busy
+          </span>
+        </span>
         <button
-          className="grid size-7 place-items-center rounded-md text-base-content/60 hover:bg-base-content/8 hover:text-base-content"
+          className={SMALL}
           title={paused ? 'Resume the queue' : 'Pause the queue (running sessions continue)'}
           aria-label={paused ? 'Resume the queue' : 'Pause the queue'}
           onClick={() => send({ type: 'setSchedulerPaused', paused: !paused })}
@@ -339,12 +351,19 @@ function Footer({ s, toasts }: { s: AppState; toasts: boolean }) {
   )
 }
 
+/** The fleet's pages scroll away with the sessions, so the list gets the sidebar's height. */
 function Body({ s, toasts }: { s: AppState; toasts: boolean }) {
   return (
     <>
-      <Fleet s={s} />
-      <div className="my-2 h-px shrink-0 bg-base-content/6" />
-      <SessionList s={s} />
+      <SessionList
+        s={s}
+        lead={
+          <>
+            <Fleet s={s} />
+            <div className="my-2 h-px bg-base-content/6" />
+          </>
+        }
+      />
       <Footer s={s} toasts={toasts} />
     </>
   )
