@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 
 import type { AppState, ChangeScope, Command, TerminalPlace } from '../shared/api'
 import type { NewAttachment } from '../shared/attachments'
+import { patchJson } from '../shared/state-patch'
 import { Engine, REMOTE_OFF } from './engine/engine'
 import { dataDir } from './paths'
 import { createRemote, followTailnet, tailnet } from './remote'
@@ -113,9 +114,9 @@ app.whenReady().then(() => {
   if (!primary) return
   try {
     engine = new Engine(dataDir(), {
-      onChange: (state) => {
-        toWindow('state', state)
-        remote?.push()
+      onChange: (state, patch) => {
+        toWindow('state', patchJson(patch))
+        remote?.push(patch)
         void syncRemote(state.settings.remoteAccess)
         if (nativeTheme.themeSource !== state.settings.theme) applyTheme(state.settings.theme)
       },
@@ -144,7 +145,7 @@ app.whenReady().then(() => {
   remote = createRemote(engine, path.join(import.meta.dirname, '../renderer'))
 
   ipcMain.on('command', (_e, cmd: Command) => engine?.command(cmd))
-  ipcMain.handle('state', () => engine?.state)
+  ipcMain.handle('state', () => engine?.stateJson())
   ipcMain.handle('transcript', (_e, id: string) => engine?.transcript(id) ?? [])
   ipcMain.handle('githubRepos', () => engine!.githubRepos())
   ipcMain.handle('search', (_e, query: string) => engine!.search(query))

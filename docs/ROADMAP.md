@@ -16,6 +16,11 @@
 - Opening Fleet Pilot while it already runs no longer pauses its running tasks. The second launch
   still opened the database before quitting, marked every running task "Interrupted: Fleet Pilot
   was closed" and left them paused for good.
+- Smoother with many agents, on the desktop and on a phone. The window got the whole state (19 MB
+  with 7 days of timeline) after nearly every change; now it gets only the parts that changed, as
+  phones did, and the timeline as new rows only. Updates go out at once, but at most four times a
+  second while agents are busy. The Overview, the Sessions page and the timeline no longer search
+  every timeline row on each redraw, and an open conversation is laid out again only when it changes.
 
 ### v0.8.1: message all non-stop sessions; phone notifications; allowed commands
 

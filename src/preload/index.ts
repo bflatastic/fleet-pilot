@@ -2,7 +2,7 @@
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 
-import type { Api, AppState, TerminalEvent } from '../shared/api'
+import type { Api, TerminalEvent } from '../shared/api'
 import type { TranscriptEntry } from '../shared/model'
 
 function subscribe<T>(channel: string, cb: (v: T) => void) {
@@ -14,8 +14,14 @@ function subscribe<T>(channel: string, cb: (v: T) => void) {
 const api: Api = {
   send: (cmd) => ipcRenderer.send('command', cmd),
   onState: (cb) => {
-    void ipcRenderer.invoke('state').then((s: AppState | undefined) => s && cb(s))
-    return subscribe('state', cb)
+    // A patch sent before the whole state was read is in it already.
+    let ready = false
+    void ipcRenderer.invoke('state').then((all: string | undefined) => {
+      if (!all) return
+      ready = true
+      cb(all)
+    })
+    return subscribe<string>('state', (patch) => ready && cb(patch))
   },
   transcript: (id) => ipcRenderer.invoke('transcript', id),
   onTranscript: (cb) => subscribe<TranscriptEntry>('transcript', cb),

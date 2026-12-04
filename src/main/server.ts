@@ -20,7 +20,7 @@ const flag = (name: string) => process.argv.includes(`--${name}`)
 const dir = dataDir()
 let remote: ReturnType<typeof createRemote> | null = null
 const engine = new Engine(dir, {
-  onChange: () => remote?.push(),
+  onChange: (_state, patch) => remote?.push(patch),
   onTranscript: (entry) => remote?.transcript(entry),
   onTerminal: (event) => remote?.terminal(event),
   // No desktop to show it on; phones that switched notifications on still get them.

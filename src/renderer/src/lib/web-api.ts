@@ -4,7 +4,7 @@
 
 import { useSyncExternalStore } from 'react'
 
-import type { Api, AppState, TerminalInfo } from '../../../shared/api'
+import type { Api, TerminalInfo } from '../../../shared/api'
 
 /** True in a browser, false in the desktop window. */
 export const REMOTE = !('api' in window)
@@ -51,7 +51,6 @@ function webApi(): Api {
     return (await r.json()) as T
   }
   const nothing = () => {}
-  let state = {} as AppState
   const terminal = async (request: object) => {
     const r = await fetch('/api/terminal', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request) })
     if (!r.ok) throw new Error(await r.text())
@@ -74,8 +73,12 @@ function webApi(): Api {
   }
   return {
     send: (cmd) => void fetch('/api/command', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cmd) }).catch(() => setOnline(false)),
-    // Each event carries only the top-level parts of the state that changed.
-    onState: (cb) => listen<Partial<AppState>>('state', (part) => cb((state = { ...state, ...part }))),
+    // Each event carries only the parts of the state that changed; the first, the whole state.
+    onState: (cb) => {
+      const handler = (e: MessageEvent<string>) => cb(e.data)
+      source.addEventListener('state', handler)
+      return () => source.removeEventListener('state', handler)
+    },
     transcript: (id) => get(`/api/transcript?id=${encodeURIComponent(id)}`),
     onTranscript: (cb) => listen('transcript', cb),
     attach: async (image) => {

@@ -15,6 +15,7 @@ import { IMAGE_EXT, MAX_FILE_BYTES, MAX_IMAGE_BYTES, imageMime, isAttachment, sp
 import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '../../shared/commands'
 import type { Answer, AppState, Changes, ChangeScope, Command, NewTask, RepeatedMessage, SearchHit, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
 import { BATCH_MAX, prKey, REPEAT_MINUTES } from '../../shared/api'
+import { stateDiff, type Patch } from '../../shared/state-patch'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
 import { describeWriteOp, parseRepoSlug, hasConflicts, mergePrs, summarizeChecks, writeOpArgs } from '../../shared/github'
 import type {
@@ -307,7 +308,8 @@ interface Refs {
 }
 
 export interface EngineHooks {
-  onChange(state: AppState): void
+  /** `patch`: what changed (see shared/state-patch.ts). */
+  onChange(state: AppState, patch: Patch): void
   onTranscript(entry: TranscriptEntry): void
   /** Output of a session terminal, for the pages that show it. */
   onTerminal?(event: TerminalEvent): void
@@ -316,6 +318,8 @@ export interface EngineHooks {
   seal(plain: string): string
   unseal(sealed: string): string
 }
+
+const EMIT_EVERY_MS = 250
 
 export const REMOTE_OFF: RemoteStatus = { port: 0, url: null, served: false, enableUrl: null, error: null }
 
@@ -347,6 +351,8 @@ export class Engine {
   private importing = new Set<string>()
   private timers: NodeJS.Timeout[] = []
   private emitTimer: NodeJS.Timeout | null = null
+  private lastEmit = 0
+  private diff = stateDiff()
   /** Last seen CI/review state per PR, to report changes. */
   private prState = new Map<string, string>()
 
@@ -542,10 +548,23 @@ export class Engine {
   /** Publishes state to the UI, coalescing bursts of changes. */
   private changed() {
     if (this.emitTimer || this.stopped) return
-    this.emitTimer = setTimeout(() => {
-      this.emitTimer = null
-      this.hooks.onChange(this.state)
-    }, 30)
+    // A lone change goes out at once (30 ms gathers what comes with it); while agents are busy, at
+    // most a few times a second: each one is a look over the whole state.
+    this.emitTimer = setTimeout(() => this.emit(), Math.max(30, this.lastEmit + EMIT_EVERY_MS - Date.now()))
+  }
+
+  private emit() {
+    if (this.emitTimer) clearTimeout(this.emitTimer)
+    this.emitTimer = null
+    this.lastEmit = Date.now()
+    const patch = this.diff.next(this.state)
+    if (patch) this.hooks.onChange(this.state, patch)
+  }
+
+  /** The whole state as JSON, up to date: for a page that connects. */
+  stateJson(): string {
+    if (!this.stopped) this.emit()
+    return this.diff.all()
   }
 
   private log(kind: ActivityKind, level: Level, message: string, refs: Refs = {}) {
