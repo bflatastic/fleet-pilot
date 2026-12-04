@@ -5,14 +5,18 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { AppState, NewTask } from '../src/shared/api'
 import { fileMark, withAttachments, withImages } from '../src/shared/attachments'
 import type { Settings, TaskStatus } from '../src/shared/model'
-import { isTerminal, questionChoices } from '../src/shared/model'
+import { isLive, isTerminal, questionChoices } from '../src/shared/model'
 import { Engine } from '../src/main/engine/engine'
 import { tempRepo } from './helpers'
+
+// PR Watch reads comments from GitHub: the tests say what is there.
+const prNotes = vi.hoisted(() => vi.fn())
+vi.mock('../src/main/engine/github', async (actual) => ({ ...(await actual<typeof import('../src/main/engine/github')>()), prNotes }))
 
 const FAKE = path.resolve('tests/fake-claude.mjs')
 /** One transparent pixel. */
@@ -1221,4 +1225,83 @@ describe('engine with Gemini', () => {
     expect(received(log).some((m) => m.method === 'session/cancel' && m.params!.sessionId === e.state.sessions[0].thread)).toBe(true)
     expect(received(log).every((m) => m.argv || m.jsonrpc === '2.0')).toBe(true)
   })
+})
+
+describe('PR Watch', () => {
+  it('wakes the session behind a pull request on a new failure, conflict or comment, once each, up to a limit', async () => {
+    const { e, repoId } = await setup({ requireApproval: false })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Fix login', 'open a pull request') })
+    await waitFor(e, 'completion', (s) => status(s, 'Fix login') === 'completed')
+    const t = e.state.tasks[0]
+    const sid = t.sessionId!
+    const ended = e.state.sessions.find((x) => x.id === sid)!.endedAt!
+    const at = (ms: number) => new Date(ended + ms).toISOString()
+    const ok = <T,>(value: T) => ({ status: 'fulfilled' as const, value })
+    const run = (n: number) => ({ name: 'test', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: `https://ci/run/${n}` })
+    const pr = (over: object = {}) => ({
+      number: 12, title: 'Fix login', body: '', url: 'https://github.com/acme/widget/pull/12', author: null, labels: [], headRefName: t.branch!, baseRefName: 'main',
+      isDraft: false, mergeable: 'MERGEABLE', reviewDecision: null, statusCheckRollup: [run(1)], additions: 1, deletions: 0, changedFiles: 1, updatedAt: at(1000), ...over,
+    })
+    const fetched = (prs: object[]) => {
+      // The repository is on GitHub. Set each time: a look at the checkout that finishes late (it has no remote) clears it.
+      e.state.repos[0].github = 'acme/widget'
+      e.state.github[repoId] = { issues: [], prs: [], loading: false, error: null, fetchedAt: Date.now() }
+      ;(e as unknown as { onGithubFetched(id: number, i: unknown, p: unknown): void }).onGithubFetched(repoId, ok([]), ok(prs))
+    }
+    const woken = () => e.state.activity.filter((a) => a.message.startsWith('PR Watch woke')).map((a) => a.message)
+    const turns = () => e.transcript(sid).filter((x) => x.kind === 'user' && x.text.startsWith('PR Watch:')).map((x) => x.text)
+    const idle = () => waitFor(e, 'the woken turn to end', (s) => !s.sessions.some((x) => x.id === sid && isLive(x.status)) && s.queued[sid] == null)
+
+    // A failing check and a review since the session ended: one wake with both.
+    prNotes.mockResolvedValueOnce(new Map([[12, [{ author: 'ana', review: 'CHANGES_REQUESTED', body: 'Handle the empty password.', url: 'https://github.com/acme/widget/pull/12#r1', at: at(500) }]]]))
+    fetched([pr()])
+    await waitFor(e, 'the wake', () => turns().length === 1)
+    expect(prNotes).toHaveBeenCalledWith('acme/widget', [12])
+    expect(turns()[0]).toContain('- test: https://ci/run/1')
+    expect(turns()[0]).toContain('- @ana requested changes: "Handle the empty password." https://github.com/acme/widget/pull/12#r1')
+    expect(woken()).toEqual([`PR Watch woke #${t.id} Fix login: PR #12 Fix login has a failing check (test), a new review or comment (@ana)`])
+    expect(e.state.activity.find((a) => a.message.startsWith('PR Watch woke'))).toMatchObject({ sessionId: sid, taskId: t.id })
+    await idle()
+    // The task stays done; its session did the follow-up.
+    expect(status(e.state, 'Fix login')).toBe('completed')
+
+    // The same failure again, and nothing new said: nobody is woken, and the comments aren't read again.
+    fetched([pr()])
+    await new Promise((r) => setTimeout(r, 200))
+    expect(turns()).toHaveLength(1)
+    expect(prNotes).toHaveBeenCalledTimes(1)
+
+    // Not while the queue is paused, nor with PR Watch off.
+    e.command({ type: 'setSchedulerPaused', paused: true })
+    fetched([pr({ mergeable: 'CONFLICTING' })])
+    e.command({ type: 'setSchedulerPaused', paused: false })
+    e.command({ type: 'updateSettings', settings: { prWatch: false } })
+    fetched([pr({ statusCheckRollup: [run(2)] })])
+    await new Promise((r) => setTimeout(r, 200))
+    expect(turns()).toHaveLength(1)
+    e.command({ type: 'updateSettings', settings: { prWatch: true } })
+
+    // A conflict, then new failing runs: a wake each, until the limit.
+    fetched([pr({ mergeable: 'CONFLICTING' })])
+    await waitFor(e, 'the conflict wake', () => turns().length === 2)
+    expect(turns()[1]).toContain('It now conflicts with `main`')
+    expect(turns()[1]).not.toContain('Failing checks')
+    await idle()
+    for (let n = 3; n <= 6; n++) {
+      fetched([pr({ statusCheckRollup: [run(n)], mergeable: 'CONFLICTING' })])
+      if (n < 6) {
+        await waitFor(e, `wake for run ${n}`, () => turns().length === n)
+        await idle()
+      }
+    }
+    await waitFor(e, 'the hand-back', (s) => s.activity.some((a) => a.message.startsWith('PR Watch stopped waking')))
+    expect(e.state.activity[0]).toMatchObject({ level: 'warning', message: `PR Watch stopped waking #${t.id} Fix login after 5 times: PR #12 Fix login has a failing check (test)` })
+    expect(turns()).toHaveLength(5)
+
+    // Kept in the database for the next start, and forgotten once the pull request is merged or closed.
+    const stored = (e as unknown as { store: { kv(k: string, d: unknown): Record<string, { wakes: number }> } }).store
+    expect(stored.kv('prWatch', {})[`${repoId}:12`]).toMatchObject({ wakes: 6 })
+    fetched([])
+    expect(stored.kv('prWatch', {})).toEqual({})
+  }, 90_000)
 })

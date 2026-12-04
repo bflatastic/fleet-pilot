@@ -2,8 +2,18 @@
 
 ## Done
 
-### Next: stopping shows at once; non-stop fills every agent slot
+### Next: stopping shows at once; non-stop fills every agent slot; PR Watch
 
+- **PR Watch** (Settings → Tasks & pull requests, on by default): when a pull request an agent
+  opened or worked on gets a failing check, a merge conflict, or a new review or comment, the
+  session behind it wakes up and is told what changed: the failing checks with their links, the
+  conflict, and who reviewed or commented with an excerpt. Each change wakes it once; after five
+  wakes on one pull request it stops and notifies you. Merged and closed pull requests, paused and
+  cancelled tasks, sessions you stopped, reviews of someone else's pull request and your own
+  comments (agents comment as you) don't wake anyone, and neither does anything while the queue is
+  paused. It rides on the GitHub refresh, which runs every two minutes for a repository while one of
+  its pull requests is watched; comments are only read for pull requests GitHub marks as updated.
+  Each wake is in Activity.
 - **Fleet Pilot for iPhone** (`mobile/`): a native app with the iOS look (glass tab bar, large
   titles, sheets, menus, haptics): Overview, Inbox (questions, plans, permissions, blocked
   actions with their pull request), Sessions with the live conversation and a composer that

@@ -16,7 +16,7 @@ import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '..
 import type { Answer, AppState, Changes, ChangeScope, Command, Device, NewTask, RepeatedMessage, SearchHit, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
 import { BATCH_MAX, prKey, REPEAT_MINUTES } from '../../shared/api'
 import { stateDiff, type Patch } from '../../shared/state-patch'
-import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
+import type { Issue, PrNote, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
 import { describeWriteOp, parseRepoSlug, hasConflicts, mergePrs, summarizeChecks, writeOpArgs } from '../../shared/github'
 import type {
   Activity,
@@ -46,7 +46,7 @@ import type {
   TranscriptEntry,
   UsageWindow,
 } from '../../shared/model'
-import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_EFFORTS, AGENT_LABEL, AGENT_OPTIONS, DEFAULT_ACCOUNT, NO_PIPELINE, WORKFLOW_NEW_APP, WORKFLOW_TRIAGE, isLimited, usageLabel, usageLevel, isActive, isLive, isTaskBranch, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL, taskBranch } from '../../shared/model'
+import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_EFFORTS, AGENT_LABEL, AGENT_OPTIONS, DEFAULT_ACCOUNT, NO_PIPELINE, PR_WATCH_WAKES, WORKFLOW_NEW_APP, WORKFLOW_PR_REVIEW, WORKFLOW_TRIAGE, isLimited, usageLabel, usageLevel, isActive, isLive, isTaskBranch, isTerminal, isWaiting, SESSION_STATUS_LABEL, TASK_STATUS_LABEL, taskBranch } from '../../shared/model'
 import * as claude from './claude'
 import { AcpProcess } from './acp'
 import { CodexProcess } from './codex'
@@ -67,6 +67,9 @@ import {
   nextRunnable,
   nextUp,
   now,
+  prWatchMessage,
+  prWatchSummary,
+  type PrWatchMark,
   queueOrder,
   reorder,
   resetText,
@@ -78,6 +81,7 @@ import {
   templateVars,
   handOn,
   truncate,
+  watchPr,
   wouldCycle,
 } from './core'
 import * as git from './git'
@@ -379,6 +383,11 @@ command`). */
   /** Paired iPhone apps, with their token's hash (see `pair`). Loaded once `store` is open. */
   private devices: StoredDevice[] = []
   private pairFailures = 0
+  /** What PR Watch last saw per pull request (`prKey`); kept, so a restart wakes nobody twice. */
+  private prWatch: Record<string, PrWatchMark>
+  /** Repositories whose PR Watch is reading comments, so a quick second refresh doesn't wake twice. */
+  private watching = new Set<Id>()
+  private readonly bootAt = now()
 
   constructor(
     dataDir: string,
@@ -407,6 +416,7 @@ command`). */
     const settings = this.store.settings()
     this.devices = this.store.kv<StoredDevice[]>('devices', [])
     this.limited = this.store.kv('limited', { tasks: [], sessions: [] })
+    this.prWatch = this.store.kv('prWatch', {})
     this.state = {
       dataDir,
       cloneRoot: cloneRoot(settings),
@@ -2544,9 +2554,10 @@ ${command}`)
   }
 
   private autoRefreshGithub() {
+    const watched = new Set(this.state.settings.prWatch ? Object.keys(this.prWatch).map((k) => Number(k.split(':')[0])) : [])
     for (const r of this.state.repos) {
-      // Non-stop work wants new issues and pull requests soon, whatever the setting.
-      const minutes = this.state.nonStop[r.id] ? NONSTOP_REFRESH_MINUTES : this.state.settings.githubRefreshMinutes
+      // Non-stop work and PR Watch want news soon, whatever the setting.
+      const minutes = this.state.nonStop[r.id] || watched.has(r.id) ? NONSTOP_REFRESH_MINUTES : this.state.settings.githubRefreshMinutes
       const g = this.state.github[r.id]
       if (minutes && r.github && (!g || (!g.loading && (g.fetchedAt ?? 0) < now() - minutes * 60_000))) this.refreshGithub(r.id)
     }
@@ -2627,9 +2638,89 @@ ${command}`)
           this.log('github', sum.failed || hasConflicts(pr) ? 'warning' : 'info', `PR #${pr.number} ${truncate(pr.title, 60)}: ${key}`, { repo: repoId })
         }
       }
+      void this.watchPrs(repoId, prs.value)
     }
     g.fetchedAt = now()
     this.changed()
+  }
+
+  /**
+   * The session to wake about a pull request: that of the task that opened it (its head is the
+   * task's branch) or was started from it (not a review of someone's), once that task is over and its
+   * session has ended by itself. Nobody while the task is queued, running, paused or cancelled, while
+   * the queue is paused, or when the developer stopped the session (they took over).
+   */
+  private prSession(repoId: Id, pr: PullRequest): Session | null {
+    if (this.state.settings.schedulerPaused) return null
+    let task: Task | undefined
+    for (const t of this.state.tasks) {
+      const mine = t.branch === pr.headRefName || (t.source === 'pr' && t.sourceNumber === pr.number && t.workflow !== WORKFLOW_PR_REVIEW)
+      if (t.repoId === repoId && mine && (!task || t.id > task.id)) task = t
+    }
+    if (!task || (task.status !== 'completed' && task.status !== 'failed')) return null
+    const s = this.session(task.review?.coder ?? task.sessionId ?? '')
+    return s && !this.live.has(s.id) && s.status !== 'stopped' && fs.existsSync(s.cwd) ? s : null
+  }
+
+  /**
+   * PR Watch, on each GitHub refresh: the session behind a pull request is woken and told when a
+   * check fails, the pull request starts to conflict, or someone reviews or comments on it. Only
+   * changes count (see `watchPr`), up to `PR_WATCH_WAKES` per pull request. Comments are read only
+   * for pull requests GitHub marks as updated. Pull requests first seen with a session that ended
+   * before Fleet Pilot started are taken as they are, so turning it on wakes nobody for old news.
+   */
+  private async watchPrs(repoId: Id, prs: PullRequest[]) {
+    const open = new Set(this.state.github[repoId]?.prs.map((p) => prKey(repoId, p.number)))
+    const gone = Object.keys(this.prWatch).filter((k) => k.startsWith(`${repoId}:`) && !open.has(k))
+    for (const k of gone) delete this.prWatch[k]
+    if (gone.length) this.store.setKv('prWatch', this.prWatch)
+    const slug = this.repo(repoId)?.github
+    if (!this.state.settings.prWatch || !slug || this.watching.has(repoId)) return
+    const fresh = (s: Session) => (s.endedAt ?? 0) >= this.bootAt
+    const read = prs.filter((pr) => {
+      const s = this.prSession(repoId, pr)
+      const mark = this.prWatch[prKey(repoId, pr.number)]
+      return s && (mark ? mark.updatedAt !== pr.updatedAt : fresh(s))
+    })
+    let notes = new Map<number, PrNote[]>()
+    if (read.length) {
+      this.watching.add(repoId)
+      try {
+        notes = await github.prNotes(slug, read.map((p) => p.number))
+      } catch (e) {
+        this.log('github', 'info', `PR Watch could not read the comments on ${slug}: ${truncate((e as Error).message, 160)}`, { repo: repoId })
+      } finally {
+        this.watching.delete(repoId)
+      }
+    }
+    // Sessions may have started or the setting changed while the comments were read.
+    if (!this.state.settings.prWatch) return
+    let dirty = false
+    for (const pr of prs) {
+      const s = this.prSession(repoId, pr)
+      if (!s) continue
+      const k = prKey(repoId, pr.number)
+      const last = this.prWatch[k]
+      // A first look tells what happened since the session ended, or nothing for one older than this run.
+      const start = fresh(s) ? { seen: s.endedAt!, updatedAt: '' } : { seen: now(), updatedAt: pr.updatedAt }
+      const { mark, change } = watchPr(pr, notes.get(pr.number) ?? null, last ?? { failed: [], conflict: false, wakes: 0, ...start })
+      this.prWatch[k] = mark
+      dirty ||= JSON.stringify(mark) !== JSON.stringify(last)
+      if (!change || (!last && !fresh(s))) continue
+      const where = `PR #${pr.number} ${truncate(pr.title, 60)}`
+      mark.wakes++
+      if (mark.wakes > PR_WATCH_WAKES) {
+        // Told once, then left alone: the developer has the rest.
+        if (mark.wakes === PR_WATCH_WAKES + 1) {
+          this.log('github', 'warning', `PR Watch stopped waking ${s.title} after ${PR_WATCH_WAKES} times: ${where} has ${prWatchSummary(change)}`, this.sessionRefs(s.id))
+          this.notify('Pull request needs you', `${where}: ${prWatchSummary(change)}`, s.id)
+        }
+        continue
+      }
+      this.log('github', 'info', `PR Watch woke ${s.title}: ${where} has ${prWatchSummary(change)}`, this.sessionRefs(s.id))
+      this.sendMessage(s.id, prWatchMessage(pr, change))
+    }
+    if (dirty) this.store.setKv('prWatch', this.prWatch)
   }
 
   /** A busy repository has more open pull requests than the detailed listing: the rest come in light form. */

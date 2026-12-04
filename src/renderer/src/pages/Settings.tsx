@@ -7,7 +7,7 @@ import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'r
 import type { AppState, EnvCheck, RemoteStatus } from '../../../shared/api'
 import { isRulePrefix } from '../../../shared/commands'
 import type { MergePolicy, Settings } from '../../../shared/model'
-import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_EFFORTS, AGENT_LABEL, agentChoices, CLAUDE_MODELS, DEFAULT_ACCOUNT, isLimited, MERGE_POLICY_LABEL } from '../../../shared/model'
+import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_EFFORTS, AGENT_LABEL, agentChoices, CLAUDE_MODELS, DEFAULT_ACCOUNT, isLimited, MERGE_POLICY_LABEL, PR_WATCH_WAKES } from '../../../shared/model'
 import { IPhoneApp } from '../components/Pairing'
 import { usageSummary } from '../components/Usage'
 import { Badge, Banner, Card, PageHeader, SettingRow, Segmented, Toggle } from '../components/ui'
@@ -351,6 +351,9 @@ export function SettingsPage({ s }: { s: AppState }) {
               <select className="select select-sm w-72" aria-label="Pull request merges" value={v.mergePolicy} onChange={(e) => save({ mergePolicy: e.target.value as MergePolicy })}>
                 {(Object.keys(MERGE_POLICY_LABEL) as MergePolicy[]).map((k) => <option key={k} value={k}>{MERGE_POLICY_LABEL[k]}</option>)}
               </select>
+            </SettingRow>
+            <SettingRow title="PR Watch" description={`When a pull request an agent opened or worked on gets a failing check, a merge conflict, or a new review or comment, its session wakes up, is told what changed, and fixes it. Not for merged or closed pull requests, paused or cancelled tasks, or sessions you stopped. Your own comments don't count, as agents comment as you. Up to ${PR_WATCH_WAKES} wakes per pull request, then it notifies you.`}>
+              <Toggle label="PR Watch" checked={v.prWatch} onChange={(prWatch) => save({ prWatch })} />
             </SettingRow>
             <SettingRow title="Require approval" description="New tasks wait in the Inbox for your approval before they can run. Starting from Issues & PRs counts as approval.">
               <Toggle label="Require approval" checked={v.requireApproval}onChange={(requireApproval) => save({ requireApproval })} />

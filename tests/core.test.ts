@@ -17,6 +17,9 @@ import {
   nextUp,
   NONSTOP_COOLDOWN,
   openDependencies,
+  prWatchMessage,
+  prWatchSummary,
+  type PrWatchMark,
   render,
   reorder,
   slugify,
@@ -26,9 +29,11 @@ import {
   handoffMessage,
   truncate,
   VARIABLES,
+  watchPr,
   wouldCycle,
 } from '../src/main/engine/core'
-import { describeWriteOp, summarizeChecks, writeOpArgs } from '../src/shared/github'
+import type { PrNote, PullRequest } from '../src/shared/github'
+import { describeWriteOp, summarizeChecks, toPrNotes, writeOpArgs } from '../src/shared/github'
 import type { Repo, Rule, Task, TaskStatus } from '../src/shared/model'
 import { nonStopSessions, questionChoices, questionSummary } from '../src/shared/model'
 import type { Session } from '../src/shared/model'
@@ -274,5 +279,86 @@ describe('non-stop work', () => {
       done(6, 4, 'issue', long),
     ]
     expect(nextUp(items, tasks, 1, at, 10).map((x) => x.number)).toEqual([1])
+  })
+})
+
+describe('PR Watch', () => {
+  const check = (name: string, conclusion: string, run = 1) => ({ name, status: 'COMPLETED', conclusion, detailsUrl: `https://ci/${name}/${run}` })
+  const pr = (over: Partial<PullRequest> = {}): PullRequest => ({
+    number: 7, title: 'Fix login', body: '', url: 'https://github.com/a/b/pull/7', author: null, labels: [], headRefName: 'bug/3-login', baseRefName: 'main',
+    isDraft: false, mergeable: 'MERGEABLE', reviewDecision: null, statusCheckRollup: [check('lint', 'SUCCESS')], additions: 1, deletions: 0, changedFiles: 1, updatedAt: '2026-12-01T10:00:00Z', ...over,
+  })
+  const note = (author: string, at: string, review: string | null = null): PrNote => ({ author, review, body: `<!-- bot -->\n Please   fix ${author}`, url: `u/${author}`, at })
+  const start: PrWatchMark = { failed: [], conflict: false, seen: Date.parse('2026-12-01T09:00:00Z'), updatedAt: '', wakes: 0 }
+
+  it('wakes on a check going failed, once per failing run', () => {
+    const first = watchPr(pr({ statusCheckRollup: [check('lint', 'SUCCESS'), check('test', 'FAILURE')] }), null, start)
+    expect(first.change?.failing.map((c) => c.name)).toEqual(['test'])
+    // The same failing run again: nothing new.
+    expect(watchPr(pr({ statusCheckRollup: [check('test', 'FAILURE')] }), null, first.mark).change).toBeNull()
+    // Pending after a push, then failing in the new run: new again.
+    const pending = watchPr(pr({ statusCheckRollup: [{ name: 'test', status: 'IN_PROGRESS' }] }), null, first.mark)
+    expect(pending.change).toBeNull()
+    expect(watchPr(pr({ statusCheckRollup: [check('test', 'FAILURE', 2)] }), null, pending.mark).change?.failing).toHaveLength(1)
+    // Checks GitHub could not list keep what was seen.
+    expect(watchPr(pr({ statusCheckRollup: null }), null, first.mark).mark.failed).toEqual(first.mark.failed)
+  })
+
+  it('wakes when the pull request starts to conflict, not while it stays so or is unknown', () => {
+    const c = watchPr(pr({ mergeable: 'CONFLICTING' }), null, start)
+    expect(c.change).toMatchObject({ conflict: true, failing: [], notes: [] })
+    expect(watchPr(pr({ mergeable: 'UNKNOWN' }), null, c.mark)).toMatchObject({ change: null, mark: { conflict: true } })
+    expect(watchPr(pr({ mergeable: 'CONFLICTING' }), null, c.mark).change).toBeNull()
+    const fixed = watchPr(pr(), null, c.mark).mark
+    expect(watchPr(pr({ mergeable: 'CONFLICTING' }), null, fixed).change?.conflict).toBe(true)
+  })
+
+  it('tells only comments and reviews newer than the last ones told', () => {
+    const notes = [note('ana', '2026-12-01T08:00:00Z'), note('bo', '2026-12-01T09:30:00Z', 'CHANGES_REQUESTED')]
+    const r = watchPr(pr(), notes, start)
+    expect(r.change?.notes.map((n) => n.author)).toEqual(['bo'])
+    expect(r.mark).toMatchObject({ seen: Date.parse('2026-12-01T09:30:00Z'), updatedAt: '2026-12-01T10:00:00Z' })
+    expect(watchPr(pr(), notes, r.mark).change).toBeNull()
+    // Not read this time: the comments are read again when the pull request moves.
+    expect(watchPr(pr({ updatedAt: 'later' }), null, r.mark).mark.updatedAt).toBe('2026-12-01T10:00:00Z')
+  })
+
+  it('names what changed, with links and excerpts', () => {
+    const change = { failing: [{ ...check('test', 'FAILURE'), workflowName: 'CI' }], conflict: true, notes: [note('bo', '2026-12-01T09:30:00Z', 'CHANGES_REQUESTED'), note('cy', '2026-12-01T09:31:00Z')] }
+    expect(prWatchSummary(change)).toBe('a failing check (CI / test), a merge conflict, 2 new reviews and comments (@bo, @cy)')
+    const text = prWatchMessage(pr(), change)
+    expect(text).toContain('pull request #7 (Fix login)')
+    expect(text).toContain('- CI / test: https://ci/test/1')
+    expect(text).toContain('conflicts with `main`: bring `bug/3-login` up to date')
+    expect(text).toContain('- @bo requested changes: "Please fix bo" u/bo')
+    expect(text).toContain('- @cy: "Please fix cy" u/cy')
+  })
+})
+
+describe('toPrNotes', () => {
+  const author = (login: string, bot = false) => ({ login, __typename: bot ? 'Bot' : 'User' })
+  it('leaves out my own comments, bots\' comments, approvals and empty reviews; keeps bots\' reviews', () => {
+    const notes = toPrNotes(
+      {
+        comments: { nodes: [
+          { author: author('me'), body: 'pushed a fix', url: 'c1', createdAt: '2026-12-01T10:00:00Z' },
+          { author: author('vercel', true), body: 'preview ready', url: 'c2', createdAt: '2026-12-01T10:01:00Z' },
+          { author: author('ana'), body: 'still broken on Safari', url: 'c3', createdAt: '2026-12-01T10:05:00Z' },
+        ] },
+        reviews: { nodes: [
+          { author: author('bo'), state: 'APPROVED', body: 'lgtm', url: 'r1', submittedAt: '2026-12-01T10:02:00Z', comments: { nodes: [] } },
+          { author: author('copilot-pull-request-reviewer'), state: 'COMMENTED', body: '', url: 'r2', submittedAt: '2026-12-01T10:03:00Z', comments: { nodes: [{ path: 'src/a.ts', body: 'null check' }] } },
+          { author: author('cy'), state: 'COMMENTED', body: '', url: 'r3', submittedAt: '2026-12-01T10:04:00Z', comments: { nodes: [] } },
+          { author: author('di'), state: 'CHANGES_REQUESTED', body: '', url: 'r4', submittedAt: '2026-12-01T10:00:30Z', comments: { nodes: [] } },
+          { author: author('ed'), state: 'PENDING', body: 'draft', url: 'r5', submittedAt: null, comments: { nodes: [] } },
+        ] },
+      },
+      'me',
+    )
+    expect(notes.map((n) => [n.author, n.review, n.body])).toEqual([
+      ['di', 'CHANGES_REQUESTED', ''],
+      ['copilot-pull-request-reviewer', 'COMMENTED', 'src/a.ts: null check'],
+      ['ana', null, 'still broken on Safari'],
+    ])
   })
 })

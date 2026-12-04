@@ -2,8 +2,8 @@
 // No I/O here, so everything is unit-tested in tests/core.test.ts.
 
 import { withoutImages } from '../../shared/attachments'
-import type { Issue, PullRequest } from '../../shared/github'
-import { hasConflicts, summarizeChecks } from '../../shared/github'
+import type { Check, Issue, PrNote, PullRequest } from '../../shared/github'
+import { checkLabel, checkState, checkUrl, hasConflicts, summarizeChecks } from '../../shared/github'
 import type { Id, Repo, Task, TaskSource, TaskStatus, TranscriptEntry } from '../../shared/model'
 import { isTerminal, WORKFLOW_FEATURE, WORKFLOW_FIX, WORKFLOW_TRIAGE } from '../../shared/model'
 
@@ -292,4 +292,79 @@ export function handoffMessage(entries: Pick<TranscriptEntry, 'kind' | 'text'>[]
     ...recent.map(quote),
     'Carry on from here. Look at the state of the folder first (`git status`, `git log`): the work done so far is there.',
   ].join('\n\n')
+}
+
+// ----- PR Watch ---------------------------------------------------------------------------
+
+/** What PR Watch last saw of a pull request, so only a change wakes its session, and only once. */
+export interface PrWatchMark {
+  /** Failing check runs, by name and link: a new push or a re-run fails as a new one. */
+  failed: string[]
+  conflict: boolean
+  /** The newest comment or review already told (ms). */
+  seen: number
+  /** The pull request's `updatedAt` when its comments were last read: they are read again only when it moves. */
+  updatedAt: string
+  wakes: number
+}
+
+export interface PrWatchChange {
+  /** Every failing check, when one of them is new. */
+  failing: Check[]
+  /** It started to conflict with its base branch. */
+  conflict: boolean
+  notes: PrNote[]
+}
+
+const checkId = (c: Check) => `${checkLabel(c)} ${checkUrl(c) ?? ''}`
+
+/**
+ * Compares a pull request with what was seen of it last time. `notes` is null when its comments
+ * were not read this time. Checks or mergeability GitHub does not know yet keep the last answer.
+ */
+export function watchPr(pr: PullRequest, notes: PrNote[] | null, mark: PrWatchMark): { mark: PrWatchMark; change: PrWatchChange | null } {
+  const failing = pr.statusCheckRollup?.filter((c) => checkState(c) === 'failed') ?? null
+  const failed = failing?.map(checkId) ?? mark.failed
+  const mergeable = pr.mergeable?.toUpperCase()
+  const conflict = mergeable === 'CONFLICTING' || mergeable === 'MERGEABLE' ? mergeable === 'CONFLICTING' : mark.conflict
+  const fresh = (notes ?? []).filter((n) => Date.parse(n.at) > mark.seen)
+  const next = { ...mark, failed, conflict, seen: Math.max(mark.seen, ...fresh.map((n) => Date.parse(n.at))), updatedAt: notes ? pr.updatedAt : mark.updatedAt }
+  const newFailure = failed.some((id) => !mark.failed.includes(id))
+  const newConflict = conflict && !mark.conflict
+  const change = newFailure || newConflict || fresh.length ? { failing: newFailure ? failing! : [], conflict: newConflict, notes: fresh } : null
+  return { mark: next, change }
+}
+
+const count = (n: number, one: string, many = `${one}s`) => `${n === 1 ? 'a' : n} ${n === 1 ? one : many}`
+const authors = (notes: PrNote[]) => [...new Set(notes.map((n) => `@${n.author}`))].join(', ')
+
+/** One line for the activity feed: "1 failing check (test), a merge conflict, 2 new comments (@ana)". */
+export const prWatchSummary = (c: PrWatchChange) =>
+  [
+    c.failing.length ? `${count(c.failing.length, 'failing check')} (${c.failing.map(checkLabel).join(', ')})` : '',
+    c.conflict ? 'a merge conflict' : '',
+    c.notes.length ? `${count(c.notes.length, 'new review or comment', 'new reviews and comments')} (${authors(c.notes)})` : '',
+  ].filter(Boolean).join(', ')
+
+const NOTES_SHOWN = 6
+const REVIEW_STATE: Record<string, string> = { CHANGES_REQUESTED: 'requested changes', COMMENTED: 'reviewed' }
+
+/** What a session woken by PR Watch is told: what changed, with names and links, and what to do. */
+export function prWatchMessage(pr: PullRequest, c: PrWatchChange): string {
+  const parts = [`PR Watch: your pull request #${pr.number} (${pr.title}) changed since your last turn. ${pr.url}`]
+  if (c.failing.length) parts.push(['Failing checks:', ...c.failing.map((x) => `- ${checkLabel(x)}${checkUrl(x) ? `: ${checkUrl(x)}` : ''}`)].join('\n'))
+  if (c.conflict) parts.push(`It now conflicts with \`${pr.baseRefName}\`: bring \`${pr.headRefName}\` up to date with it and resolve the conflicts.`)
+  if (c.notes.length) {
+    const shown = c.notes.slice(-NOTES_SHOWN)
+    const more = c.notes.length - shown.length
+    parts.push(
+      [
+        'New reviews and comments:',
+        ...(more ? [`- (${more} earlier ones are left out; read them on the pull request)`] : []),
+        ...shown.map((n) => `- @${n.author}${n.review ? ` ${REVIEW_STATE[n.review] ?? n.review.toLowerCase().replace(/_/g, ' ')}` : ''}: "${truncate(n.body.replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim(), 240)}" ${n.url}`),
+      ].join('\n'),
+    )
+  }
+  parts.push(`Look into it, fix what is yours to fix on \`${pr.headRefName}\`, push, and wait for the checks. Answer review comments on the pull request when they need a reply. If something needs the developer instead, say so and stop.`)
+  return parts.join('\n\n')
 }

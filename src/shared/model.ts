@@ -302,6 +302,8 @@ export const WORKFLOW_NEW_APP = 'new-app'
 export const WORKFLOW_TRIAGE = 'issue-triage'
 export const WORKFLOW_FIX = 'bug-fix'
 export const WORKFLOW_FEATURE = 'feature'
+/** Reviews someone's pull request: PR Watch leaves its findings to the author rather than waking it. */
+export const WORKFLOW_PR_REVIEW = 'pr-review'
 
 /** A task branch says what the work is: `bug/12-login-crash`, `feat/…`. Other workflows use `task/`. */
 const BRANCH_PREFIX: Record<string, string> = {
@@ -491,7 +493,12 @@ export interface Settings {
   theme: 'dark' | 'light' | 'system'
   githubRefreshMinutes: number
   mergePolicy: MergePolicy
+  /** PR Watch: wake the session behind a pull request when its checks fail, it conflicts, or someone reviews it. */
+  prWatch: boolean
 }
+
+/** How often PR Watch wakes a session about one pull request before it leaves the rest to the developer. */
+export const PR_WATCH_WAKES = 5
 
 export const DEFAULT_SETTINGS: Settings = {
   claudePath: '',
@@ -523,4 +530,5 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
   githubRefreshMinutes: 5,
   mergePolicy: 'allow',
+  prWatch: true,
 }
