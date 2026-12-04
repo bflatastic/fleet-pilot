@@ -2,6 +2,13 @@
 
 ## Done
 
+### Next: a calmer sidebar
+
+- The sidebar gives the sessions the room: the fleet's pages scroll away with them and the
+  Sessions heading stays in view. Usage, the queue and Settings are three slim rows at the bottom
+  (each usage window's reset time is in its tooltip). Only sessions that run or need you get a
+  dot, and repositories without sessions step back. Every button shows the hand cursor.
+
 ### v0.9: a session-first layout; an iPhone app; PR Watch; smoother with many agents
 
 - The window is laid out around the sessions, like T3 Code. The sidebar lists every session under
