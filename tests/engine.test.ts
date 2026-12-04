@@ -418,6 +418,15 @@ describe('engine', () => {
     expect(allow.join()).not.toContain('node')
   })
 
+  it('runs a blocked command the allowed commands cover, without a card', async () => {
+    const { e, repoId } = await setup({ requireApproval: false, extraAllow: ['cargo publish'] })
+    e.command({ type: 'createTask', task: newTask(repoId, 'Ship', 'BLOCKED when publishing') })
+    await waitFor(e, 'run', (s) => s.activity.some((a) => a.message.startsWith('Blocked action run')))
+    const sid = e.state.sessions[0].id
+    await waitFor(e, 'retry', () => e.transcript(sid).some((x) => x.kind === 'user' && x.text.endsWith('cargo publish --dry-run 2>&1 | tail -1')))
+    expect(e.state.questions.filter((q) => q.kind === 'blocked')).toEqual([])
+  })
+
   it('lets agents merge by default and logs it', async () => {
     const { e, repoId } = await setup({ requireApproval: false })
     e.command({ type: 'createTask', task: newTask(repoId, 'Land it', 'MERGE when green') })

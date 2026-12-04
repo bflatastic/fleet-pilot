@@ -235,7 +235,11 @@ describe('codex protocol', () => {
     expect(verdict('git add -A && git commit -m "fix (ui): spacing"')).toBe('allow')
     expect(verdict('git push')).toBe('allow')
     expect(verdict('git push -u origin cp/2-fix; gh pr create --fill')).toBe('allow')
-    expect(verdict('gh pr checks 7 | tail -3')).toBe('ask')
+    // Filters only read what the command printed, and its errors may join it.
+    expect(verdict('gh pr checks 7 | tail -3')).toBe('allow')
+    expect(verdict("gh pr merge 7 --squash 2>&1 | tail -3; gh pr view 7 --json state --jq '.state+\" \"+.mergedAt'")).toBe('allow')
+    expect(verdict('cargo build 2>&1 | tail -3')).toBe('ask')
+    expect(verdict('gh pr checks 7 2>&1 > out.txt')).toBe('ask')
     expect(verdict('cargo fetch')).toBe('allow')
     // Nothing covers these: the Inbox decides.
     expect(verdict('cargo build')).toBe('ask')

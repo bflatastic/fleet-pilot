@@ -277,7 +277,7 @@ export function GithubPage({ s }: { s: AppState }) {
   )
 }
 
-function ItemRow({ s, rid, item, isPr, selected }: { s: AppState; rid: Id; item: Issue | PullRequest; isPr: boolean; selected: boolean }) {
+export function ItemRow({ s, rid, item, isPr, selected }: { s: AppState; rid: Id; item: Issue | PullRequest; isPr: boolean; selected: boolean }) {
   const pr = isPr ? (item as PullRequest) : null
   const task = agentTasks(s, rid, item.number)[0]
   return (

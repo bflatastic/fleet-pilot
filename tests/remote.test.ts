@@ -234,7 +234,7 @@ describe('phone access: server', () => {
     remote.push(diff.next(host.state)!)
     host.state.tasks = [{ id: 1 }] as AppState['tasks']
     remote.push(diff.next(host.state)!)
-    expect((await stream.next()).value).toEqual(['state', { stalled: [], tasks: [{ id: 1 }] }])
+    expect((await stream.next()).value).toEqual(['state', { stalled: [], rows: { tasks: { changed: [{ id: 1 }] } } }])
     remote.transcript(entry)
     expect((await stream.next()).value).toEqual(['transcript', entry])
     abort.abort()
