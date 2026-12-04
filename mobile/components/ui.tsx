@@ -148,7 +148,10 @@ export function Banner({ tone, children, action }: { tone: Tone; children: React
   const color = toneColor(t, tone)
   return (
     <View style={[s.banner, { backgroundColor: `${color}1c` }]}>
-      <Text style={{ flex: 1, color: t.text, fontSize: 14, lineHeight: 19 }}>{children}</Text>
+      {/* A CLI's error can be a whole stack trace: the start says enough on a phone. */}
+      <Text style={{ flex: 1, color: t.text, fontSize: 14, lineHeight: 19 }} numberOfLines={4}>
+        {children}
+      </Text>
       {action}
     </View>
   )

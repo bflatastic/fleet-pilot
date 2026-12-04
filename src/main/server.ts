@@ -2,10 +2,11 @@
 // the page phones use, which every browser uses here. It listens on this machine only; open it
 // through Tailscale (set up here like phone access) or over an SSH tunnel to the port.
 //
-//   npm run build && node out/main/server.js [--terminal] [--no-tailscale]
+//   npm run build && node out/main/server.js [--terminal] [--no-tailscale] [--pair]
 //
 // --terminal lets browsers open a session's terminal (a shell on this machine), and add scheduled
-// scripts. Without it both stay off, as phone access has them by default.
+// scripts. Without it both stay off, as phone access has them by default. --pair prints a code to
+// pair the iPhone app with, good for ten minutes.
 
 import path from 'node:path'
 
@@ -47,6 +48,12 @@ if (link.served) console.log(`  Your devices:    ${link.url}`)
 else if (link.enableUrl) console.log(`  Tailscale needs HTTPS switched on for ${link.url}: ${link.enableUrl}, then restart. Or ${tunnel}.`)
 else if (link.url && !flag('no-tailscale')) console.log(`  Tailscale could not serve ${link.url}. Allow this user once (sudo tailscale set --operator=$USER), then restart. Or ${tunnel}.`)
 else console.log(`  From elsewhere, ${tunnel}.`)
+// No Settings window here to show the iPhone app's pairing code, so the command line shows it.
+if (flag('pair')) {
+  engine.command({ type: 'startPairing' })
+  const p = engine.state.pairing
+  if (p) console.log(`  Pair the iPhone app with code ${p.code} (good until ${new Date(p.expires).toLocaleTimeString()}).`)
+}
 
 const stop = () => {
   void remote?.close()

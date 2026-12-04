@@ -81,7 +81,7 @@ function Overview({ s }: { s: AppState }) {
         <Stat icon="tray.full" label="Needs you" value={waiting} sub={waiting ? 'open the Inbox' : 'all clear'} tone="warning" href="/inbox" />
         <Stat icon="checkmark.circle" label="Done today" value={counts.done} tone="success" href="/tasks" />
         <Stat icon="xmark.octagon" label="Failed" value={counts.failed} sub={counts.failed ? 'retry from Tasks' : ''} tone="error" href="/tasks" />
-        <Stat icon="arrow.triangle.pull" label="Open PRs" value={prs} sub={plural(s.repos.length, 'repository')} tone="info" href="/github" />
+        <Stat icon="arrow.triangle.pull" label="Open PRs" value={prs} sub={plural(s.repos.length, 'repo')} tone="info" href="/github" />
         <Stat icon="dollarsign.circle" label="Spent today" value={money(spent)} tone="neutral" href="/sessions" />
       </View>
       <Section title={live.length ? `Working now · ${live.length}` : 'Working now'}>

@@ -71,7 +71,7 @@ function BlockView({ b, t }: { b: Block; t: Theme }) {
           {b.items.map((it, i) => (
             <View key={i} style={{ flexDirection: 'row', paddingLeft: it.depth * 16 }}>
               <Text style={[text, { width: 22, color: t.muted }]}>{/^\d/.test(it.marker) ? it.marker : '•'}</Text>
-              <Text style={[text, { flex: 1 }]} selectable>{inline(it.inline, t)}</Text>
+              <Text style={[text, { flex: 1, minWidth: 0 }]} selectable>{inline(it.inline, t)}</Text>
             </View>
           ))}
         </View>

@@ -10,17 +10,44 @@
     "ios": {
       "bundleIdentifier": "dev.fleetpilot.app",
       "supportsTablet": false,
-      "config": { "usesNonExemptEncryption": false }
+      "config": {
+        "usesNonExemptEncryption": false
+      }
     },
     "plugins": [
       "expo-router",
       "expo-secure-store",
       "expo-image",
       "expo-status-bar",
-      ["expo-notifications", { "mode": "production" }],
-      ["expo-image-picker", { "photosPermission": "Fleet Pilot attaches the photos you pick to a message for an agent.", "cameraPermission": false, "microphonePermission": false }],
-      ["expo-splash-screen", { "image": "./assets/icon.png", "imageWidth": 120, "backgroundColor": "#f2f4f6", "dark": { "backgroundColor": "#121315" } }]
+      [
+        "expo-notifications",
+        {
+          "mode": "production"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Fleet Pilot attaches the photos you pick to a message for an agent.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/icon.png",
+          "imageWidth": 120,
+          "backgroundColor": "#f2f4f6",
+          "dark": {
+            "backgroundColor": "#121315"
+          }
+        }
+      ],
+      "expo-font"
     ],
-    "experiments": { "typedRoutes": true }
+    "experiments": {
+      "typedRoutes": true
+    }
   }
 }
