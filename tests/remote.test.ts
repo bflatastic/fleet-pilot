@@ -107,7 +107,7 @@ describe('phone access: server', () => {
       // Real shells, started in the served folder.
       openTerminal: (session: string, place: string, cols: number, rows: number) => terminals.open(`${session}:${place}`, dir, cols, rows),
       terminals,
-      pair: (code: string) => (code === '123456' ? 'app-token' : null),
+      pair: (code: string) => (code === '123456' ? { token: 'app-token', id: 'd1' } : null),
       device: (token: string): string | null => (token === 'app-token' && host.state.devices.length ? 'd1' : null),
       devicePush: (device: string, token: string | null) => void pushed.push([device, token]),
     } satisfies RemoteHost
@@ -171,8 +171,9 @@ describe('phone access: server', () => {
     expect((await app('/api/pair', { code: '000000', name: 'iPhone' })).status).toBe(403)
     // Another site can't pair: a browser says where it comes from.
     expect((await fetch(`${origin}/api/pair`, { method: 'POST', headers: { origin: 'https://evil.example' }, body: JSON.stringify({ code: '123456' }) })).status).toBe(403)
-    const { token } = (await (await app('/api/pair', { code: '123456', name: 'iPhone' })).json()) as { token: string }
-    expect(token).toBe('app-token')
+    const paired = (await (await app('/api/pair', { code: '123456', name: 'iPhone' })).json()) as { token: string; id: string }
+    expect(paired).toEqual({ token: 'app-token', id: 'd1' })
+    const { token } = paired
     expect((await app('/api/command', pause, token)).status).toBe(204)
     expect((await app('/api/command', pause, 'guessed')).status).toBe(401)
     // Only the computer shows a pairing code.

@@ -125,12 +125,12 @@ describe('phone notifications', () => {
     const code = first.state.pairing!.code
     expect(code).toMatch(/^\d{6}$/)
     const wrong = code === '000000' ? '111111' : '000000'
-    const token = first.pair(code, ' Pat’s iPhone ')!
+    const { token, id } = first.pair(code, ' Pat’s iPhone ')!
     expect(token).toHaveLength(43)
     // Good once only.
     expect(first.state.pairing).toBeNull()
     expect(first.pair(code, 'again')).toBeNull()
-    const id = first.device(token)!
+    expect(first.device(token)).toBe(id)
     expect(first.state.devices).toEqual([{ id, name: 'Pat’s iPhone', pairedAt: expect.any(Number), push: false }])
     expect(first.device('guessed')).toBeNull()
     expect(() => first.devicePush(id, 'https://evil.example')).toThrow('Not an Expo push token')

@@ -37,7 +37,7 @@ export interface RemoteHost {
   pushKey(): string
   pushSubscribe(subscription: unknown, on?: boolean): void
   /** The iPhone app: a device token for the code Settings shows (or null), the device a token is, and its Expo push token. */
-  pair(code: string, name: string): string | null
+  pair(code: string, name: string): { token: string; id: string } | null
   device(token: string): string | null
   devicePush(device: string, expoToken: string | null): void
 }
@@ -219,7 +219,7 @@ export function createRemote(host: RemoteHost, dir: string) {
     if (pairing) {
       const { code, name } = JSON.parse(await body(req)) as { code?: unknown; name?: unknown }
       const paired = host.pair(String(code), String(name ?? ''))
-      return paired ? json(req, res, { token: paired }) : text(req, res, 403, 'That code is wrong or has expired. Show a new one in Settings on the computer.')
+      return paired ? json(req, res, paired) : text(req, res, 403, 'That code is wrong or has expired. Show a new one in Settings on the computer.')
     }
     if (method === 'POST' && url.pathname === '/api/command') {
       const cmd = JSON.parse(await body(req)) as Command

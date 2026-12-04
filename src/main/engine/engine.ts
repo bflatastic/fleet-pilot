@@ -649,8 +649,8 @@ command`). */
 
   // ----- the iPhone app: pairing and notifications ---------------------------------------
 
-  /** Trades the code Settings shows for a device token, or null. Five wrong codes end the pairing. */
-  pair(code: string, name: string): string | null {
+  /** Trades the code Settings shows for a device token (and the device's id), or null. Five wrong codes end the pairing. */
+  pair(code: string, name: string): { token: string; id: string } | null {
     const p = this.state.pairing
     if (!p || p.expires < now() || code !== p.code) {
       if (p && ++this.pairFailures >= 5) this.dispatch({ type: 'cancelPairing' })
@@ -661,7 +661,7 @@ command`). */
     const device = { id: randomUUID(), name: truncate(name.trim() || 'iPhone', 60), pairedAt: now(), hash: tokenHash(token), expoToken: null }
     this.saveDevices([...this.devices, device])
     this.log('system', 'info', `Paired the iPhone app on ${device.name}`)
-    return token
+    return { token, id: device.id }
   }
 
   /** The paired device a token belongs to, or null. */
