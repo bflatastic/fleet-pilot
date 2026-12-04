@@ -82,3 +82,22 @@ export async function send(sub: PushSubscription, vapid: Vapid, subject: string,
   })
   return res.status
 }
+
+// ----- the iPhone app: Expo's push service -------------------------------------------------
+// Expo hands the message to Apple. Unlike Web Push it is not end-to-end encrypted, so the engine
+// sends only a title and the session's name, never a command, an error or a file.
+
+export const isExpoToken = (x: unknown): x is string => typeof x === 'string' && /^Expo(nent)?PushToken\[[\w-]+\]$/.test(x)
+
+/** Sends one notification to each token. Resolves with the tokens Expo says are gone (the app was removed). */
+export async function sendExpo(tokens: string[], message: { title: string; body: string; session?: string | null }): Promise<string[]> {
+  const res = await fetch('https://exp.host/--/api/v2/push/send', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(tokens.map((to) => ({ to, title: message.title, body: message.body, data: { session: message.session ?? null }, sound: 'default', priority: 'high' }))),
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const tickets = ((await res.json()) as { data?: { status: string; details?: { error?: string } }[] }).data ?? []
+  return tokens.filter((_, i) => tickets[i]?.details?.error === 'DeviceNotRegistered')
+}

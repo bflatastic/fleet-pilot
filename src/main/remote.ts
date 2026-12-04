@@ -36,6 +36,10 @@ export interface RemoteHost {
   /** Phone notifications: the key to subscribe with, and adding or forgetting a subscription. */
   pushKey(): string
   pushSubscribe(subscription: unknown, on?: boolean): void
+  /** The iPhone app: a device token for the code Settings shows (or null), the device a token is, and its Expo push token. */
+  pair(code: string, name: string): string | null
+  device(token: string): string | null
+  devicePush(device: string, expoToken: string | null): void
 }
 
 const TYPES: Record<string, string> = {
@@ -55,13 +59,16 @@ const MAX_ATTACH_BODY = Math.ceil(MAX_FILE_BYTES * 1.4)
 /**
  * Only our own page may talk to the server. The address must be this computer or its tailnet name
  * (so a hostile DNS name pointed at 127.0.0.1 is refused), and a browser request must come from
- * that same page (so another site open on this computer can't send commands).
+ * that same page (so another site open on this computer can't send commands). The iPhone app is
+ * no browser and sends no `Origin`: its device token (`app`) is the proof instead. A page can't
+ * send that header to another site without asking first, which this server never answers.
  */
-export function allowed(method: string, h: http.IncomingHttpHeaders): boolean {
+export function allowed(method: string, h: http.IncomingHttpHeaders, app = false): boolean {
   // Tailscale Serve may forward under its own Host; it passes the address the phone used here.
   const host = String(h['x-forwarded-host'] ?? h.host ?? '')
   const name = host.replace(/:\d+$/, '')
   if (name !== 'localhost' && name !== '127.0.0.1' && !name.endsWith('.ts.net')) return false
+  if (app) return true
   const site = h['sec-fetch-site']
   if (site && site !== 'same-origin' && site !== 'none') return false
   return method === 'GET' || h.origin === `https://${host}` || h.origin === `http://${host}`
@@ -132,12 +139,13 @@ const event = (name: string, json: string) => `event: ${name}\ndata: ${json}\n\n
 
 export function createRemote(host: RemoteHost, dir: string) {
   const root = path.resolve(dir)
-  const clients = new Set<zlib.Gzip>()
+  /** Each stream, with the paired device it goes to (null: a web page). */
+  const clients = new Map<zlib.Gzip, string | null>()
   /** What changed since the last update went out. */
   let pending: Patch | null = null
   let timer: NodeJS.Timeout | null = null
 
-  const emit = (text: string, to: Iterable<zlib.Gzip> = clients) => {
+  const emit = (text: string, to: Iterable<zlib.Gzip> = clients.keys()) => {
     for (const c of to) {
       c.write(text)
       c.flush()
@@ -152,6 +160,12 @@ export function createRemote(host: RemoteHost, dir: string) {
   }
   function send() {
     if (!pending) return
+    // A device removed in Settings gets nothing more.
+    for (const [c, device] of clients) {
+      if (device == null || host.state.devices.some((d) => d.id === device)) continue
+      clients.delete(c)
+      c.end()
+    }
     emit(event('state', patchJson(pending)))
     pending = null
     timer = setTimeout(() => {
@@ -178,14 +192,14 @@ export function createRemote(host: RemoteHost, dir: string) {
     return Buffer.concat(chunks).toString('utf8')
   }
 
-  function events(req: http.IncomingMessage, res: http.ServerResponse) {
+  function events(req: http.IncomingMessage, res: http.ServerResponse, device: string | null) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'content-encoding': 'gzip' })
     const gz = zlib.createGzip()
     gz.pipe(res)
     // The whole state is up to date: a change still waiting for the others is in it already, and
     // comes again with their next update, which does no harm.
     const all = host.stateJson()
-    clients.add(gz)
+    clients.set(gz, device)
     emit(event('state', all), [gz])
     req.on('close', () => {
       clients.delete(gz)
@@ -196,12 +210,23 @@ export function createRemote(host: RemoteHost, dir: string) {
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const method = req.method ?? ''
     const url = new URL(req.url ?? '/', 'http://localhost')
-    if (!allowed(method, req.headers)) return text(req, res, 403, 'Forbidden')
+    const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1]
+    const device = token ? host.device(token) : null
+    if (token && !device) return text(req, res, 401, 'This iPhone is no longer paired')
+    // How the iPhone app gets its token: with the code Settings shows. It has no Origin to check.
+    const pairing = method === 'POST' && url.pathname === '/api/pair' && req.headers.origin == null
+    if (!allowed(method, req.headers, device != null || pairing)) return text(req, res, 403, 'Forbidden')
+    if (pairing) {
+      const { code, name } = JSON.parse(await body(req)) as { code?: unknown; name?: unknown }
+      const paired = host.pair(String(code), String(name ?? ''))
+      return paired ? json(req, res, { token: paired }) : text(req, res, 403, 'That code is wrong or has expired. Show a new one in Settings on the computer.')
+    }
     if (method === 'POST' && url.pathname === '/api/command') {
       const cmd = JSON.parse(await body(req)) as Command
       if (typeof cmd?.type !== 'string') return text(req, res, 400, 'Not a command')
       // Whether a phone may use the terminal is decided at the computer, not by the phone.
       if (cmd.type === 'updateSettings') delete cmd.settings?.remoteTerminal
+      if (cmd.type === 'startPairing') return text(req, res, 403, 'Pairing starts at the computer')
       // A script is any command: as much as a terminal.
       if (cmd.type === 'addScript' && !host.state.settings.remoteTerminal) return text(req, res, 403, 'Scripts can be added from a phone only when its terminal is allowed')
       host.command(cmd)
@@ -220,13 +245,14 @@ export function createRemote(host: RemoteHost, dir: string) {
     }
     if (method === 'POST' && url.pathname === '/api/attach') return json(req, res, { name: host.attach(JSON.parse(await body(req, MAX_ATTACH_BODY)) as NewAttachment) })
     if (method === 'POST' && url.pathname === '/api/push') {
-      const { subscription, on } = JSON.parse(await body(req)) as { subscription?: unknown; on?: boolean }
-      host.pushSubscribe(subscription, on !== false)
+      const { subscription, expoToken, on } = JSON.parse(await body(req)) as { subscription?: unknown; expoToken?: unknown; on?: boolean }
+      if (device) host.devicePush(device, on === false ? null : (expoToken as string))
+      else host.pushSubscribe(subscription, on !== false)
       return void res.writeHead(204).end()
     }
     if (method !== 'GET') return text(req, res, 405, 'Method not allowed')
     if (url.pathname === '/api/push') return json(req, res, { key: host.pushKey() })
-    if (url.pathname === '/events') return events(req, res)
+    if (url.pathname === '/events') return events(req, res, device)
     if (url.pathname === '/api/transcript') return json(req, res, host.transcript(url.searchParams.get('id') ?? ''))
     if (url.pathname === '/api/githubRepos') return json(req, res, await host.githubRepos())
     if (url.pathname === '/api/search') return json(req, res, host.search(url.searchParams.get('q') ?? ''))
@@ -276,7 +302,7 @@ export function createRemote(host: RemoteHost, dir: string) {
       }),
     close: () =>
       new Promise<void>((resolve) => {
-        for (const c of clients) c.end()
+        for (const c of clients.keys()) c.end()
         clients.clear()
         pending = null
         if (!server.listening) return resolve()

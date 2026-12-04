@@ -6,14 +6,14 @@
 // ProcessEvents, not a rewrite. See docs/ARCHITECTURE.md.
 
 import { exec, type ChildProcess, type ExecOptions } from 'node:child_process'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 import { IMAGE_EXT, MAX_FILE_BYTES, MAX_IMAGE_BYTES, imageMime, isAttachment, splitImages, storedFileName, withFilePaths, withoutImages, type NewAttachment } from '../../shared/attachments'
 import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '../../shared/commands'
-import type { Answer, AppState, Changes, ChangeScope, Command, NewTask, RepeatedMessage, SearchHit, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
+import type { Answer, AppState, Changes, ChangeScope, Command, Device, NewTask, RepeatedMessage, SearchHit, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
 import { BATCH_MAX, prKey, REPEAT_MINUTES } from '../../shared/api'
 import { stateDiff, type Patch } from '../../shared/state-patch'
 import type { Issue, PullRequest, RemoteRepo, WriteOp } from '../../shared/github'
@@ -325,6 +325,20 @@ export interface EngineHooks {
 
 const EMIT_EVERY_MS = 250
 
+/** How long a pairing code shown in Settings stays good. */
+const PAIRING_MS = 10 * 60_000
+
+/** A paired iPhone app as stored: its token only as a hash. */
+interface StoredDevice {
+  id: string
+  name: string
+  pairedAt: number
+  hash: string
+  expoToken: string | null
+}
+const publicDevice = (d: StoredDevice): Device => ({ id: d.id, name: d.name, pairedAt: d.pairedAt, push: d.expoToken != null })
+const tokenHash = (token: string) => createHash('sha256').update(token).digest('base64url')
+
 export const REMOTE_OFF: RemoteStatus = { port: 0, url: null, served: false, enableUrl: null, error: null }
 
 const RULE_FILES = ['CLAUDE.md', 'AGENTS.md', '.github/copilot-instructions.md', 'CONTRIBUTING.md', '.cursorrules']
@@ -362,6 +376,9 @@ command`). */
   private diff = stateDiff()
   /** Last seen CI/review state per PR, to report changes. */
   private prState = new Map<string, string>()
+  /** Paired iPhone apps, with their token's hash (see `pair`). Loaded once `store` is open. */
+  private devices: StoredDevice[] = []
+  private pairFailures = 0
 
   constructor(
     dataDir: string,
@@ -388,6 +405,7 @@ command`). */
       this.store.addTaskEvent(t.id, 'paused', 'Interrupted: Fleet Pilot was closed')
     }
     const settings = this.store.settings()
+    this.devices = this.store.kv<StoredDevice[]>('devices', [])
     this.limited = this.store.kv('limited', { tasks: [], sessions: [] })
     this.state = {
       dataDir,
@@ -423,6 +441,8 @@ command`). */
       scripts: this.store.scripts(),
       nonStop: this.store.nonStop(),
       githubWrites: [],
+      devices: this.devices.map(publicDevice),
+      pairing: null,
     }
     this.queueSeq = Math.max(0, ...[this.state.queued, this.state.repeated].flatMap((x) => Object.values(x).flat()).map((m) => m.id))
     if (recovered.length > 0) {
@@ -614,6 +634,7 @@ command`). */
   }
 
   private async pushToPhones(title: string, body: string, session: string | null) {
+    void this.pushToApps(title, session)
     const subs = this.store.kv<push.PushSubscription[]>('pushSubscriptions', [])
     if (!subs.length) return
     // Push services want to know who is sending: the address the phone subscribed on.
@@ -624,6 +645,55 @@ command`). */
     if (gone.length) this.store.setKv('pushSubscriptions', this.store.kv<push.PushSubscription[]>('pushSubscriptions', []).filter((s) => !gone.some((g) => g.endpoint === s.endpoint)))
     const failed = results.find((r) => r.status === 'rejected' || (r.status === 'fulfilled' && r.value >= 400 && r.value !== 404 && r.value !== 410))
     if (failed) this.log('system', 'info', `A phone notification was not accepted: ${failed.status === 'rejected' ? truncate(String((failed.reason as Error).message), 120) : `HTTP ${failed.value}`}`)
+  }
+
+  // ----- the iPhone app: pairing and notifications ---------------------------------------
+
+  /** Trades the code Settings shows for a device token, or null. Five wrong codes end the pairing. */
+  pair(code: string, name: string): string | null {
+    const p = this.state.pairing
+    if (!p || p.expires < now() || code !== p.code) {
+      if (p && ++this.pairFailures >= 5) this.dispatch({ type: 'cancelPairing' })
+      return null
+    }
+    this.state.pairing = null
+    const token = randomBytes(32).toString('base64url')
+    const device = { id: randomUUID(), name: truncate(name.trim() || 'iPhone', 60), pairedAt: now(), hash: tokenHash(token), expoToken: null }
+    this.saveDevices([...this.devices, device])
+    this.log('system', 'info', `Paired the iPhone app on ${device.name}`)
+    return token
+  }
+
+  /** The paired device a token belongs to, or null. */
+  device(token: string): string | null {
+    const hash = tokenHash(token)
+    return this.devices.find((d) => d.hash === hash)?.id ?? null
+  }
+
+  /** Where a paired device gets notifications (an Expo push token); null: none. */
+  devicePush(id: string, expoToken: string | null) {
+    if (expoToken != null && !push.isExpoToken(expoToken)) throw new Error('Not an Expo push token')
+    this.saveDevices(this.devices.map((d) => (d.id === id ? { ...d, expoToken } : d)))
+  }
+
+  private saveDevices(list: StoredDevice[]) {
+    this.devices = list
+    this.store.setKv('devices', list)
+    this.state.devices = list.map(publicDevice)
+    this.changed()
+  }
+
+  private async pushToApps(title: string, session: string | null) {
+    const tokens = this.devices.flatMap((d) => d.expoToken ?? [])
+    if (!tokens.length) return
+    // Only the title and the session's name: Expo can read what it carries.
+    const body = truncate(this.state.sessions.find((s) => s.id === session)?.title ?? '', 120)
+    try {
+      const gone = await push.sendExpo(tokens, { title: truncate(title, 80), body, session })
+      if (gone.length) this.saveDevices(this.devices.map((d) => (d.expoToken && gone.includes(d.expoToken) ? { ...d, expoToken: null } : d)))
+    } catch (e) {
+      this.log('system', 'info', `An iPhone notification was not accepted: ${truncate((e as Error).message, 120)}`)
+    }
   }
 
   private pushAudit(entry: Omit<GitAudit, 'id'>) {
@@ -1049,6 +1119,15 @@ command`). */
         return this.switchAccount(c.id, 'manual')
       case 'checkAccount':
         return void this.checkAccount(c.id)
+      case 'startPairing':
+        this.pairFailures = 0
+        this.state.pairing = { code: String(randomInt(0, 1_000_000)).padStart(6, '0'), expires: now() + PAIRING_MS }
+        return this.changed()
+      case 'cancelPairing':
+        this.state.pairing = null
+        return this.changed()
+      case 'removeDevice':
+        return this.saveDevices(this.devices.filter((d) => d.id !== c.id))
       case 'setSchedulerPaused':
         this.updateSettings({ schedulerPaused: c.paused })
         return this.log('manual', 'info', c.paused ? 'Queue paused: no new tasks will start' : 'Queue resumed')

@@ -152,7 +152,29 @@ export interface AppState {
   nonStop: Record<Id, NonStop>
   /** GitHub writes under way. */
   githubWrites: { repoId: Id; kind: WriteOp['kind']; number: number }[]
+  /** iPhone apps paired with this computer (see src/main/remote.ts). */
+  devices: Device[]
+  /** The code an iPhone app pairs with, while Settings shows it. */
+  pairing: Pairing | null
 }
+
+/** A paired iPhone app. Its token is stored only as a hash and never sent back. */
+export interface Device {
+  id: string
+  name: string
+  pairedAt: Millis
+  /** It gets notifications. */
+  push: boolean
+}
+
+export interface Pairing {
+  /** Six digits, good for one pairing until `expires`. */
+  code: string
+  expires: Millis
+}
+
+/** What the iPhone app opens when the QR code in Settings is scanned. */
+export const pairingLink = (url: string, code: string) => `fleetpilot://pair?url=${encodeURIComponent(url)}&code=${code}`
 
 /** Phone access, when the `remoteAccess` setting is on. */
 export interface RemoteStatus {
@@ -318,6 +340,9 @@ export type Command =
   | { type: 'setSchedulerPaused'; paused: boolean }
   /** Delete build output (`target`, `node_modules`, …) from the worktrees of tasks no agent is working in. */
   | { type: 'freeSpace' }
+  /** Show a code an iPhone app can pair with (at the computer only), or stop showing it. */
+  | { type: 'startPairing' | 'cancelPairing' }
+  | { type: 'removeDevice'; id: string }
 
 /** Exposed to the renderer by the preload script as `window.api`. */
 export interface Api {

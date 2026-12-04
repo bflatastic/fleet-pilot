@@ -8,6 +8,7 @@ import type { AppState, EnvCheck, RemoteStatus } from '../../../shared/api'
 import { isRulePrefix } from '../../../shared/commands'
 import type { MergePolicy, Settings } from '../../../shared/model'
 import { activeAccount, AGENT_BIN, AGENT_CLI, AGENT_EFFORTS, AGENT_LABEL, agentChoices, CLAUDE_MODELS, DEFAULT_ACCOUNT, isLimited, MERGE_POLICY_LABEL } from '../../../shared/model'
+import { IPhoneApp } from '../components/Pairing'
 import { usageSummary } from '../components/Usage'
 import { Badge, Banner, Card, PageHeader, SettingRow, Segmented, Toggle } from '../components/ui'
 import { ago, dateTime, upcoming } from '../lib/format'
@@ -440,6 +441,7 @@ export function SettingsPage({ s }: { s: AppState }) {
                   <Toggle label="Terminal from your phone" checked={v.remoteTerminal} onChange={(remoteTerminal) => save({ remoteTerminal })} />
                 </SettingRow>
               )}
+              {v.remoteAccess && <IPhoneApp s={s} />}
             </Group>
           )}
 
