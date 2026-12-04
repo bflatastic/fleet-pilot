@@ -2,8 +2,22 @@
 
 ## Done
 
-### Next: stopping shows at once; non-stop fills every agent slot; PR Watch
+### Next: a session-first layout; PR Watch; stopping shows at once; non-stop fills every agent slot
 
+- The window is laid out around the sessions, like T3 Code. The sidebar lists every session under
+  its repository (a dot for how it is, the time since it last did something, or the word when it
+  needs you), with Pin and Archive under the pointer, its menu on a right click, and a **+** per
+  repository for a new session there. The fleet's pages sit in a compact list above it, which
+  folds into a row of icons. Drag the sidebar's edge to make it wider; Ctrl B hides it.
+- An open session gets the whole panel: a one-line header (repository / title, status, numbers),
+  the conversation in a centred column and the message box. Its changes, tool activity and
+  instructions open in a panel on the right (Ctrl D), its terminal in a drawer below (Ctrl J);
+  both can be resized and stay as you left them. Ctrl Shift ] and [ go to the next and previous
+  session, and Ctrl Shift N starts one in the open session's repository. The timeline is its own
+  page in the fleet list.
+- On a phone the menu button in the title bar opens the same sidebar as a sheet (back closes it);
+  the tab bar is gone. The Sessions page lists the sessions by repository, and an open session
+  still takes the screen, with its views in the header's menu.
 - **PR Watch** (Settings → Tasks & pull requests, on by default): when a pull request an agent
   opened or worked on gets a failing check, a merge conflict, or a new review or comment, the
   session behind it wakes up and is told what changed: the failing checks with their links, the

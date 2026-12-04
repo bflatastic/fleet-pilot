@@ -1,8 +1,6 @@
 // Claude plan and usage against its limits, as Claude Code reports them with every turn: a meter
 // for the sidebar, the full card for Overview, and the banner that offers another account.
 
-import type { CSSProperties } from 'react'
-
 import type { AppState } from '../../../shared/api'
 import { activeAccount, isLimited, usageLevel, usageWindows, type ClaudeAccount, type UsageWindow } from '../../../shared/model'
 import { ago, upcoming } from '../lib/format'
@@ -12,7 +10,6 @@ import { Badge, Banner, Card } from './ui'
 type UsageTone = 'primary' | 'warning' | 'error'
 const usageTone = (used: number): UsageTone => (used >= 0.9 ? 'error' : used >= 0.75 ? 'warning' : 'primary')
 const PROGRESS: Record<UsageTone, string> = { primary: 'progress-primary', warning: 'progress-warning', error: 'progress-error' }
-const RING: Record<UsageTone, string> = { primary: 'text-primary', warning: 'text-warning', error: 'text-error' }
 const percent = (w: UsageWindow) => Math.min(100, Math.round(w.used * 100))
 const resets = (at: number | null) => (at ? `Resets ${upcoming(at)}` : '')
 const NONE = 'Usage shows after the next Claude turn.'
@@ -50,24 +47,8 @@ function Bars({ account }: { account: ClaudeAccount }) {
   )
 }
 
-/** Sidebar: the account's windows as thin bars; collapsed, a ring for the fullest one. */
-export function UsageMeter({ account, named, collapsed, onClick }: { account: ClaudeAccount; named: boolean; collapsed: boolean; onClick: () => void }) {
-  if (collapsed) {
-    const top = usageWindows(account, Date.now()).reduce<[string, string, UsageWindow] | null>((a, b) => (a && a[2].used >= b[2].used ? a : b), null)
-    const pct = top ? percent(top[2]) : 0
-    const title = `Claude ${accountLabel(account, named) ?? ''}`.trim()
-    return (
-      <button className="grid h-8 w-full place-items-center rounded-lg hover:bg-base-content/5" title={top ? `${title}: ${top[1]} ${pct}% used. ${resets(top[2].resetsAt)}` : `${title}. ${NONE}`} onClick={onClick}>
-        <span
-          role="progressbar"
-          aria-valuenow={pct}
-          aria-label="Claude usage"
-          className={`radial-progress ${top ? RING[usageTone(top[2].used)] : 'text-faint'}`}
-          style={{ '--value': pct, '--size': '1.125rem', '--thickness': '3px' } as CSSProperties}
-        />
-      </button>
-    )
-  }
+/** Sidebar: the account's windows as thin bars. */
+export function UsageMeter({ account, named, onClick }: { account: ClaudeAccount; named: boolean; onClick: () => void }) {
   return (
     <button className="block w-full space-y-1.5 rounded-lg border border-base-content/8 bg-base-content/3 px-3 py-2 text-left hover:border-base-content/16" title="Claude accounts and limits" onClick={onClick}>
       <div className="flex items-baseline justify-between gap-2 text-xs leading-4 font-medium">

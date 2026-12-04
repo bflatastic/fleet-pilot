@@ -64,9 +64,11 @@ SQLite file, and the agent command-line tools you already have.
 
 - **A chat with each agent.** Markdown, folded tool calls ("Ran 3 commands, read 2 files"), images
   and files you attach (on a phone: from the camera, the photo library or Files), and messages that queue while the agent is busy or repeat on a schedule.
-- **Changes.** The session's diff against the default branch. Comment on lines and send the
-  comments to the agent as one message.
-- **A terminal** in the session's folder, for what only you can do: a login, a password.
+- **Sessions in the sidebar**, grouped by repository, with their status at a glance.
+- **Changes.** The session's diff against the default branch, in a panel beside the chat (`Ctrl+D`).
+  Comment on lines and send the comments to the agent as one message.
+- **A terminal** in the session's folder, in a drawer below the chat (`Ctrl+J`), for what only you
+  can do: a login, a password.
 - **Side by side.** Two to four sessions next to each other, or a timeline with one lane per session.
 - **Find things.** Pin, archive, rename and delete sessions; the command palette (`Ctrl+K`)
   searches every conversation.
@@ -93,7 +95,8 @@ SQLite file, and the agent command-line tools you already have.
 **Phone**
 
 - **The same interface on your phone** through [Tailscale](https://tailscale.com), with a phone
-  layout: a tab bar, full-screen conversations and dialogs as bottom sheets.
+  layout: the sidebar as a sheet from the menu button, full-screen conversations and dialogs as
+  bottom sheets.
 - **Notifications** when an agent needs you, a task finishes or a command is blocked.
 - Off until you turn it on. The server listens on your computer only; other devices reach it
   through your own Tailscale network.

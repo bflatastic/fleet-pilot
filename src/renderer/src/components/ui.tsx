@@ -1,7 +1,7 @@
 // Shared building blocks on top of daisyUI. Pages compose these instead of styling ad hoc.
 
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronLeft, Info, Search, X, type LucideIcon } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 
 import type { AppState } from '../../../shared/api'
 import type { Level, SegmentState, Session, SessionStatus, TaskStatus } from '../../../shared/model'
@@ -334,6 +334,56 @@ export function DetailHeader({ title, onClose, children }: { title: string; onCl
 }
 
 /**
+ * An edge to drag to resize the element just `before` or `after` it, across (`x`) or up and down
+ * (`y`). A drag starts from the size on screen; `onChange` gets each new size, kept between `min`
+ * and `max`. Double-click (or Home) goes back to `reset`; arrow keys step by 16px.
+ */
+export function ResizeHandle({ resizes, axis = 'x', min, max, reset, onChange, label, className = '' }: { resizes: 'before' | 'after'; axis?: 'x' | 'y'; min: number; max: number; reset: number; onChange: (size: number) => void; label: string; className?: string }) {
+  const drag = useRef<{ at: number; size: number } | null>(null)
+  const y = axis === 'y'
+  // Growing is toward the handle for the element before it, away from it for the one after.
+  const sign = resizes === 'before' ? 1 : -1
+  const target = (el: HTMLElement) => (resizes === 'before' ? el.previousElementSibling : el.nextElementSibling) as HTMLElement
+  const sizeOf = (el: HTMLElement) => (y ? el.offsetHeight : el.offsetWidth)
+  const set = (n: number) => onChange(Math.round(Math.min(Math.max(min, n), Math.max(min, max))))
+  // While dragging, styles.css keeps the whole page from animating sizes or selecting text.
+  const end = () => {
+    drag.current = null
+    document.body.style.cursor = ''
+    delete document.documentElement.dataset.resizing
+  }
+  return (
+    <div
+      role="separator"
+      tabIndex={0}
+      aria-label={label}
+      aria-orientation={y ? 'horizontal' : 'vertical'}
+      title="Drag to resize · double-click to reset"
+      className={`group flex shrink-0 touch-none justify-center outline-none ${y ? 'cursor-row-resize flex-col' : 'cursor-col-resize'} ${className}`}
+      onPointerDown={(e) => {
+        drag.current = { at: y ? e.clientY : e.clientX, size: sizeOf(target(e.currentTarget)) }
+        e.currentTarget.setPointerCapture(e.pointerId)
+        document.body.style.cursor = y ? 'row-resize' : 'col-resize'
+        document.documentElement.dataset.resizing = ''
+      }}
+      onPointerMove={(e) => drag.current && set(drag.current.size + sign * ((y ? e.clientY : e.clientX) - drag.current.at))}
+      onPointerUp={end}
+      onLostPointerCapture={end}
+      onDoubleClick={() => onChange(reset)}
+      onKeyDown={(e) => {
+        const step = { ArrowLeft: -16, ArrowUp: -16, ArrowRight: 16, ArrowDown: 16 }[e.key]
+        if (e.key === 'Home') onChange(reset)
+        else if (step) set(sizeOf(target(e.currentTarget)) + sign * step)
+        else return
+        e.preventDefault()
+      }}
+    >
+      <span className={`rounded-full transition-colors group-hover:bg-primary/50 group-focus-visible:bg-primary/70 ${y ? 'h-0.5 w-full' : 'h-full w-0.5'}`} />
+    </div>
+  )
+}
+
+/**
  * List with an optional resizable detail panel on the right. Width persists per page. On a phone
  * the detail takes over the page (`data-detail`, see styles.css). `share` is the least the detail
  * takes of the width, in percent. `bare`: the detail brings its own panels, so it gets no surface.
@@ -342,24 +392,10 @@ export function DetailHeader({ title, onClose, children }: { title: string; onCl
 export function SplitView({ id, list, detail, share = 50, bare = false, solo = false }: { id: string; list: ReactNode; detail: ReactNode | null; share?: number; bare?: boolean; solo?: boolean }) {
   const key = `split:${id}`
   const [width, setWidth] = useState(() => Number(localStorage.getItem(key)) || 520)
-  const drag = useRef<{ x: number; w: number } | null>(null)
-  useEffect(() => {
-    const move = (e: PointerEvent) => {
-      if (!drag.current) return
-      setWidth(Math.min(Math.max(380, drag.current.w + drag.current.x - e.clientX), window.innerWidth * 0.75))
-    }
-    const up = () => {
-      if (drag.current) localStorage.setItem(key, String(Math.round(width)))
-      drag.current = null
-      document.body.style.cursor = ''
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
-    return () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-    }
-  }, [key, width])
+  const resize = (w: number) => {
+    setWidth(w)
+    localStorage.setItem(key, String(w))
+  }
   // Beside an open detail the list shows from tablet width up, or not at all.
   const beside = solo ? 'hidden' : 'max-md:hidden'
   return (
@@ -367,18 +403,7 @@ export function SplitView({ id, list, detail, share = 50, bare = false, solo = f
       <div className={`page-scroll scroll-thin -mx-2 min-w-0 flex-1 overflow-y-auto px-2 ${detail ? beside : ''}`}>{list}</div>
       {detail && (
         <>
-          <div
-            className={`group flex w-4 shrink-0 cursor-col-resize justify-center ${beside}`}
-            onPointerDown={(e) => {
-              // Start from the width on screen: the `share` floor can make it wider than the saved width.
-              drag.current = { x: e.clientX, w: (e.currentTarget.nextElementSibling as HTMLElement).offsetWidth }
-              document.body.style.cursor = 'col-resize'
-            }}
-            onDoubleClick={() => setWidth(520)}
-            title="Drag to resize · double-click to reset"
-          >
-            <span className="h-full w-0.5 rounded-full transition-colors group-hover:bg-primary/50" />
-          </div>
+          <ResizeHandle resizes="after" min={380} max={window.innerWidth * 0.75} reset={520} onChange={resize} label="Resize the detail panel" className={`w-4 ${beside}`} />
           <aside className={`${bare ? "min-h-0 shrink-0" : "surface scroll-thin shrink-0 overflow-y-auto p-5 animate-in max-md:-mx-4 max-md:-mb-6 max-md:!w-auto max-md:flex-1 max-md:animate-none max-md:rounded-none max-md:border-0 max-md:p-4"} ${solo ? 'flex-1' : ''}`} style={solo ? undefined : { width: `max(${width}px, ${share}%)` }}>
             {detail}
           </aside>
@@ -388,8 +413,8 @@ export function SplitView({ id, list, detail, share = 50, bare = false, solo = f
   )
 }
 
-/** Selectable list row. `menu`: what a right click on it offers, in groups. */
-export function Row({ selected, onClick, children, className = '', menu, ...rest }: { selected?: boolean; onClick?: () => void; children: ReactNode; className?: string; menu?: () => Actions[] } & React.HTMLAttributes<HTMLDivElement>) {
+/** Selectable list row. `menu`: what a right click on it offers, in groups. `dense`: a sidebar's slim row. */
+export function Row({ selected, onClick, children, className = '', menu, dense = false, ...rest }: { selected?: boolean; onClick?: () => void; children: ReactNode; className?: string; menu?: () => Actions[]; dense?: boolean } & React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
       role="button"
@@ -397,12 +422,12 @@ export function Row({ selected, onClick, children, className = '', menu, ...rest
       onClick={onClick}
       onKeyDown={(e) => e.key === 'Enter' && onClick?.()}
       onContextMenu={menu && ((e) => openMenu(e, menu()))}
-      className={`relative flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-3 py-2 outline-none transition-colors ${
+      className={`relative flex cursor-pointer items-center rounded-md outline-none transition-colors ${dense ? 'min-h-8 gap-2 px-2 py-1 pointer-coarse:min-h-10' : 'min-h-10 gap-3 px-3 py-2'} ${
         selected ? 'bg-base-content/8' : 'hover:bg-base-content/5'
       } focus-visible:ring-2 focus-visible:ring-primary/70 ${className}`}
       {...rest}
     >
-      {selected && <span className="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-primary" />}
+      {selected && <span className={`absolute left-0 w-0.5 rounded-full bg-primary ${dense ? 'inset-y-2' : 'inset-y-2.5'}`} />}
       {children}
     </div>
   )
