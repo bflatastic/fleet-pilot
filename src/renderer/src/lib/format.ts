@@ -13,6 +13,16 @@ export function ago(ms: number): string {
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 }
 
+/** The same, as short as a list row needs: "now", "4m", "3h", "2d", "12 Nov". */
+export function agoShort(ms: number): string {
+  const s = Math.max(0, (Date.now() - ms) / 1000)
+  if (s < 45) return 'now'
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))}m`
+  if (s < 86_400) return `${Math.floor(s / 3600)}h`
+  if (s < 604_800) return `${Math.floor(s / 86_400)}d`
+  return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+}
+
 export const agoIso = (iso: string) => (iso ? ago(Date.parse(iso)) : '')
 
 /** "42s", "7m 05s", "2h 14m", "3d 4h". */

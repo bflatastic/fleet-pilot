@@ -109,19 +109,19 @@ export function OverviewPage({ s }: { s: AppState }) {
         ) : (
           <>
             <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-              <Stat icon={SquareTerminal} label="Active sessions" value={live.length} sub={`of ${s.settings.maxConcurrent} slots`} tone="primary" onClick={() => go('sessions')} />
+              <Stat icon={SquareTerminal} label="Active sessions" value={live.length} sub={`of ${s.settings.maxConcurrent} slots`} tone="primary" onClick={() => go('timeline')} />
               <Stat icon={Inbox} label="Needs your input" value={decisions} sub={decisions ? 'open the Inbox' : 'all clear'} tone="warning" onClick={() => go('inbox')} />
               <Stat icon={ListTodo} label="Queued" value={queued} sub={queued ? 'waiting for a free slot' : ''} tone="info" onClick={() => go('tasks')} />
               <Stat icon={CircleCheck} label="Completed today" value={doneToday} tone="success" onClick={() => go('tasks')} />
               <Stat icon={CircleX} label="Failed" value={failed.length} sub={failed.length ? 'retry from Tasks' : ''} tone="error" onClick={() => go('tasks')} />
               <Stat icon={GitPullRequest} label="Open pull requests" value={prs.length} sub={`${s.repos.length} repositories`} tone="neutral" onClick={() => go('github')} />
-              <Stat icon={CircleDollarSign} label="Spent today" value={money(spend(s.sessions, today))} sub={`${s.sessions.filter((x) => x.startedAt >= today).length} sessions started`} tone="neutral" onClick={() => go('sessions')} />
-              <Stat icon={CalendarDays} label="Spent in 7 days" value={money(spend(s.sessions, today - 6 * 86_400_000))} sub="today and the six days before" tone="neutral" onClick={() => go('sessions')} />
+              <Stat icon={CircleDollarSign} label="Spent today" value={money(spend(s.sessions, today))} sub={`${s.sessions.filter((x) => x.startedAt >= today).length} sessions started`} tone="neutral" onClick={() => go('timeline')} />
+              <Stat icon={CalendarDays} label="Spent in 7 days" value={money(spend(s.sessions, today - 6 * 86_400_000))} sub="today and the six days before" tone="neutral" onClick={() => go('timeline')} />
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
               <div className="min-w-0 space-y-4">
-                <Card list title="Active sessions" action={<button className="btn btn-ghost btn-xs" onClick={() => go('sessions')}>View all</button>}>
+                <Card list title="Active sessions" action={<button className="btn btn-ghost btn-xs" onClick={() => go('timeline')}>View all</button>}>
                   {!live.length && <p className="muted px-3 text-sm">No agents are running. Queue a task or start a session to get going.</p>}
                   {live.map((sess) => {
                     const current = currentSegment(s.segments, sess.id)?.label ?? ''
