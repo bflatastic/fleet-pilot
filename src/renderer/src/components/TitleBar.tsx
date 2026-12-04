@@ -2,7 +2,7 @@
 // command palette in the middle, utilities and window controls on the right. The bar is a
 // drag region (double-click maximizes natively); interactive children opt out with `no-drag`.
 
-import { Copy, Keyboard, Menu, Minus, Moon, PanelLeftClose, PanelLeftOpen, Search, Square, Sun, X } from 'lucide-react'
+import { Copy, Keyboard, Minus, Moon, PanelLeftClose, PanelLeftOpen, Search, Square, Sun, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 
 import { openDialog, ui, useUi } from '../lib/store'
@@ -43,8 +43,8 @@ function WindowButton({ title, onClick, danger = false, children }: { title: str
   )
 }
 
-/** `children` are extra buttons beside the theme toggle (the phone's bell). `alert`: the phone's menu button carries a dot. */
-export function TitleBar({ dark, onToggleTheme, alert, children }: { dark: boolean; onToggleTheme: () => void; alert: boolean; children?: ReactNode }) {
+/** `children` are extra buttons beside the theme toggle (the phone's bell). */
+export function TitleBar({ dark, onToggleTheme, children }: { dark: boolean; onToggleTheme: () => void; children?: ReactNode }) {
   const collapsed = useUi((u) => u.sidebarCollapsed)
   const width = useUi((u) => u.sidebarWidth)
   const [maximized, setMaximized] = useState(false)
@@ -57,13 +57,8 @@ export function TitleBar({ dark, onToggleTheme, alert, children }: { dark: boole
   return (
     <header className="drag flex h-10 shrink-0 items-center bg-base-300 select-none">
       {MAC && <div className="w-[72px] shrink-0" />}
-      {/* A phone has no sidebar beside the page: this button opens it as a sheet. */}
-      <IconButton className="relative ml-1.5 md:hidden" title="Menu" onClick={() => ui.set({ sheet: true })}>
-        <Menu size={18} />
-        {alert && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-warning ring-2 ring-base-300" />}
-      </IconButton>
       {/* As wide as the sidebar below, so the brand lines up with it; with the sidebar hidden, only the mark and the button. */}
-      <div className={`flex h-full shrink-0 items-center transition-[width] duration-200 ease-out max-md:!w-auto max-md:!pr-0 max-md:!pl-1 ${collapsed ? 'gap-1 pr-1 pl-3.5' : 'justify-between pr-2 pl-5'}`} style={collapsed ? undefined : { width: width + 8 }}>
+      <div className={`flex h-full shrink-0 items-center transition-[width] duration-200 ease-out max-md:!w-auto max-md:!pr-0 max-md:!pl-4 ${collapsed ? 'gap-1 pr-1 pl-3.5' : 'justify-between pr-2 pl-5'}`} style={collapsed ? undefined : { width: width + 8 }}>
         <div className="flex min-w-0 items-center gap-2">
           <Logo />
           {!collapsed && <span className="truncate text-[13px] font-semibold tracking-tight max-md:hidden">Fleet Pilot</span>}

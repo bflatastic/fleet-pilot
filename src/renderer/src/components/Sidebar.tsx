@@ -1,8 +1,8 @@
 // The sidebar: the fleet's pages at the top, every session below it under its repository, and the
-// queue, usage and settings at the bottom. On a phone the same list is a sheet over the page, opened
-// from the title bar.
+// queue, usage and settings at the bottom. A phone has a tab bar instead; its More opens the same
+// list as a sheet over the page.
 
-import { Archive, ArchiveRestore, ChevronRight, Columns2, FolderGit2, ListTodo, Pause, Pin, PinOff, Play, Plus, SquarePen, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ChevronRight, Columns2, Ellipsis, FolderGit2, ListTodo, Pause, Pin, PinOff, Play, Plus, SquarePen, X, type LucideIcon } from 'lucide-react'
 import { memo, useMemo, useState, useSyncExternalStore } from 'react'
 
 import type { AppState } from '../../../shared/api'
@@ -414,5 +414,30 @@ export function SidebarSheet({ s }: { s: AppState }) {
   )
 }
 
-/** Whether the phone's menu button carries a dot: a question or a draft waits for you. */
-export const needsYou = (s: AppState) => decisionCount(s) > 0
+/** The phone's tabs: the pages used most. More opens the sidebar's sheet with the rest. */
+const TABS: Page[] = ['sessions', 'tasks', 'github', 'inbox']
+
+function Tab({ label, icon: Icon, active, badge = 0, ...rest }: { label: string; icon: LucideIcon; active: boolean; badge?: number } & React.ComponentProps<'button'>) {
+  return (
+    <button {...rest} className={`relative flex h-full flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${active ? 'text-base-content' : 'text-faint'}`}>
+      <Icon size={20} className={active ? 'text-primary' : ''} />
+      <span className="max-w-full truncate px-1">{label}</span>
+      {badge > 0 && <span className="absolute top-1.5 left-1/2 ml-2 grid h-4 min-w-4 place-items-center rounded-full bg-warning px-1 text-[10px] font-semibold text-warning-content tabular-nums">{badge}</span>}
+    </button>
+  )
+}
+
+/** Phone: the tab bar under the page. An open session takes the whole screen without it (styles.css). */
+export function TabBar({ s }: { s: AppState }) {
+  const page = useUi((u) => u.page)
+  const sheet = useUi((u) => u.sheet)
+  const inbox = decisionCount(s)
+  return (
+    <nav aria-label="Pages" className="box-content flex h-14 shrink-0 border-t border-base-content/8 bg-base-300 pb-[env(safe-area-inset-bottom)] md:hidden">
+      {TABS.map((p) => (
+        <Tab key={p} {...PAGE_META[p]} active={!sheet && page === p} badge={p === 'inbox' ? inbox : 0} aria-current={page === p ? 'page' : undefined} onClick={() => go(p)} />
+      ))}
+      <Tab label="More" icon={Ellipsis} active={sheet || !TABS.includes(page)} aria-haspopup="dialog" aria-expanded={sheet} onClick={() => ui.set({ sheet: true })} />
+    </nav>
+  )
+}

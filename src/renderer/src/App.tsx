@@ -6,7 +6,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { ContextMenu } from './components/ContextMenu'
 import { Dialogs } from './components/Dialogs'
 import { NotificationBell } from './components/Notifications'
-import { needsYou, Sidebar, SidebarSheet } from './components/Sidebar'
+import { Sidebar, SidebarSheet, TabBar } from './components/Sidebar'
 import { Toasts } from './components/Toasts'
 import { TitleBar } from './components/TitleBar'
 import { Spinner } from './components/ui'
@@ -134,7 +134,7 @@ export function App() {
   const Current = PAGE_COMPONENT[page]
   return (
     <div className="flex h-full flex-col">
-      <TitleBar dark={isDark()} onToggleTheme={toggleTheme} alert={needsYou(s)}>
+      <TitleBar dark={isDark()} onToggleTheme={toggleTheme}>
         {REMOTE && <NotificationBell s={s} />}
       </TitleBar>
       {!online && (
@@ -147,13 +147,13 @@ export function App() {
         {/* Content sits in an inset panel on the window chrome; on a phone it fills the width. */}
         <div className="min-w-0 flex-1 md:pr-2 md:pb-2">
           <main className="panel flex h-full flex-col overflow-hidden border-base-content/8 max-md:border-t md:rounded-xl md:border">
-            {/* A phone has no bar below the page any more: the page keeps clear of the home indicator itself. */}
-            <div key={page} className="page-root flex min-h-0 flex-1 flex-col px-4 pb-6 animate-in max-md:pb-[calc(1.5rem+env(safe-area-inset-bottom))] md:px-6">
+            <div key={page} className="page-root flex min-h-0 flex-1 flex-col px-4 pb-6 animate-in md:px-6">
               <Current s={s} />
             </div>
           </main>
         </div>
       </div>
+      <TabBar s={s} />
       <SidebarSheet s={s} />
       <CommandPalette s={s} />
       <Dialogs s={s} />
