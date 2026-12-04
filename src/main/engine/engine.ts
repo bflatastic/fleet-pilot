@@ -916,8 +916,13 @@ command`). */
     const before = this.state.disk?.free ?? 0
     await this.sampleDisk()
     let folders = 0
+    const root = this.worktreeRoot()
     try {
       for (const worktree of new Set(this.state.tasks.flatMap((t) => t.worktree ?? []))) {
+        // Only worktrees under this data folder's root: a copy of the database (a test server) lists
+        // the real app's worktrees, where agents it cannot see are building.
+        const rel = path.relative(root, worktree)
+        if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue
         // Asked again for each one: a task may have started in the meantime.
         const busy = [...this.live.keys()].some((sid) => git.samePath(this.session(sid)?.cwd ?? '', worktree))
         // A task that ran in the developer's own checkout has that as its folder: never cleaned.

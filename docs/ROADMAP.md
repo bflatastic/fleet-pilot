@@ -2,12 +2,15 @@
 
 ## Done
 
-### Next: a calmer sidebar
+### v0.9.1: a calmer sidebar; disk cleanup stays in its own folder
 
 - The sidebar gives the sessions the room: the fleet's pages scroll away with them and the
   Sessions heading stays in view. Usage, the queue and Settings are three slim rows at the bottom
   (each usage window's reset time is in its tooltip). Only sessions that run or need you get a
   dot, and repositories without sessions step back. Every button shows the hand cursor.
+- Freeing disk space only deletes build output in worktrees under Fleet Pilot's own worktree
+  folder. A test server on a copy of the database listed the real app's worktrees, took them for
+  idle and deleted the build output of 8 agents that were building.
 
 ### v0.9: a session-first layout; an iPhone app; PR Watch; smoother with many agents
 

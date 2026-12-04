@@ -721,6 +721,11 @@ describe('disk space', () => {
     // Nothing left to delete is said, not counted as freed.
     await e.freeSpace()
     expect(e.state.activity[0].message).toMatch(/^No build output to delete/)
+    // A copy of the database with another worktree folder (a test server) leaves the real worktrees alone.
+    put(idle, 'target/debug/app.exe')
+    e.command({ type: 'updateSettings', settings: { worktreeRoot: path.join(e.state.dataDir, 'elsewhere') } })
+    await e.freeSpace()
+    expect(left(idle)).toContain('target')
   })
 })
 
