@@ -28,6 +28,13 @@
   paused. It rides on the GitHub refresh, which runs every two minutes for a repository while one of
   its pull requests is watched; comments are only read for pull requests GitHub marks as updated.
   Each wake is in Activity.
+- **Fleet Pilot for iPhone** (`mobile/`): a native app with the iOS look (glass tab bar, large
+  titles, sheets, menus, haptics): Overview, Inbox (questions, plans, permissions, blocked
+  actions with their pull request), Sessions with the live conversation and a composer that
+  attaches photos, Tasks, Issues & PRs with their actions, Activity and Settings. Pair it from
+  Settings → Phone access with a QR code or a six-digit code; remove it there to lock it out. It
+  gets notifications through Expo push. Build and install steps are in `mobile/README.md`.
+- `npm run server -- --pair` prints a code to pair the iPhone app with a server that has no window.
 - Stop, Pause and Cancel show **Stopping…** at once, on the session, its task and the buttons,
   until the agent's process has exited (it can take a few seconds). Approve, Comment and Close on
   GitHub show their own "…ing" while they run, as Merge did.

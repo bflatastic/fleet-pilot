@@ -3,10 +3,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { Engine } from '../src/main/engine/engine'
-import { authorization, createVapid, encrypt, isSubscription, type PushSubscription } from '../src/main/engine/push'
+import { authorization, createVapid, encrypt, isExpoToken, isSubscription, sendExpo, type PushSubscription } from '../src/main/engine/push'
 
 const b64 = (b: Buffer) => b.toString('base64url')
 
@@ -98,6 +98,58 @@ describe('phone notifications', () => {
     first.stop()
     const second = new Engine(dir, hooks)
     expect(second.pushKey()).toBe(key)
+    second.stop()
+  })
+
+  it('sends to the iPhone app through Expo, and names the tokens of removed apps', async () => {
+    expect(isExpoToken('ExponentPushToken[xX_-1]')).toBe(true)
+    expect(isExpoToken('ExpoPushToken[abc]')).toBe(true)
+    for (const t of ['https://exp.host/x', 'ExponentPushToken[a b]', 'ExponentPushToken[]', 42]) expect(isExpoToken(t)).toBe(false)
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ data: [{ status: 'ok', id: '1' }, { status: 'error', details: { error: 'DeviceNotRegistered' } }] }))
+    try {
+      expect(await sendExpo(['ExpoPushToken[a]', 'ExpoPushToken[b]'], { title: 'Claude was blocked', body: 'Fix login', session: 's1' })).toEqual(['ExpoPushToken[b]'])
+      const [url, init] = fetch.mock.calls[0]!
+      expect(url).toBe('https://exp.host/--/api/v2/push/send')
+      expect(JSON.parse(String(init!.body))[0]).toMatchObject({ to: 'ExpoPushToken[a]', title: 'Claude was blocked', body: 'Fix login', data: { session: 's1' } })
+    } finally {
+      fetch.mockRestore()
+    }
+  })
+
+  it('pairs an iPhone app once with the code shown, and forgets it when removed', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-pair-'))
+    const hooks = { onChange() {}, onTranscript() {}, notify() {}, seal: (x: string) => x, unseal: (x: string) => x }
+    const first = new Engine(dir, hooks)
+    expect(first.pair('123456', 'iPhone')).toBeNull()
+    first.command({ type: 'startPairing' })
+    const code = first.state.pairing!.code
+    expect(code).toMatch(/^\d{6}$/)
+    const wrong = code === '000000' ? '111111' : '000000'
+    const { token, id } = first.pair(code, ' Pat’s iPhone ')!
+    expect(token).toHaveLength(43)
+    // Good once only.
+    expect(first.state.pairing).toBeNull()
+    expect(first.pair(code, 'again')).toBeNull()
+    expect(first.device(token)).toBe(id)
+    expect(first.state.devices).toEqual([{ id, name: 'Pat’s iPhone', pairedAt: expect.any(Number), push: false }])
+    expect(first.device('guessed')).toBeNull()
+    expect(() => first.devicePush(id, 'https://evil.example')).toThrow('Not an Expo push token')
+    first.devicePush(id, 'ExponentPushToken[abc-123]')
+    expect(first.state.devices[0]!.push).toBe(true)
+    // Five wrong codes end a pairing.
+    first.command({ type: 'startPairing' })
+    for (let i = 0; i < 5; i++) expect(first.pair(wrong, 'x')).toBeNull()
+    expect(first.state.pairing).toBeNull()
+    first.stop()
+
+    // The token is kept as a hash only, and works after a restart until the device is removed.
+    expect(fs.readFileSync(path.join(dir, 'fleet-pilot.db')).includes(token)).toBe(false)
+    const second = new Engine(dir, hooks)
+    expect(second.device(token)).toBe(id)
+    expect(second.state.devices[0]!.push).toBe(true)
+    second.command({ type: 'removeDevice', id })
+    expect(second.device(token)).toBeNull()
+    expect(second.state.devices).toEqual([])
     second.stop()
   })
 })
