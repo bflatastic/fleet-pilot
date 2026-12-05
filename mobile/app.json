@@ -26,10 +26,17 @@
         }
       ],
       [
+        "expo-camera",
+        {
+          "cameraPermission": "Fleet Pilot uses the camera to scan the pairing code your computer shows.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
         "expo-image-picker",
         {
           "photosPermission": "Fleet Pilot attaches the photos you pick to a message for an agent.",
-          "cameraPermission": false,
           "microphonePermission": false
         }
       ],

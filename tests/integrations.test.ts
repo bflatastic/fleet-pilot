@@ -15,14 +15,13 @@ import * as git from '../src/main/engine/git'
 import { parsePs, treeStat, type ProcInfo } from '../src/main/engine/monitor'
 import { electronUnseal, keyFile, sealer } from '../src/main/secret'
 import { Store } from '../src/main/engine/store'
-import { allowPrefixes, commandParts, isRulePrefix, looksLikeCommand } from '../src/shared/commands'
+import { allowPrefixes, commandParts, isCritical, isRulePrefix, looksLikeCommand } from '../src/shared/commands'
 import { mergePrs, parseRepoSlug, type PullRequest } from '../src/shared/github'
 import { fileLabel, fileMark, imageMark, imageMime, isAttachment, splitImages, storedFileName, withAttachments, withFilePaths, withImages, withoutImages } from '../src/shared/attachments'
 import { parseDiff, reviewMessage } from '../src/shared/diff'
 import { parseInline, parseMarkdown } from '../src/shared/markdown'
 import { interrupts, isLimited, isTaskBranch, planLabel, taskBranch, usageLevel, usageWindows } from '../src/shared/model'
-import type { Repo, Session } from '../src/shared/model'
-import { closeOnePane, openInNewPane, sessionGroups, sessionPanes, showInPane, stepSession } from '../src/shared/panes'
+import { closeOnePane, openInNewPane, sessionPanes, showInPane } from '../src/shared/panes'
 import { spend } from '../src/renderer/src/lib/format'
 import { isTransient } from '../src/main/engine/github'
 import { tempRepo } from './helpers'
@@ -321,6 +320,22 @@ describe('blocked commands', () => {
     expect(allowPrefixes('gh pr close 9 --comment "merged; do not reopen"')).toEqual(['gh pr close'])
     expect(allowPrefixes('sha=$(gh pr view 9 --json headRefOid) && cargo publish')).toEqual(['cargo publish'])
   })
+  it('keeps critical commands for the developer, and lets routine ones run', () => {
+    const routine = [
+      '$sha = git rev-parse HEAD; gh pr merge 3033 --repo o/r --squash --delete-branch --match-head-commit $sha 2>&1',
+      'git push --force-with-lease=feat/x:41e12ce https://github.com/someone/r.git HEAD:feat/x',
+      'git -C "C:/w t" push -q origin --delete pr/2971-393',
+      'gh run cancel 4672 --repo o/r; gh issue close 2960 --repo o/r --comment "Fixed by #2961"',
+      'git reset -q --hard ed19f670 && rm -rf target/debug',
+    ]
+    for (const c of routine) expect([c, isCritical(c)]).toEqual([c, false])
+    const critical = [
+      'git push --force origin feat/x', 'git push -f origin HEAD', 'git push origin +feat/x', 'gh pr merge 7 --squash --admin',
+      'gh repo delete o/r --yes', 'gh release delete v1', 'gh auth token', 'gh secret set X', 'gh api -X DELETE repos/o/r/git/refs/heads/x',
+      'gh api repos/o/r --method=DELETE', 'rm -rf /', 'rm -rf ~', 'rm -rf C:\\', 'rm -rf C:/','rm -rf $HOME',
+    ]
+    for (const c of critical) expect([c, isCritical(c)]).toEqual([c, true])
+  })
   it('tells a command in a message from other code', () => {
     for (const yes of ['npm run create-owner', 'neon neon-auth config email-password update --disable-sign-up --project-id square-sound-44157907', 'git status']) expect([yes, looksLikeCommand(yes)]).toEqual([yes, true])
     for (const no of ['README.md', 'npm', 'const total = 1', 'import x from y', 'Engine.say', 'first line\nsecond line']) expect([no, looksLikeCommand(no)]).toEqual([no, false])
@@ -507,35 +522,6 @@ describe('session panes', () => {
     // A session selected from elsewhere is not among the panes: it shows alone.
     expect(sessionPanes('z', panes)).toEqual(['z'])
     expect(openInNewPane('z', panes, 'a')).toEqual([['z', 'a'], 'a'])
-  })
-
-  it('lists sessions under their repositories in the sidebar order', () => {
-    const repo = (id: number) => ({ id, name: `r${id}` }) as Repo
-    const x = (id: string, repoId: number | null, o: Partial<Session> = {}) => ({ id, repoId, status: 'ended', pinned: false, archived: false, startedAt: 0, lastActivity: 0, ...o }) as Session
-    const sessions = [
-      x('old', 1, { lastActivity: 1 }),
-      x('new', 1, { lastActivity: 5 }),
-      x('pinned', 1, { pinned: true }),
-      x('busy', 1, { status: 'working', startedAt: 3 }),
-      x('busier', 1, { status: 'waiting', startedAt: 4 }),
-      x('gone', 9),
-      x('none', null),
-      x('stored', 2, { archived: true }),
-    ]
-    const groups = sessionGroups(sessions, [repo(2), repo(1)], false)
-    // Every repository in its own order, even without sessions; those of none (or a removed one) last.
-    expect(groups.map((g) => [g.repo?.id ?? null, g.sessions.map((s) => s.id)])).toEqual([
-      [2, []],
-      [1, ['pinned', 'busier', 'busy', 'new', 'old']],
-      [null, ['gone', 'none']],
-    ])
-    expect(sessionGroups(sessions, [repo(2), repo(1)], true).map((g) => g.sessions.map((s) => s.id))).toEqual([['stored'], []])
-    // Next and previous follow that order and wrap around.
-    expect(stepSession(groups, 'old', 1)).toBe('gone')
-    expect(stepSession(groups, 'none', 1)).toBe('pinned')
-    expect(stepSession(groups, 'pinned', -1)).toBe('none')
-    expect(stepSession(groups, null, -1)).toBe('none')
-    expect(stepSession([], 'a', 1)).toBeNull()
   })
 })
 

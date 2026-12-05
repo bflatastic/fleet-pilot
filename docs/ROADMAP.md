@@ -2,8 +2,26 @@
 
 ## Done
 
-### Next: Tauri instead of Electron
+### Next: Tauri instead of Electron; agents carry on when blocked; pair the iPhone app by scanning; Sessions is a page again
 
+- When Claude Code's safety check blocks a command, the agent is told to run it anyway (Settings →
+  Carry on when blocked, on by default). Of 35 blocked actions in three days, all but one were
+  allowed by hand: merges written with `$sha`, pushes to a contributor's fork, closing an issue,
+  cancelling a run. Critical ones still wait in the Inbox: a force push without a lease, `--admin`
+  merges, deleting a repository or release or anything through the API, GitHub sign-in and
+  secrets, wiping a drive, anything the classifier files under oversight or data, and a command
+  blocked twice. Pushes to main stay blocked.
+- The iPhone app opens its camera to pair: point it at the QR code in Settings → Phone access and
+  it is connected. Typing the address and code stays as the fallback, and is offered at once when
+  the camera is off.
+- Swipe a session to pin it, or to stop or archive it; swipe a task to approve, resume or retry
+  it, or to pause or cancel it. These are the same actions as the long-press menu.
+- `npm run testflight` in `mobile/` builds the app and sends it to TestFlight in one step.
+- `docs/CRAFTOPS_NOTES.md`: what CraftOps does for pairing, speed and agents, and what to borrow.
+- The session-first layout of v0.9 is undone, in the window and on a phone: the sidebar is the
+  list of pages again and the sessions have their own page (list, open session with its tabs,
+  side by side, timeline), as in v0.8. What came with it and is not layout stays: every button
+  shows the hand cursor. The phone keeps its tab bar.
 - The desktop app is a Tauri shell around the same engine, which runs under the Node it ships with.
   It looks and works as before. On Windows the page still renders in Chromium (WebView2, which
   Windows keeps up to date), so it is no faster to use and takes about as much memory; the app is

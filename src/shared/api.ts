@@ -176,6 +176,18 @@ export interface Pairing {
 /** What the iPhone app opens when the QR code in Settings is scanned. */
 export const pairingLink = (url: string, code: string) => `fleetpilot://pair?url=${encodeURIComponent(url)}&code=${code}`
 
+/** The address and code in a scanned `pairingLink`; null for any other QR code. */
+export function parsePairingLink(text: string): { url: string; code: string } | null {
+  try {
+    const link = new URL(text)
+    const url = link.searchParams.get('url')
+    const code = link.searchParams.get('code')
+    return link.protocol === 'fleetpilot:' && link.host === 'pair' && url && code && /^\d{6}$/.test(code) ? { url, code } : null
+  } catch {
+    return null
+  }
+}
+
 /** Phone access, when the `remoteAccess` setting is on. */
 export interface RemoteStatus {
   /** The local port being served; 0 while off. */
@@ -344,7 +356,7 @@ export type Command =
   | { type: 'startPairing' | 'cancelPairing' }
   | { type: 'removeDevice'; id: string }
 
-/** Exposed to the renderer by the preload script as `window.api`. */
+/** `window.api` in the page: over HTTP to the engine (renderer/src/lib/web-api.ts), with the desktop window's native parts. */
 export interface Api {
   send(cmd: Command): void
   /** The engine's state as JSON patches (shared/state-patch.ts): the first one is the whole state. */

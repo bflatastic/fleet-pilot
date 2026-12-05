@@ -398,7 +398,7 @@ describe('engine', () => {
   })
 
   it('turns a command auto mode blocked into an Inbox decision, and allows it from then on', async () => {
-    const { e, repoId } = await setup({ requireApproval: false })
+    const { e, repoId } = await setup({ requireApproval: false, runBlocked: false })
     e.command({ type: 'createTask', task: newTask(repoId, 'Ship', 'BLOCKED when publishing') })
     await waitFor(e, 'blocked card', (s) => s.questions.some((q) => q.kind === 'blocked' && q.status === 'pending'))
     const q = e.state.questions.find((x) => x.kind === 'blocked')!
@@ -422,14 +422,18 @@ describe('engine', () => {
     expect(allow.join()).not.toContain('node')
   })
 
-  it('runs a blocked command the allowed commands cover, without a card', async () => {
-    const { e, repoId } = await setup({ requireApproval: false, extraAllow: ['cargo publish'] })
+  it('runs a blocked command without a card when the allowed commands cover it, or when it is not critical', async () => {
+    for (const tweak of [{ runBlocked: false, extraAllow: ['cargo publish'] }, {}]) await runsBlocked(tweak)
+  })
+
+  async function runsBlocked(tweak: Partial<Settings>) {
+    const { e, repoId } = await setup({ requireApproval: false, ...tweak })
     e.command({ type: 'createTask', task: newTask(repoId, 'Ship', 'BLOCKED when publishing') })
     await waitFor(e, 'run', (s) => s.activity.some((a) => a.message.startsWith('Blocked action run')))
     const sid = e.state.sessions[0].id
     await waitFor(e, 'retry', () => e.transcript(sid).some((x) => x.kind === 'user' && x.text.endsWith('cargo publish --dry-run 2>&1 | tail -1')))
     expect(e.state.questions.filter((q) => q.kind === 'blocked')).toEqual([])
-  })
+  }
 
   it('lets agents merge by default and logs it', async () => {
     const { e, repoId } = await setup({ requireApproval: false })

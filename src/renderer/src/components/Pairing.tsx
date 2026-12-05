@@ -40,7 +40,7 @@ export function IPhoneApp({ s }: { s: Pick<AppState, 'devices' | 'pairing' | 're
         <div className="flex items-center gap-5 pb-3 max-md:flex-col max-md:items-start">
           {remote.url && <Qr text={pairingLink(remote.url, pairing.code)} />}
           <div className="space-y-2 text-sm">
-            <div>{remote.url ? 'Scan this with the iPhone camera, or open the app and enter:' : 'Open the app and enter this computer’s Tailscale address and the code:'}</div>
+            <div>{remote.url ? 'Open the Fleet Pilot app on the iPhone and scan this, or enter:' : 'Open the app and enter this computer’s Tailscale address and the code:'}</div>
             {remote.url && <div className="font-mono text-xs">{remote.url}</div>}
             <div className="font-mono text-3xl tracking-[0.3em]">{pairing.code}</div>
             <div className="faint text-xs">Good once, until {clock(pairing.expires)}.</div>
