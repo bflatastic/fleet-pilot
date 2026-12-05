@@ -1,4 +1,4 @@
-// SQLite persistence via Node's built-in `node:sqlite` (no native module to rebuild for Electron).
+// SQLite persistence via Node's built-in `node:sqlite` (no native module to build).
 
 import { DatabaseSync } from 'node:sqlite'
 

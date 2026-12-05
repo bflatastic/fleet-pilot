@@ -1,4 +1,4 @@
-// The orchestrator. Runs in the Electron main process; Node's event loop makes it a single
+// The orchestrator. Runs in the Node sidecar (src/main/server.ts); Node's event loop makes it a single
 // writer: every mutation happens here, is persisted first, then published to the UI.
 //
 // Extensibility: everything that touches a machine (Claude Code, git, gh, sampling) goes
@@ -498,7 +498,7 @@ command`). */
     this.store.close()
   }
 
-  /** The window owns the phone-access server; it reports its status here for the UI. */
+  /** The server (src/main/server.ts) owns phone access; it reports its status here for the UI. */
   setRemote(remote: RemoteStatus) {
     this.state.remote = remote
     this.changed()
@@ -764,7 +764,25 @@ command`). */
   /** What a session needs in its environment to run under an account; nothing for this computer's own sign-in. */
   private accountEnv(id: string): Record<string, string> {
     const sealed = this.tokens()[id]
-    return sealed ? { CLAUDE_CODE_OAUTH_TOKEN: this.hooks.unseal(sealed) } : {}
+    if (!sealed) return {}
+    try {
+      return { CLAUDE_CODE_OAUTH_TOKEN: this.hooks.unseal(sealed) }
+    } catch {
+      const name = this.state.accounts.find((a) => a.id === id)?.name ?? id
+      throw new Error(`the token of the Claude account ${name} can't be read on this install. Remove the account in Settings and add it again`)
+    }
+  }
+
+  /** Seals every stored account token again with `hooks.seal`, after the way tokens are sealed changed. One that can't be read stays as it is. */
+  resealTokens() {
+    const tokens = Object.entries(this.tokens()).map(([id, sealed]) => {
+      try {
+        return [id, this.hooks.seal(this.hooks.unseal(sealed))]
+      } catch {
+        return [id, sealed]
+      }
+    })
+    if (tokens.length) this.store.setKv('accountTokens', Object.fromEntries(tokens))
   }
 
   private addAccount(name: string, token: string) {

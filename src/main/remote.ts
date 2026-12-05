@@ -1,9 +1,11 @@
-// Phone access: serves the renderer and the engine API over HTTP, on this computer only.
-// Tailscale Serve (set up by `tailnet` below when phone access starts) makes it reachable over
-// HTTPS from the developer's own devices. Nothing here listens on the network, so Tailscale is the
-// only way in.
+// Serves the renderer and the engine API over HTTP, on this computer only: to the desktop window
+// (which proves itself with the key the shell gave it, see `Desktop`) and, with phone access on, to
+// the developer's phones. Tailscale Serve (set up by `tailnet` below when phone access starts) makes
+// it reachable over HTTPS from their own devices. Nothing here listens on the network, so Tailscale
+// is the only way in.
 
 import { execFile } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -137,36 +139,63 @@ export async function followTailnet(lookup: () => Promise<Tailnet>, use: (t: Tai
 
 const event = (name: string, json: string) => `event: ${name}\ndata: ${json}\n\n`
 
-export function createRemote(host: RemoteHost, dir: string) {
+/**
+ * The desktop window, when this server is the desktop app's (src-tauri). Its requests carry `key`
+ * (the `x-fleet-desktop` header, or `?key=` where a header can't go: the event stream, images).
+ * They may do all the window needs, phone access on or off. `reveal` shows a file in its folder.
+ */
+export interface Desktop {
+  key: string
+  reveal(file: string): void
+}
+
+/** A page or app following the state, the paired device it is (null: a web page), and whether it is the desktop window. */
+interface Client {
+  write(text: string): void
+  end(): void
+  device: string | null
+  desktop: boolean
+}
+
+/** `value` is `key`, compared in constant time. */
+function same(value: unknown, key: Buffer) {
+  if (typeof value !== 'string') return false
+  const v = Buffer.from(value)
+  return v.length === key.length && crypto.timingSafeEqual(v, key)
+}
+
+export function createRemote(host: RemoteHost, dir: string, desktop?: Desktop) {
   const root = path.resolve(dir)
-  /** Each stream, with the paired device it goes to (null: a web page). */
-  const clients = new Map<zlib.Gzip, string | null>()
-  /** What changed since the last update went out. */
+  const desktopKey = desktop && Buffer.from(desktop.key)
+  const clients = new Set<Client>()
+  const phones = () => [...clients].filter((c) => !c.desktop)
+  const windows = () => [...clients].filter((c) => c.desktop)
+  /** What changed since the last update went out to phones. */
   let pending: Patch | null = null
   let timer: NodeJS.Timeout | null = null
 
-  const emit = (text: string, to: Iterable<zlib.Gzip> = clients.keys()) => {
-    for (const c of to) {
-      c.write(text)
-      c.flush()
-    }
+  const emit = (text: string, to: Iterable<Client> = clients) => {
+    for (const c of to) c.write(text)
   }
 
-  /** Call with each change of the engine's state. A phone gets only what changed, at most once a second. */
+  /** Call with each change of the engine's state. The desktop window gets it at once; a phone gets only what changed, at most once a second. */
   function push(patch: Patch) {
     if (!clients.size) return
+    const desktops = windows()
+    if (desktops.length) emit(event('state', patchJson(patch)), desktops)
+    if (desktops.length === clients.size) return
     pending = pending ? combine(pending, patch) : patch
     if (!timer) send()
   }
   function send() {
     if (!pending) return
     // A device removed in Settings gets nothing more.
-    for (const [c, device] of clients) {
-      if (device == null || host.state.devices.some((d) => d.id === device)) continue
+    for (const c of phones()) {
+      if (c.device == null || host.state.devices.some((d) => d.id === c.device)) continue
       clients.delete(c)
       c.end()
     }
-    emit(event('state', patchJson(pending)))
+    emit(event('state', patchJson(pending)), phones())
     pending = null
     timer = setTimeout(() => {
       timer = null
@@ -192,18 +221,32 @@ export function createRemote(host: RemoteHost, dir: string) {
     return Buffer.concat(chunks).toString('utf8')
   }
 
-  function events(req: http.IncomingMessage, res: http.ServerResponse, device: string | null) {
-    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'content-encoding': 'gzip' })
-    const gz = zlib.createGzip()
-    gz.pipe(res)
+  function events(req: http.IncomingMessage, res: http.ServerResponse, device: string | null, desktop: boolean) {
+    // The desktop window reads it on this computer: compressing would only cost time.
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', ...(!desktop && { 'content-encoding': 'gzip' }) })
+    let client: Client
+    if (desktop) client = { write: (t) => void res.write(t), end: () => void res.end(), device, desktop }
+    else {
+      const gz = zlib.createGzip()
+      gz.pipe(res)
+      client = {
+        write: (t) => {
+          gz.write(t)
+          gz.flush()
+        },
+        end: () => void gz.end(),
+        device,
+        desktop,
+      }
+    }
     // The whole state is up to date: a change still waiting for the others is in it already, and
     // comes again with their next update, which does no harm.
     const all = host.stateJson()
-    clients.set(gz, device)
-    emit(event('state', all), [gz])
+    clients.add(client)
+    emit(event('state', all), [client])
     req.on('close', () => {
-      clients.delete(gz)
-      gz.end()
+      clients.delete(client)
+      client.end()
     })
   }
 
@@ -213,9 +256,14 @@ export function createRemote(host: RemoteHost, dir: string) {
     const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1]
     const device = token ? host.device(token) : null
     if (token && !device) return text(req, res, 401, 'This iPhone is no longer paired')
+    const window = !!desktopKey && (same(req.headers['x-fleet-desktop'], desktopKey) || same(url.searchParams.get('key'), desktopKey))
     // How the iPhone app gets its token: with the code Settings shows. It has no Origin to check.
     const pairing = method === 'POST' && url.pathname === '/api/pair' && req.headers.origin == null
     if (!allowed(method, req.headers, device != null || pairing)) return text(req, res, 403, 'Forbidden')
+    // The desktop app's server runs with phone access off too; then its data is the window's alone.
+    // The page's own files are not data, and the window loads them before it can show a key.
+    const engineData = url.pathname.startsWith('/api/') || url.pathname === '/events' || url.pathname.startsWith('/attachments/')
+    if (desktop && !window && engineData && !host.state.settings.remoteAccess) return text(req, res, 403, 'Phone access is off. Turn it on in Settings on the computer.')
     if (pairing) {
       const { code, name } = JSON.parse(await body(req)) as { code?: unknown; name?: unknown }
       const paired = host.pair(String(code), String(name ?? ''))
@@ -224,16 +272,18 @@ export function createRemote(host: RemoteHost, dir: string) {
     if (method === 'POST' && url.pathname === '/api/command') {
       const cmd = JSON.parse(await body(req)) as Command
       if (typeof cmd?.type !== 'string') return text(req, res, 400, 'Not a command')
-      // Whether a phone may use the terminal is decided at the computer, not by the phone.
-      if (cmd.type === 'updateSettings') delete cmd.settings?.remoteTerminal
-      if (cmd.type === 'startPairing') return text(req, res, 403, 'Pairing starts at the computer')
-      // A script is any command: as much as a terminal.
-      if (cmd.type === 'addScript' && !host.state.settings.remoteTerminal) return text(req, res, 403, 'Scripts can be added from a phone only when its terminal is allowed')
+      if (!window) {
+        // Whether a phone may use the terminal is decided at the computer, not by the phone.
+        if (cmd.type === 'updateSettings') delete cmd.settings?.remoteTerminal
+        if (cmd.type === 'startPairing') return text(req, res, 403, 'Pairing starts at the computer')
+        // A script is any command: as much as a terminal.
+        if (cmd.type === 'addScript' && !host.state.settings.remoteTerminal) return text(req, res, 403, 'Scripts can be added from a phone only when its terminal is allowed')
+      }
       host.command(cmd)
       return void res.writeHead(204).end()
     }
     if (method === 'POST' && url.pathname === '/api/terminal') {
-      if (!host.state.settings.remoteTerminal) return text(req, res, 403, 'The terminal is turned off for phone access')
+      if (!window && !host.state.settings.remoteTerminal) return text(req, res, 403, 'The terminal is turned off for phone access')
       const t = JSON.parse(await body(req)) as { op?: string; session?: string; place?: TerminalPlace; id?: string; data?: string; cols?: number; rows?: number }
       if (t.op === 'open') return json(req, res, host.openTerminal(String(t.session), t.place === 'project' ? 'project' : 'task', Number(t.cols), Number(t.rows)))
       const id = String(t.id)
@@ -241,6 +291,12 @@ export function createRemote(host: RemoteHost, dir: string) {
       else if (t.op === 'resize') host.terminals.resize(id, t.cols, t.rows)
       else if (t.op === 'close') host.terminals.close(id)
       else return text(req, res, 400, 'Not a terminal request')
+      return void res.writeHead(204).end()
+    }
+    // Shown in its folder, not opened: an attached program must never run from a click.
+    if (method === 'POST' && url.pathname === '/api/reveal' && window) {
+      const file = host.attachment(String((JSON.parse(await body(req)) as { name?: unknown }).name))
+      if (file) desktop!.reveal(file)
       return void res.writeHead(204).end()
     }
     if (method === 'POST' && url.pathname === '/api/attach') return json(req, res, { name: host.attach(JSON.parse(await body(req, MAX_ATTACH_BODY)) as NewAttachment) })
@@ -252,7 +308,7 @@ export function createRemote(host: RemoteHost, dir: string) {
     }
     if (method !== 'GET') return text(req, res, 405, 'Method not allowed')
     if (url.pathname === '/api/push') return json(req, res, { key: host.pushKey() })
-    if (url.pathname === '/events') return events(req, res, device)
+    if (url.pathname === '/events') return events(req, res, device, window)
     if (url.pathname === '/api/transcript') return json(req, res, host.transcript(url.searchParams.get('id') ?? ''))
     if (url.pathname === '/api/githubRepos') return json(req, res, await host.githubRepos())
     if (url.pathname === '/api/search') return json(req, res, host.search(url.searchParams.get('q') ?? ''))
@@ -290,7 +346,14 @@ export function createRemote(host: RemoteHost, dir: string) {
   return {
     push,
     transcript: (e: TranscriptEntry) => emit(event('transcript', JSON.stringify(e))),
-    terminal: (e: TerminalEvent) => host.state.settings.remoteTerminal && emit(event('terminal', JSON.stringify(e))),
+    terminal: (e: TerminalEvent) => emit(event('terminal', JSON.stringify(e)), host.state.settings.remoteTerminal ? clients : windows()),
+    /** Ends the phones' streams (phone access was turned off); the desktop window keeps its own. */
+    dropPhones() {
+      for (const c of phones()) {
+        clients.delete(c)
+        c.end()
+      }
+    },
     /** Loopback only: other computers reach it through Tailscale Serve, never directly. Resolves with the port in use. */
     listen: (port: number) =>
       new Promise<number>((resolve, reject) => {
@@ -302,7 +365,7 @@ export function createRemote(host: RemoteHost, dir: string) {
       }),
     close: () =>
       new Promise<void>((resolve) => {
-        for (const c of clients.keys()) c.end()
+        for (const c of clients) c.end()
         clients.clear()
         pending = null
         if (!server.listening) return resolve()

@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { allowed, createRemote, followTailnet, type RemoteHost, type Tailnet } from '../src/main/remote'
+import { allowed, createRemote, followTailnet, type Desktop, type RemoteHost, type Tailnet } from '../src/main/remote'
 import { Terminals } from '../src/main/engine/terminal'
 import type { AppState, Command, TerminalEvent, TerminalInfo } from '../src/shared/api'
 import { pairingLink, parsePairingLink } from '../src/shared/api'
@@ -82,7 +82,7 @@ describe('phone access: server', () => {
     return remote?.close()
   })
 
-  async function start() {
+  async function start(desktop?: Desktop) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-remote-'))
     fs.writeFileSync(path.join(dir, 'index.html'), '<title>Fleet Pilot</title>')
     fs.writeFileSync(path.join(dir, '..', 'cp-remote-secret.json'), '{}')
@@ -121,7 +121,7 @@ describe('phone access: server', () => {
       device: (token: string): string | null => (token === 'app-token' && host.state.devices.length ? 'd1' : null),
       devicePush: (device: string, token: string | null) => void pushed.push([device, token]),
     } satisfies RemoteHost
-    const made = createRemote(host, dir)
+    const made = createRemote(host, dir, desktop)
     shells.push(terminals)
     terminals.onEvent = (e) => void made.terminal(e)
     remote = made
@@ -284,5 +284,81 @@ describe('phone access: server', () => {
     remote.transcript(entry)
     expect((await stream.next()).value).toEqual(['transcript', entry])
     abort.abort()
+  })
+
+  describe('the desktop window', () => {
+    const KEY = 'k'.repeat(64)
+    async function desktop() {
+      const revealed: string[] = []
+      const started = await start({ key: KEY, reveal: (f) => void revealed.push(f) })
+      started.host.state.settings = { remoteAccess: false, remoteTerminal: false } as Settings
+      const { origin } = started
+      const window = { origin, 'content-type': 'application/json', 'x-fleet-desktop': KEY }
+      const post = (path: string, body: unknown, headers: Record<string, string> = window) => fetch(`${origin}${path}`, { method: 'POST', headers, body: JSON.stringify(body) })
+      return { ...started, revealed, post, window }
+    }
+
+    it('is the only one served while phone access is off, but anyone gets the page itself', async () => {
+      const { origin, host, window } = await desktop()
+      // The window loads the page before it can show its key.
+      expect((await fetch(origin)).status).toBe(200)
+      expect((await fetch(`${origin}/api/transcript?id=s1`)).status).toBe(403)
+      expect((await fetch(`${origin}/api/transcript?id=s1`, { headers: { 'x-fleet-desktop': 'k'.repeat(63) + 'x' } })).status).toBe(403)
+      expect((await fetch(`${origin}/api/transcript?id=s1`, { headers: window })).status).toBe(200)
+      expect((await fetch(`${origin}/events`)).status).toBe(403)
+      expect((await fetch(`${origin}/attachments/${STORED}`)).status).toBe(403)
+      // Phone access on: phones are served again.
+      host.state.settings.remoteAccess = true
+      expect((await fetch(`${origin}/api/transcript?id=s1`)).status).toBe(200)
+    })
+
+    it('may do what a phone may not: pairing, the terminal setting, scripts, the terminal', async () => {
+      const { commands, post } = await desktop()
+      const pairing = { type: 'startPairing' }
+      const allowTerminal = { type: 'updateSettings', settings: { remoteTerminal: true } }
+      const script = { type: 'addScript', script: {} }
+      for (const c of [pairing, allowTerminal, script]) expect((await post('/api/command', c)).status).toBe(204)
+      expect(commands).toEqual([pairing, allowTerminal, script])
+      const opened = await post('/api/terminal', { op: 'open', session: 's1', place: 'task', cols: 80, rows: 24 })
+      expect(opened.status).toBe(200)
+      expect((await post('/api/terminal', { op: 'close', id: ((await opened.json()) as TerminalInfo).id })).status).toBe(204)
+    })
+
+    it('shows an attachment in its folder, only for the window and only a stored one', async () => {
+      const { origin, host, revealed, post } = await desktop()
+      expect((await post('/api/reveal', { name: STORED })).status).toBe(204)
+      expect((await post('/api/reveal', { name: '../cp-remote-secret.json' })).status).toBe(204)
+      host.state.settings.remoteAccess = true
+      expect((await post('/api/reveal', { name: STORED }, { origin, 'content-type': 'application/json' })).status).toBe(405)
+      expect(revealed).toEqual([host.attachment(STORED)])
+      // An image loads with the key in its address, as an <img> sends no header.
+      host.state.settings.remoteAccess = false
+      fs.writeFileSync(host.attachment(STORED)!, 'png')
+      expect((await fetch(`${origin}/attachments/${STORED}?key=${KEY}`)).status).toBe(200)
+    })
+
+    it('gets every change at once, while phones get them once a second, and keeps its stream when phone access goes off', async () => {
+      const { origin, host, remote, diff } = await desktop()
+      host.state.settings.remoteAccess = true
+      const abort = new AbortController()
+      const window = events(`${origin}/events?key=${KEY}`, abort.signal)
+      const phone = events(`${origin}/events`, abort.signal)
+      await window.next()
+      await phone.next()
+      host.state.stalled = ['a', 'b']
+      remote.push(diff.next(host.state)!)
+      host.state.stalled = []
+      remote.push(diff.next(host.state)!)
+      expect((await window.next()).value).toEqual(['state', { stalled: ['a', 'b'] }])
+      expect((await window.next()).value).toEqual(['state', { stalled: [] }])
+      expect((await phone.next()).value).toEqual(['state', { stalled: ['a', 'b'] }])
+      // Phone access off: the phone's stream ends, the window's goes on.
+      remote.dropPhones()
+      expect((await phone.next()).done).toBe(true)
+      host.state.stalled = ['c']
+      remote.push(diff.next(host.state)!)
+      expect((await window.next()).value).toEqual(['state', { stalled: ['c'] }])
+      abort.abort()
+    })
   })
 })

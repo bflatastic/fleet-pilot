@@ -10,4 +10,5 @@ Claude Code specifics:
 - After changing protocol handling, run `npm test`. `tests/engine.test.ts` drives the real engine
   against `tests/fake-claude.mjs`.
 - To check the UI, run `npm run dev` with `FLEET_PILOT_DATA` pointing at a scratch folder, so your
-  real queue doesn't start agents.
+  real queue doesn't start agents, and `FLEET_PILOT_PORT` at a free port (the dev page's proxy uses
+  it too).

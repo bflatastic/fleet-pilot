@@ -242,11 +242,11 @@ const shellArg = (a: string) => (/["%\r\n]/.test(a) ? null : /^[\w./:=\\-]+$/.te
 
 /**
  * What to hand `spawn`/`execFile` to run a CLI. A `.js`/`.mjs` program runs with the current
- * Node/Electron binary (used by tests). On Windows a CLI installed with npm is a `.cmd` shim, which
+ * Node binary (used by tests). On Windows a CLI installed with npm is a `.cmd` shim, which
  * only a shell can start.
  */
 export function resolveProgram(program: string, args: string[]): { cmd: string; args: string[]; env: Record<string, string>; shell: boolean } {
-  if (/\.(c|m)?js$/i.test(program)) return { cmd: process.execPath, args: [program, ...args], env: { ELECTRON_RUN_AS_NODE: '1' }, shell: false }
+  if (/\.(c|m)?js$/i.test(program)) return { cmd: process.execPath, args: [program, ...args], env: {}, shell: false }
   const shim = process.platform === 'win32' && (/\.(cmd|bat)$/i.test(program) || (!path.extname(program) && !onPath(`${program}.exe`) && onPath(`${program}.cmd`)))
   const line = shim ? [program, ...args].map(shellArg) : []
   return shim && !line.includes(null) ? { cmd: line.join(' '), args: [], env: {}, shell: true } : { cmd: program, args, env: {}, shell: false }

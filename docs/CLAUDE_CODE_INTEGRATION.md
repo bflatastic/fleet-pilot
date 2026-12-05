@@ -177,7 +177,7 @@ isolated worktrees on task branches, they enforce the default git rules.
   `CLAUDE_CODE_OAUTH_TOKEN`, the one-year token `claude setup-token` prints, which takes
   precedence over the stored sign-in. The config folder is the same, so a conversation started
   under one account resumes under another.
-- Tokens are stored sealed (`EngineHooks.seal`, Electron `safeStorage`) in `kv.accountTokens` and
+- Tokens are stored sealed (`EngineHooks.seal`: AES-GCM with a key from the system keyring, see `src/main/secret.ts`) in `kv.accountTokens` and
   are never part of `AppState`.
 - Usage is attributed to the account the process was started with. Each window is warned about
   once at 80% and once at 95% (`USAGE_WARN_AT`).

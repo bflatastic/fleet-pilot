@@ -1,4 +1,5 @@
-# Type checks and tests on Linux and macOS (Windows is where releases are built and tested).
+# Type checks, tests and the desktop app's build on Linux and macOS (Windows is where releases are
+# built and tested).
 name: CI
 on:
   pull_request:
@@ -13,16 +14,24 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      # Tauri's WebKitGTK, and D-Bus for the keyring.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev
       - run: npm ci
       # The engine's tests commit, as an agent's machine would; a runner has no identity of its own.
       - run: git config --global user.name CI && git config --global user.email ci@example.com
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build
+      # The page, the engine and the Tauri shell; no installer.
+      - run: npx tauri build --debug --no-bundle

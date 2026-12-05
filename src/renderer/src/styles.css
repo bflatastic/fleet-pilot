@@ -150,12 +150,6 @@
 }
 
 @layer utilities {
-  .drag {
-    -webkit-app-region: drag;
-  }
-  .no-drag {
-    -webkit-app-region: no-drag;
-  }
   /* Cards: lift slightly toward the top, with a hairline highlight on the top edge. */
   .surface {
     @apply border border-base-content/8 rounded-box;

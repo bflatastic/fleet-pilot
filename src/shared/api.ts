@@ -356,7 +356,7 @@ export type Command =
   | { type: 'startPairing' | 'cancelPairing' }
   | { type: 'removeDevice'; id: string }
 
-/** Exposed to the renderer by the preload script as `window.api`. */
+/** `window.api` in the page: over HTTP to the engine (renderer/src/lib/web-api.ts), with the desktop window's native parts. */
 export interface Api {
   send(cmd: Command): void
   /** The engine's state as JSON patches (shared/state-patch.ts): the first one is the whole state. */
