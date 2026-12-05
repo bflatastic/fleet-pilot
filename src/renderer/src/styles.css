@@ -232,15 +232,6 @@
       display: none;
     }
   }
-  /* Phone: the sidebar slides in from the left (components/Sidebar.tsx). */
-  .sheet-left {
-    animation: sheet-left 260ms cubic-bezier(0.32, 0.72, 0, 1);
-  }
-  /* An edge being dragged (ResizeHandle): sizes follow the pointer at once, and no text is selected. */
-  [data-resizing] * {
-    transition: none !important;
-    user-select: none;
-  }
   /* Phone: dialogs rise from the bottom edge (Dialogs.tsx). */
   @media (max-width: 767px) {
     .sheet {
@@ -352,11 +343,6 @@
   to {
     transform: translateX(-28%);
     opacity: 0.4;
-  }
-}
-@keyframes sheet-left {
-  from {
-    transform: translateX(-100%);
   }
 }
 @keyframes sheet-up {

@@ -2,7 +2,7 @@
 
 ## Done
 
-### Next: agents carry on when blocked; pair the iPhone app by scanning
+### Next: agents carry on when blocked; pair the iPhone app by scanning; Sessions is a page again
 
 - When Claude Code's safety check blocks a command, the agent is told to run it anyway (Settings →
   Carry on when blocked, on by default). Of 35 blocked actions in three days, all but one were
@@ -18,6 +18,10 @@
   it, or to pause or cancel it. These are the same actions as the long-press menu.
 - `npm run testflight` in `mobile/` builds the app and sends it to TestFlight in one step.
 - `docs/CRAFTOPS_NOTES.md`: what CraftOps does for pairing, speed and agents, and what to borrow.
+- The session-first layout of v0.9 is undone, in the window and on a phone: the sidebar is the
+  list of pages again and the sessions have their own page (list, open session with its tabs,
+  side by side, timeline), as in v0.8. What came with it and is not layout stays: every button
+  shows the hand cursor. The phone keeps its tab bar.
 
 ### v0.9.2: the phone's tab bar is back
 

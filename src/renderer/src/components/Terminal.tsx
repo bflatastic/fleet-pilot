@@ -6,7 +6,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal as Screen } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { CornerDownLeft, Eye, EyeOff, Power, RotateCcw } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { AppState, TerminalEvent, TerminalPlace } from '../../../shared/api'
 import type { Session } from '../../../shared/model'
@@ -22,8 +22,8 @@ const themed = (name: string) => getComputedStyle(document.documentElement).getP
 
 type Opened = { cwd: string; ended: boolean } | { error: string } | null
 
-/** One terminal on screen. Remounted (by `key`) for another folder or a fresh shell. `lead` and `tail` go at the ends of its toolbar. */
-function TerminalScreen({ id, session, place, onRestart, lead, tail }: { id: string; session: string; place: TerminalPlace; onRestart: () => void; lead?: ReactNode; tail?: ReactNode }) {
+/** One terminal on screen. Remounted (by `key`) for another folder or a fresh shell. */
+function TerminalScreen({ id, session, place, onRestart }: { id: string; session: string; place: TerminalPlace; onRestart: () => void }) {
   const box = useRef<HTMLDivElement>(null)
   const [opened, setOpened] = useState<Opened>(null)
   const [line, setLine] = useState('')
@@ -44,8 +44,6 @@ function TerminalScreen({ id, session, place, onRestart, lead, tail }: { id: str
     })
     const fit = new FitAddon()
     screen.loadAddon(fit)
-    // The app's palette (Ctrl K) and the drawer's own toggle (Ctrl J) work from inside the shell too.
-    screen.attachCustomKeyEventHandler((e) => !((e.ctrlKey || e.metaKey) && /^[kj]$/i.test(e.key)))
     screen.open(box.current!)
     fit.fit()
 
@@ -103,7 +101,6 @@ function TerminalScreen({ id, session, place, onRestart, lead, tail }: { id: str
   return (
     <>
       <div className="mb-2 flex min-h-7 items-center gap-2">
-        {lead}
         {opened && 'cwd' in opened && (
           <span className="faint min-w-0 flex-1 truncate font-mono text-xs" title={opened.cwd}>
             {opened.cwd}
@@ -122,7 +119,6 @@ function TerminalScreen({ id, session, place, onRestart, lead, tail }: { id: str
             </button>
           )
         )}
-        {tail}
       </div>
       {opened && 'error' in opened && <Banner tone="error">{opened.error}</Banner>}
       {!opened && <Spinner label="Opening the terminal…" />}
@@ -171,23 +167,20 @@ function TerminalScreen({ id, session, place, onRestart, lead, tail }: { id: str
   )
 }
 
-/** A session's terminal: its shell in the task's folder, or in the repository's own checkout. `tail`: buttons at the end of its toolbar. */
-export default function SessionTerminal({ s, x, tail }: { s: AppState; x: Session; tail?: ReactNode }) {
+/** The Terminal tab of a session: its shell in the task's folder, or in the repository's own checkout. */
+export default function SessionTerminal({ s, x }: { s: AppState; x: Session }) {
   const project = s.repos.find((r) => r.id === x.repoId)?.path
   const [place, setPlace] = useState<TerminalPlace>('task')
   const [round, setRound] = useState(0)
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <TerminalScreen
-        key={`${place}:${round}`}
-        id={`${x.id}:${place}`}
-        session={x.id}
-        place={place}
-        onRestart={() => setRound(round + 1)}
-        // A session that works in the checkout itself has one folder.
-        lead={project && !samePath(project, x.cwd) && <Segmented<TerminalPlace> value={place} onChange={setPlace} options={[['task', 'Task folder'], ['project', 'Project folder']]} />}
-        tail={tail}
-      />
+      {/* A session that works in the checkout itself has one folder. */}
+      {project && !samePath(project, x.cwd) && (
+        <div className="mb-2">
+          <Segmented<TerminalPlace> value={place} onChange={setPlace} options={[['task', 'Task folder'], ['project', 'Project folder']]} />
+        </div>
+      )}
+      <TerminalScreen key={`${place}:${round}`} id={`${x.id}:${place}`} session={x.id} place={place} onRestart={() => setRound(round + 1)} />
     </div>
   )
 }

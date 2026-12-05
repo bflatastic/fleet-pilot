@@ -20,8 +20,7 @@ import { fileLabel, fileMark, imageMark, imageMime, isAttachment, splitImages, s
 import { parseDiff, reviewMessage } from '../src/shared/diff'
 import { parseInline, parseMarkdown } from '../src/shared/markdown'
 import { interrupts, isLimited, isTaskBranch, planLabel, taskBranch, usageLevel, usageWindows } from '../src/shared/model'
-import type { Repo, Session } from '../src/shared/model'
-import { closeOnePane, openInNewPane, sessionGroups, sessionPanes, showInPane, stepSession } from '../src/shared/panes'
+import { closeOnePane, openInNewPane, sessionPanes, showInPane } from '../src/shared/panes'
 import { spend } from '../src/renderer/src/lib/format'
 import { isTransient } from '../src/main/engine/github'
 import { tempRepo } from './helpers'
@@ -506,35 +505,6 @@ describe('session panes', () => {
     // A session selected from elsewhere is not among the panes: it shows alone.
     expect(sessionPanes('z', panes)).toEqual(['z'])
     expect(openInNewPane('z', panes, 'a')).toEqual([['z', 'a'], 'a'])
-  })
-
-  it('lists sessions under their repositories in the sidebar order', () => {
-    const repo = (id: number) => ({ id, name: `r${id}` }) as Repo
-    const x = (id: string, repoId: number | null, o: Partial<Session> = {}) => ({ id, repoId, status: 'ended', pinned: false, archived: false, startedAt: 0, lastActivity: 0, ...o }) as Session
-    const sessions = [
-      x('old', 1, { lastActivity: 1 }),
-      x('new', 1, { lastActivity: 5 }),
-      x('pinned', 1, { pinned: true }),
-      x('busy', 1, { status: 'working', startedAt: 3 }),
-      x('busier', 1, { status: 'waiting', startedAt: 4 }),
-      x('gone', 9),
-      x('none', null),
-      x('stored', 2, { archived: true }),
-    ]
-    const groups = sessionGroups(sessions, [repo(2), repo(1)], false)
-    // Every repository in its own order, even without sessions; those of none (or a removed one) last.
-    expect(groups.map((g) => [g.repo?.id ?? null, g.sessions.map((s) => s.id)])).toEqual([
-      [2, []],
-      [1, ['pinned', 'busier', 'busy', 'new', 'old']],
-      [null, ['gone', 'none']],
-    ])
-    expect(sessionGroups(sessions, [repo(2), repo(1)], true).map((g) => g.sessions.map((s) => s.id))).toEqual([['stored'], []])
-    // Next and previous follow that order and wrap around.
-    expect(stepSession(groups, 'old', 1)).toBe('gone')
-    expect(stepSession(groups, 'none', 1)).toBe('pinned')
-    expect(stepSession(groups, 'pinned', -1)).toBe('none')
-    expect(stepSession(groups, null, -1)).toBe('none')
-    expect(stepSession([], 'a', 1)).toBeNull()
   })
 })
 
