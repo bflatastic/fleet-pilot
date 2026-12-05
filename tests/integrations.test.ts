@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -12,7 +13,7 @@ import { shell, toolResult, toolUse } from '../src/main/engine/codex'
 import { gitGuard, guardRules, guardVerdict } from '../src/main/engine/engine'
 import * as git from '../src/main/engine/git'
 import { parsePs, treeStat, type ProcInfo } from '../src/main/engine/monitor'
-import { keyFile } from '../src/main/secret'
+import { electronUnseal, keyFile, sealer } from '../src/main/secret'
 import { Store } from '../src/main/engine/store'
 import { allowPrefixes, commandParts, isRulePrefix, looksLikeCommand } from '../src/shared/commands'
 import { mergePrs, parseRepoSlug, type PullRequest } from '../src/shared/github'
@@ -271,7 +272,7 @@ describe('codex protocol', () => {
 
 describe('starting a CLI', () => {
   it('runs a script with this Node binary', () => {
-    expect(resolveProgram('fake.mjs', ['--version'])).toEqual({ cmd: process.execPath, args: ['fake.mjs', '--version'], env: { ELECTRON_RUN_AS_NODE: '1' }, shell: false })
+    expect(resolveProgram('fake.mjs', ['--version'])).toEqual({ cmd: process.execPath, args: ['fake.mjs', '--version'], env: {}, shell: false })
   })
   it.runIf(process.platform === 'win32')('runs an npm .cmd shim through the shell, quoting what needs it', () => {
     expect(resolveProgram('C:\\my tools\\codex.cmd', ['app-server', '--tools', '', 'two words'])).toEqual({ cmd: '"C:\\my tools\\codex.cmd" app-server --tools "" "two words"', args: [], env: {}, shell: true })
@@ -464,6 +465,22 @@ describe('server secrets', () => {
     const tampered = Buffer.from(sealed, 'base64')
     tampered[tampered.length - 1]! ^= 1
     expect(() => keyFile(dir).unseal(tampered.toString('base64'))).toThrow()
+  })
+
+  it('seals with the keyring key the desktop shell hands over, and reads what the Electron app sealed', () => {
+    const key = crypto.randomBytes(32)
+    const sealed = sealer(key).seal('sk-ant-oat01-example')
+    expect(sealer(key).unseal(sealed)).toBe('sk-ant-oat01-example')
+    expect(() => sealer(crypto.randomBytes(32)).unseal(sealed)).toThrow()
+    expect(() => sealer(crypto.randomBytes(16))).toThrow()
+    // Electron's safeStorage on Windows: "v10", a 12-byte nonce, AES-256-GCM, the tag last.
+    const nonce = crypto.randomBytes(12)
+    const c = crypto.createCipheriv('aes-256-gcm', key, nonce)
+    const body = Buffer.concat([c.update('sk-ant-oat01-old', 'utf8'), c.final()])
+    const electron = Buffer.concat([Buffer.from('v10'), nonce, body, c.getAuthTag()]).toString('base64')
+    expect(electronUnseal(key, electron)).toBe('sk-ant-oat01-old')
+    expect(() => electronUnseal(crypto.randomBytes(32), electron)).toThrow()
+    expect(() => electronUnseal(key, sealed)).toThrow()
   })
 })
 

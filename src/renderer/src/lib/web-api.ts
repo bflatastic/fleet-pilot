@@ -1,13 +1,14 @@
-// In a browser (phone access) there is no Electron preload, so `window.api` is provided here over
-// HTTP: commands are POSTed and state arrives as server-sent events (see src/main/remote.ts).
-// Import this before anything that uses `window.api`.
+// `window.api` over HTTP, for the desktop window and for browsers (phone access) alike: commands
+// are POSTed and state arrives as server-sent events (see src/main/remote.ts). The desktop window
+// adds the native parts from desktop.ts. Import this before anything that uses `window.api`.
 
 import { useSyncExternalStore } from 'react'
 
 import type { Api, TerminalInfo } from '../../../shared/api'
 
+const DESKTOP = window.__FLEET_DESKTOP__
 /** True in a browser, false in the desktop window. */
-export const REMOTE = !('api' in window)
+export const REMOTE = !DESKTOP
 
 let online = true
 const onlineListeners = new Set<() => void>()
@@ -20,7 +21,7 @@ const subscribeOnline = (l: () => void) => {
   onlineListeners.add(l)
   return () => void onlineListeners.delete(l)
 }
-/** False while the connection to the computer is down. Always true in the desktop window. */
+/** False while the connection to the computer (to the engine, in the desktop window) is down. */
 export const useOnline = () => useSyncExternalStore(subscribeOnline, () => online)
 
 /** Whether a media query matches, kept current (`useMedia('(min-width: 1024px)')`). */
@@ -35,9 +36,12 @@ export function useMedia(query: string): boolean {
   )
 }
 
-function webApi(): Api {
-  // EventSource reconnects by itself; the server sends the whole state again when it does.
-  const source = new EventSource('/events')
+/** `key`: the desktop window's, which lets it do what a phone may not (see `Desktop` in remote.ts). */
+function webApi(key?: string): Api {
+  const headers: Record<string, string> = key ? { 'x-fleet-desktop': key } : {}
+  // EventSource reconnects by itself; the server sends the whole state again when it does. It can't
+  // send a header, so the key goes in the address (on this computer only).
+  const source = new EventSource(key ? `/events?key=${encodeURIComponent(key)}` : '/events')
   source.onopen = () => setOnline(true)
   source.onerror = () => setOnline(false)
   const listen = <T>(name: string, cb: (v: T) => void) => {
@@ -46,16 +50,18 @@ function webApi(): Api {
     return () => source.removeEventListener(name, handler)
   }
   const get = async <T>(path: string) => {
-    const r = await fetch(path)
+    const r = await fetch(path, { headers })
     if (!r.ok) throw new Error(await r.text())
     return (await r.json()) as T
   }
-  const nothing = () => {}
-  const terminal = async (request: object) => {
-    const r = await fetch('/api/terminal', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request) })
+  /** Resolves with the response, rejects with the server's message when it refuses. */
+  const post = async (path: string, body: unknown) => {
+    const r = await fetch(path, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })
     if (!r.ok) throw new Error(await r.text())
     return r
   }
+  const nothing = () => {}
+  const terminal = (request: object) => post('/api/terminal', request)
   // Keystrokes go one request at a time, or two could arrive the wrong way round; what is typed
   // while one is on its way goes together in the next.
   const typed: [id: string, data: string][] = []
@@ -72,7 +78,7 @@ function webApi(): Api {
     typing = false
   }
   return {
-    send: (cmd) => void fetch('/api/command', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cmd) }).catch(() => setOnline(false)),
+    send: (cmd) => void fetch('/api/command', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(cmd) }).catch(() => setOnline(false)),
     // Each event carries only the parts of the state that changed; the first, the whole state.
     onState: (cb) => {
       const handler = (e: MessageEvent<string>) => cb(e.data)
@@ -81,13 +87,10 @@ function webApi(): Api {
     },
     transcript: (id) => get(`/api/transcript?id=${encodeURIComponent(id)}`),
     onTranscript: (cb) => listen('transcript', cb),
-    attach: async (image) => {
-      const r = await fetch('/api/attach', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(image) })
-      if (!r.ok) throw new Error(await r.text())
-      return ((await r.json()) as { name: string }).name
-    },
-    attachmentUrl: (name) => `/attachments/${name}`,
-    openAttachment: (name) => void window.open(`/attachments/${name}`, '_blank'),
+    attach: async (image) => ((await (await post('/api/attach', image)).json()) as { name: string }).name,
+    attachmentUrl: (name) => `/attachments/${name}${key ? `?key=${encodeURIComponent(key)}` : ''}`,
+    // The computer shows the file in its folder; a phone downloads it.
+    openAttachment: (name) => void (key ? post('/api/reveal', { name }).catch(nothing) : window.open(`/attachments/${name}`, '_blank')),
     search: (query) => get(`/api/search?q=${encodeURIComponent(query)}`),
     prDiff: (repoId, number) => get(`/api/prDiff?repo=${repoId}&number=${number}`),
     changes: (session, scope) => get(`/api/changes?session=${encodeURIComponent(session)}&scope=${scope}`),
@@ -112,7 +115,12 @@ function webApi(): Api {
   }
 }
 
-if (REMOTE) {
+if (DESKTOP) {
+  // Loaded before the event stream opens: the whole state comes first, and the store must be
+  // listening when it does (it subscribes as soon as this module is done).
+  const { native } = await import('./desktop')
+  window.api = { ...webApi(DESKTOP.key), ...native }
+} else {
   window.api = webApi()
   // Hides controls that only make sense on the computer itself (`.desktop-only`).
   document.documentElement.dataset.remote = ''

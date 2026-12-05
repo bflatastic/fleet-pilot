@@ -160,9 +160,10 @@ desktop at all.
    - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude` on PATH)
    - Optional: Codex (`codex`), and the Antigravity CLI (`agy`) for Gemini
 2. Download the app for your system from the [releases page](../../releases):
-   - **Windows:** `Fleet.Pilot.Setup.<version>.exe`. It is not code-signed, so SmartScreen may warn
-     on first run: choose "More info", then "Run anyway".
-   - **macOS:** the `.dmg` for your Mac (`arm64` for Apple silicon, `x64` for Intel). It is not
+   - **Windows:** `Fleet.Pilot_<version>_x64-setup.exe`. It is not code-signed, so SmartScreen may
+     warn on first run: choose "More info", then "Run anyway". Coming from 0.9.2 or earlier (the
+     Electron app), the installer closes and removes the old version first; your data stays.
+   - **macOS:** the `.dmg` for your Mac (`aarch64` for Apple silicon, `x64` for Intel). It is not
      signed either; after dragging it to Applications, run this once so macOS opens it:
      `xattr -cr "/Applications/Fleet Pilot.app" && codesign --force --deep --sign - "/Applications/Fleet Pilot.app"`
    - **Linux:** the `.AppImage` (`chmod +x`, then run it) or the `.deb` for Debian and Ubuntu
@@ -225,21 +226,23 @@ continue when it starts again.
 
 ## Build from source
 
-Needs Node.js 22.13 or newer.
+Needs Node.js 22.13 or newer, and for the desktop app Rust with
+[Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
 
 ```powershell
 npm install
 npm run dev        # the app, with hot reload
 npm test           # Vitest: core logic, integrations, the engine against fake CLIs
 npm run typecheck
-npm run dist       # a Windows installer in dist/ (dist:mac and dist:linux on those systems)
+npm run dist       # the installer for this system, in src-tauri/target/release/bundle/
 npm run server     # after npm run build: the engine and web page without a window
 ```
 
 Set `FLEET_PILOT_DATA` to a scratch folder while developing, so your real queue does not start
-agents.
+agents, and `FLEET_PILOT_PORT` to a free port if Fleet Pilot is running too. The app ships the
+Node that built it, so build with the Node you want it to run on.
 
-Built with Electron, React, TypeScript, Tailwind CSS and daisyUI.
+Built with Tauri, Node.js, React, TypeScript, Tailwind CSS and daisyUI.
 
 ## How your repositories stay safe
 

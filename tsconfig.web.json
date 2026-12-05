@@ -14,5 +14,5 @@
     "verbatimModuleSyntax": true,
     "noEmit": true
   },
-  "include": ["src/renderer/src", "src/shared", "src/preload/api.d.ts"]
+  "include": ["src/renderer/src", "src/shared"]
 }

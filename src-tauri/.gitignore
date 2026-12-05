@@ -1,0 +1,5 @@
+/target/
+/gen/schemas
+# Put together by scripts/sidecar.mjs before each build.
+/binaries/
+/sidecar/

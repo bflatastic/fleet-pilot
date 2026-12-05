@@ -1,6 +1,6 @@
 // Custom title bar for the frameless window: brand + sidebar toggle over the sidebar, the
 // command palette in the middle, utilities and window controls on the right. The bar is a
-// drag region (double-click maximizes natively); interactive children opt out with `no-drag`.
+// drag region (`drag`, see lib/desktop.ts; a double click maximizes); buttons opt out with `no-drag`.
 
 import { Copy, Keyboard, Minus, Moon, PanelLeftClose, PanelLeftOpen, Search, Square, Sun, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -9,7 +9,7 @@ import { openDialog, ui, useUi } from '../lib/store'
 import { REMOTE } from '../lib/web-api'
 import { Kbd } from './ui'
 
-/** The Mac window keeps its own buttons, inset at the bar's left (see index.ts); we draw none. */
+/** The Mac window keeps its own buttons, inset at the bar's left (see src-tauri/src/main.rs); we draw none. */
 const MAC = !REMOTE && navigator.userAgent.includes('Macintosh')
 
 /** The brand mark, same geometry as build/logo.svg: a two-tone pilot arrowhead in the theme's teals. */

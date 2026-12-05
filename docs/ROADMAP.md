@@ -2,6 +2,20 @@
 
 ## Done
 
+### Next: Tauri instead of Electron
+
+- The desktop app is a Tauri shell around the same engine, which runs under the Node it ships with.
+  It looks and works as before. On Windows the page still renders in Chromium (WebView2, which
+  Windows keeps up to date), so it is no faster to use and takes about as much memory; the app is
+  much smaller to download and install (a 25 MB installer instead of 125 MB, about 100 MB on disk
+  instead of 370 MB), most of it the Node the engine runs on.
+- The window talks to the engine as phones do, over HTTP on this computer, with a key only it gets.
+  With phone access off, nothing else is served the engine's data.
+- Account tokens are sealed with a key in the system's keyring. On Windows, tokens the Electron
+  app sealed are read once and sealed again; on macOS and Linux, add an account's token again.
+- The installer closes and removes the Electron version first; the data folder stays where it is,
+  and running work resumes.
+
 ### v0.9.2: the phone's tab bar is back
 
 - On a phone the tab bar is back under the page: Sessions, Tasks, Issues & PRs and Inbox (with the

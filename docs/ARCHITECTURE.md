@@ -1,6 +1,7 @@
 # Architecture
 
-Fleet Pilot is an Electron desktop app (TypeScript, React, Tailwind CSS + daisyUI) that orchestrates
+Fleet Pilot is a desktop app (a Tauri shell, a Node engine in TypeScript, a React + Tailwind CSS +
+daisyUI page) that orchestrates
 coding-agent sessions (Claude Code, Codex, Gemini) across repositories. Everything runs locally: one
 app, one SQLite file, and child processes for the agents' CLIs (`claude`, `codex`, `agy`), `git`
 and `gh`. The same interface can be served to the developer's phone.
@@ -20,12 +21,11 @@ src/
     commands.ts    Shell commands and the permission rules that cover them
     markdown.ts    The Markdown reader behind conversations, results and GitHub text
     panes.ts       Which sessions are shown side by side
-  main/            Electron main process
-    index.ts       Window, IPC handlers, native dialogs and notifications
-    server.ts      The same engine without a window, for a server: every page is a remote one
-    paths.ts       Where the data lives on each system (shared by both entry points)
-    secret.ts      The server's token encryption (the desktop app uses Electron's safeStorage)
-    remote.ts      Phone access: the HTTP server and the Tailscale link
+  main/            The engine and its server, run under Node
+    server.ts      Entry point: the desktop app's sidecar (--desktop), or alone on a server
+    paths.ts       Where the data lives on each system (shared by both)
+    secret.ts      Token encryption: the keyring's key (desktop) or a key file (server)
+    remote.ts      The HTTP server the window and phones use, and the Tailscale link
     engine/
       engine.ts    The orchestrator: scheduler, sessions, Inbox, GitHub sync, rules, activity
       core.ts      Pure queue logic: ordering, dependencies, duplicates, transitions, prompts
@@ -39,11 +39,11 @@ src/
       git.ts       git CLI: inspection, worktrees, protected branches, audit log
       github.ts    gh CLI: issues, PRs, checks, approved write operations
       monitor.ts   CPU / memory sampling, including per-session process trees
-  preload/         contextBridge: the typed `window.api`
   renderer/        React UI
     public/        What only the phone page uses: the web app manifest and sw.js (notifications)
     src/lib/       store.ts (state + UI state), format.ts, pages.ts,
-                   web-api.ts (`window.api` over HTTP, for the phone page)
+                   web-api.ts (`window.api` over HTTP, for the window and the phone page),
+                   desktop.ts (the window's native side: dialogs, window buttons, text menu)
     src/components ui.tsx (design system), TitleBar (frameless window chrome), Sidebar (the fleet's
                    pages and every session by repository; on a phone a tab bar, whose More opens
                    it as a sheet), CommandPalette,
@@ -52,6 +52,7 @@ src/
                    Terminal (a session's shell on screen; loaded on demand),
                    Changes (a session's diff, with line comments for the agent)
     src/pages/     One file per page
+src-tauri/         The desktop shell (Rust, Tauri 2): window, sidecar, keyring, installer
 mobile/           The iPhone app (Expo, React Native): its own package, sharing src/shared (README.md)
 tests/             Vitest: core logic, integrations, phone access, and the engine end to end
                    against fake CLIs (fake-claude, fake-codex, fake-agy)
@@ -62,10 +63,10 @@ Code speaks stream-json; Codex (`codex app-server`) and Gemini (`agy acp`) speak
 translated into the same events, so the scheduler, the Inbox and the timeline do not know which
 agent is running. A task and a session carry their agent. Each driver has its contract in `docs/`.
 
-**Phone access.** With the `remoteAccess` setting on, `remote.ts` serves the built renderer and
-the same `Api` over HTTP on the loopback address only; Tailscale Serve forwards the developer's
-own Tailscale address to it. State goes out as server-sent events, at most once a second and only
-the parts that changed. In a browser, `web-api.ts` provides `window.api`, so the pages are the
+**Phone access.** With the `remoteAccess` setting on, the server the window uses (`remote.ts`,
+on the loopback address only) serves phones too; Tailscale Serve forwards the developer's own
+Tailscale address to it. State goes out to them as server-sent events, at most once a second and
+only the parts that changed. `web-api.ts` provides `window.api` there as in the window, so the pages are the
 same code as in the window, with a phone layout below 768 px: a tab bar under the page, whose More
 opens the sidebar as a sheet, and an open detail or session takes the screen. Phones that opt in
 get Web Push notifications (`push.ts`, `sw.js`).
@@ -85,8 +86,8 @@ title and the session's name only, since they pass through Expo's servers.
 `<data>/attachments`, and the message names it in Markdown (`![image](attachment:<file>)`). Task
 instructions, queued messages and the conversation history are plain text, so they carry their
 images without a schema of their own. `Engine.say` turns the names back into images on the way to
-the agent, each driver in its CLI's own form, and leaves `[Image #n]` where each one was. The window
-loads a stored image as `attachment:<file>`, the phone as `/attachments/<file>`.
+the agent, each driver in its CLI's own form, and leaves `[Image #n]` where each one was. The page
+loads a stored image from `/attachments/<file>` (the window with its key in the address).
 
 **Reviewing a session.** The Changes tab asks the engine for the diff of the session's folder
 (`git.changes`): everything since its branch left the default branch, or only what is uncommitted,
@@ -208,7 +209,7 @@ history. A shell outlives the page: its output is numbered, so a page that opens
 it missed once. A command in an agent's message gets a button that types it into the terminal
 without running it. Over phone access the terminal works only with the `remoteTerminal` setting on,
 which the phone itself cannot change (`remote.ts` drops it from a settings change). node-pty is the
-app's one runtime dependency: it ships prebuilt and is unpacked from the archive when packaged.
+engine's one runtime dependency: it ships beside the engine in the app (scripts/sidecar.mjs).
 
 Dependencies point one way: `renderer → shared ← main`. The renderer never touches SQLite or
 child processes; it reads `AppState` and sends `Command`s through `window.api`.
@@ -216,14 +217,25 @@ child processes; it reads `AppState` and sends `Command`s through `window.api`.
 ## Runtime model
 
 ```
- ┌──────── renderer (React) ─────────┐  state (coalesced)  ┌──────── main process ─────────────┐
- │ useAppState() ◄───────────────────┼──────────────────── │ Engine (single writer)            │
- │ send(Command) ────────────────────┼────────────────────►│  ├─ scheduler tick (1 s)           │
- │ transcript(id) / onTranscript ◄───┼──────────────────── │  ├─ agent process per live session │
- └───────────────────────────────────┘   ipcMain/Renderer  │  ├─ async git / gh / sampling      │
-                                                           │  └─ Store (SQLite)                 │
-                                                           └────────────────────────────────────┘
+ ┌─ Tauri shell (Rust) ─────────────┐   stdin: keys     ┌──────── engine (Node sidecar) ─────┐
+ │ window, notifications, keyring,  │ ────────────────► │ Engine (single writer)             │
+ │ single instance, quit            │ ◄──────────────── │  ├─ scheduler tick (1 s)           │
+ │ ┌── page (React, WebView) ─────┐ │ stdout: ready,    │  ├─ agent process per live session │
+ │ │ useAppState() ◄──────────────┼─┼─ theme, notify ── │  ├─ async git / gh / sampling      │
+ │ │ send(Command) ───────────────┼─┼─ HTTP + SSE ────► │  ├─ Store (SQLite)                 │
+ │ └──────────────────────────────┘ │  (127.0.0.1)      │  └─ remote.ts: window and phones   │
+ └──────────────────────────────────┘                   └────────────────────────────────────┘
 ```
+
+- **One bridge.** The window talks to the engine as a phone does: commands are POSTed, state and
+  transcripts arrive as server-sent events, on this computer only. The shell starts the engine
+  (`server.js --desktop`, under the Node it ships as `fleet-pilot-node`), hands it a fresh key on
+  stdin and puts the same key in the page before it loads; requests with it may do all the window
+  needs (the terminal, scripts, pairing) and get every change at once, while phones get at most
+  one update a second. With phone access off, the engine's data is the window's alone. The engine
+  asks the shell for what needs the system with lines on stdout (`theme`, `notify`, `reveal`).
+- **Quitting.** Closing the window closes the engine's stdin and waits for it to stop, so what
+  was running resumes on the next start. If the shell dies, its stdin closes all the same.
 
 - **Single writer.** Node's event loop gives the engine actor semantics: every mutation runs on
   one thread, so it is persisted first and then published. No locks.
@@ -237,9 +249,8 @@ child processes; it reads `AppState` and sends `Command`s through `window.api`.
   Transcripts can be large, so they are fetched on demand and streamed as `transcript` events.
 - **Nothing blocks the UI.** git, gh and sampling are async child processes. The renderer only
   renders.
-- **With or without a window.** The engine knows nothing of Electron: `index.ts` hands it a
-  window, and `server.ts` (`npm run server`) runs it under plain Node with only the phone-access
-  server, which every browser then uses. The command line, not a page, decides the settings a
+- **With or without a window.** The engine knows nothing of the shell: `server.ts` (`npm run
+  server`) runs it under plain Node without `--desktop`, and every browser uses its server. The command line, not a page, decides the settings a
   phone can't change (the terminal).
 - **Restart safety.** On startup, sessions that were running are marked stopped and their tasks
   paused, ready to be resumed. With the `resumeOnStart` setting (on by default) they continue by themselves, and
@@ -290,8 +301,11 @@ Craft Pilot before 0.4: a data folder from then (`CraftPilot\Craft Pilot\data`, 
   - destructive git operations go to the Inbox for approval;
   - `gh pr merge` follows the **merge policy**: allow (default), ask in the Inbox, or deny.
 - Every git and gh command Fleet Pilot runs, and every one an agent runs, is written to `git_audit`.
-- The renderer is sandboxed from Node: context isolation, a typed preload bridge, a strict CSP,
-  and external links open in the default browser.
+- The page is sandboxed from Node: it reaches the engine only through its HTTP API, with the
+  window's key, under a strict CSP. The window stays on the engine's own address, and external
+  links open in the default browser. Account tokens are sealed with a key kept in the system's
+  keyring (Credential Manager, Keychain, Secret Service), handed to the engine on stdin, never in
+  its environment, which agents inherit.
 
 ## Resource management
 
