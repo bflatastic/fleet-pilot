@@ -1,14 +1,14 @@
 // Ctrl+K palette: fuzzy search over actions, pages, tasks, sessions, repositories, issues and PRs,
 // and a search of what was said in any conversation.
 
-import { ArrowDown, ArrowUp, FolderGit2, GitPullRequest, Keyboard, ListTodo, MessageSquare, MessagesSquare, Moon, PanelBottom, PanelLeftClose, PanelRight, Pause, Play, Plus, RefreshCw, Search, Sparkles, SquareTerminal, type LucideIcon } from 'lucide-react'
+import { FolderGit2, GitPullRequest, Keyboard, ListTodo, MessageSquare, MessagesSquare, Moon, PanelLeftClose, Pause, Play, Plus, RefreshCw, Search, Sparkles, SquareTerminal, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { AppState, SearchHit } from '../../../shared/api'
 import { SESSION_STATUS_LABEL, TASK_STATUS_LABEL } from '../../../shared/model'
 import { PAGE_META } from '../lib/pages'
 import { fuzzyScore } from '../lib/format'
-import { FLEET, go, openDialog, openGithub, openRepo, openRepoId, openSession, openTask, send, stepThrough, toggleSide, toggleTerminal, ui, useUi } from '../lib/store'
+import { go, openDialog, openGithub, openRepo, openSession, openTask, PAGES, send, ui, useUi } from '../lib/store'
 import { Kbd } from './ui'
 
 interface Item {
@@ -22,7 +22,7 @@ interface Item {
 function items(s: AppState): Item[] {
   const out: Item[] = [
     { icon: Plus, title: 'New task', hint: 'Ctrl N', kind: 'Action', run: () => openDialog({ kind: 'newTask' }) },
-    { icon: SquareTerminal, title: 'New session', hint: 'Ctrl Shift N', kind: 'Action', run: () => openDialog({ kind: 'newSession', repoId: openRepoId() }) },
+    { icon: SquareTerminal, title: 'New session', hint: 'Ctrl Shift N', kind: 'Action', run: () => openDialog({ kind: 'newSession' }) },
     { icon: FolderGit2, title: 'Add repository…', hint: '', kind: 'Action', run: () => openDialog({ kind: 'addRepo', projectId: null }) },
     { icon: Sparkles, title: 'New app…', hint: '', kind: 'Action', run: () => openDialog({ kind: 'addRepo', projectId: null, source: 'new' }) },
     { icon: RefreshCw, title: 'Refresh GitHub', hint: '', kind: 'Action', run: () => send({ type: 'refreshGithub', repoId: null }) },
@@ -37,13 +37,9 @@ function items(s: AppState): Item[] {
       run: () => send({ type: 'updateSettings', settings: { theme: document.documentElement.dataset.theme === 'fleet-light' ? 'dark' : 'light' } }),
     },
     { icon: PanelLeftClose, title: 'Toggle sidebar', hint: 'Ctrl B', kind: 'Action', run: () => ui.set((u) => ({ sidebarCollapsed: !u.sidebarCollapsed })) },
-    { icon: PanelRight, title: 'Toggle changes panel', hint: 'Ctrl D', kind: 'Action', run: () => toggleSide() },
-    { icon: PanelBottom, title: 'Toggle terminal', hint: 'Ctrl J', kind: 'Action', run: toggleTerminal },
-    { icon: ArrowDown, title: 'Next session', hint: 'Ctrl Shift ]', kind: 'Action', run: () => stepThrough(1) },
-    { icon: ArrowUp, title: 'Previous session', hint: 'Ctrl Shift [', kind: 'Action', run: () => stepThrough(-1) },
     { icon: Keyboard, title: 'Keyboard shortcuts', hint: 'F1', kind: 'Action', run: () => openDialog({ kind: 'shortcuts' }) },
   ]
-  FLEET.forEach((p, i) => out.push({ icon: PAGE_META[p].icon, title: `Go to ${PAGE_META[p].label}`, hint: `Ctrl ${i + 1}`, kind: 'Page', run: () => go(p) }))
+  PAGES.forEach((p, i) => out.push({ icon: PAGE_META[p].icon, title: `Go to ${PAGE_META[p].label}`, hint: `Ctrl ${i + 1}`, kind: 'Page', run: () => go(p) }))
   for (const t of s.tasks.slice(-200).reverse()) out.push({ icon: ListTodo, title: `#${t.id} ${t.title}`, hint: TASK_STATUS_LABEL[t.status], kind: 'Task', run: () => openTask(t.id) })
   for (const x of s.sessions.filter((x) => !x.archived).slice(0, 60)) out.push({ icon: SquareTerminal, title: x.title, hint: SESSION_STATUS_LABEL[x.status], kind: 'Session', run: () => openSession(x.id) })
   for (const r of s.repos) out.push({ icon: FolderGit2, title: r.name, hint: r.github ?? '', kind: 'Repository', run: () => openRepo(r.id) })

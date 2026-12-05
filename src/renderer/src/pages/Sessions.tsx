@@ -1,24 +1,23 @@
-// Sessions: the open conversation with its panels (changes, tool activity, instructions, the
-// terminal), sessions side by side, and the message box. The sidebar lists them (components/Sidebar.tsx).
+// Claude Code sessions: live output, conversation history, tool activity and follow-ups.
 
-import { Archive, ArchiveRestore, ArrowRightLeft, Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock, Code, Copy, Ellipsis, FileDiff, FolderOpen, ListTodo, Maximize2, MessageSquare, MessagesSquare, PanelBottom, PanelRight, Pencil, Pin, PinOff, Plus, Repeat, ScrollText, Send, Square, SquareTerminal, Trash2, Wrench, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowRightLeft, Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock, Code, Columns2, Copy, Ellipsis, FileDiff, FolderOpen, ListTodo, Maximize2, MessageSquare, Minimize2, Pencil, Pin, PinOff, Plus, Repeat, ScrollText, Send, Square, SquareTerminal, Trash2, Wrench, X } from 'lucide-react'
 import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AppState, QueuedMessage, RepeatedMessage } from '../../../shared/api'
 import { splitImages, withoutImages } from '../../../shared/attachments'
 import type { Session, TranscriptEntry } from '../../../shared/model'
 import { AGENT_LABEL, agentChoices, isLive } from '../../../shared/model'
-import { sessionPanes } from '../../../shared/panes'
+import { MAX_PANES, sessionPanes } from '../../../shared/panes'
 import { QuestionCard } from './Inbox'
 import { AttachButton, AttachedImage, PickedAttachments, useAttachments } from '../components/Attachments'
 import { SessionChanges } from '../components/Changes'
 import { ActionItems } from '../components/ContextMenu'
 import { Markdown } from '../components/Markdown'
-import { SessionList } from '../components/Sidebar'
-import { ActionButtons, Badge, Banner, Busy, Code as CodeBlock, EmptyState, isStopping, Kbd, ResizeHandle, Section, SessionBadge, SessionDot, sessionLook, Spinner, Segmented } from '../components/ui'
-import { bytes, clockSecs, duration, money, shortModel, tokens, used } from '../lib/format'
-import { closeDetail, closePane, confirmThen, currentSegment, openDialog, openMenu, openRepo, openRule, openSession, openTask, send, showSession, SIDE_WIDTH, TERMINAL_HEIGHT, toast, toggleSide, toggleTerminal, ui, useUi, type Action, type Actions, type SessionSide } from '../lib/store'
+import { ActionButtons, Badge, Banner, Busy, Chip, Code as CodeBlock, EmptyState, isStopping, Kbd, PageHeader, Row, SearchInput, Section, SessionBadge, SessionDot, sessionLook, Spinner, SplitView, Segmented } from '../components/ui'
+import { bytes, clockSecs, duration, money, shortModel, spend, startOfToday, tokens, used } from '../lib/format'
+import { closeDetail, closePane, confirmThen, currentSegment, openBeside, openDialog, openMenu, openRule, openSession, openTask, send, showSession, toast, ui, useUi, type Action, type Actions, type SessionsView } from '../lib/store'
 import { REMOTE, useMedia } from '../lib/web-api'
+import { SessionTimeline } from './Timeline'
 
 /** What the copy button copies: the id the agent's own CLI knows the conversation by. */
 const COPY_ID: Record<Session['agent'], string> = {
@@ -95,48 +94,136 @@ export function sessionMenu(s: AppState, x: Session, first: Actions = []): Actio
   return [first, a.state, a.tools, a.handOver, [a.remove]]
 }
 
-/** The open session, or the sessions open side by side; with none, the way to one. */
 export function SessionsPage({ s }: { s: AppState }) {
+  const view = useUi((u) => u.sessionsView)
+  const toggle = <Segmented<SessionsView> value={view} onChange={(sessionsView) => ui.set({ sessionsView })} options={[['list', 'List'], ['timeline', 'Timeline']]} />
+  return view === 'timeline' ? <SessionTimeline s={s} viewToggle={toggle} /> : <SessionList s={s} viewToggle={toggle} />
+}
+
+function SessionList({ s, viewToggle }: { s: AppState; viewToggle: ReactNode }) {
   const selected = useUi((u) => u.selection.session)
   const paneIds = useUi((u) => u.sessionPanes)
+  const [show, setShow] = useState<'all' | 'running' | 'archived'>('all')
+  const [search, setSearch] = useState('')
+  const live = s.sessions.filter((x) => isLive(x.status)).length
+  const spentToday = spend(s.sessions, startOfToday())
+  const session = s.sessions.find((x) => x.id === selected)
   // Side by side needs room: on a narrow window (or a phone) only the session with the focus shows.
   const wide = useMedia('(min-width: 1024px)')
-  const phone = useMedia('(max-width: 767px)')
   const panes = sessionPanes(selected, paneIds).flatMap((id) => s.sessions.find((x) => x.id === id) ?? [])
-  const session = s.sessions.find((x) => x.id === selected)
+  const grid = wide && panes.length > 1
+  // The list and its filters step aside for a session shown alone, when asked to (the button in its header).
+  const solo = useUi((u) => u.sessionsFull) && !grid && session != null
+  const q = search.toLowerCase()
+  const archived = s.sessions.filter((x) => x.archived).length
+  // Archived sessions are only in their own list. Pinned ones come first, then the running ones,
+  // which keep their place while they work (newest started first); the rest by latest activity.
+  const list = s.sessions
+    .filter((x) => (show === 'archived' ? x.archived : !x.archived && (show === 'all' || isLive(x.status))) && (!q || x.title.toLowerCase().includes(q)))
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || Number(isLive(b.status)) - Number(isLive(a.status)) || (isLive(a.status) ? b.startedAt - a.startedAt : b.lastActivity - a.lastActivity))
 
-  if (wide && panes.length > 1) {
-    return (
-      // Two side by side; three as one tall and two stacked; four as two by two.
-      <div className={`grid min-h-0 flex-1 grid-cols-2 gap-3 pt-4 ${panes.length > 2 ? 'grid-rows-2' : ''}`}>
-        {panes.map((x, i) => (
-          <SessionPane key={x.id} s={s} x={x} active={x.id === selected} className={panes.length === 3 && i === 0 ? 'row-span-2' : ''} />
-        ))}
-      </div>
-    )
-  }
-  if (session) return <SessionView key={session.id} s={s} x={session} phone={phone} />
-  // A phone has no sidebar beside the page: the sessions are the page.
-  if (phone) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col pt-2">
-        <SessionList s={s} />
-      </div>
-    )
-  }
   return (
-    <div className="grid flex-1 place-items-center">
-      <EmptyState
-        icon={MessagesSquare}
-        title="Pick a session to continue"
-        body="Every session is in the sidebar, under its repository. Tasks start them by themselves, or start one here."
-        action={
-          <button className="btn btn-primary btn-sm" onClick={() => openDialog({ kind: 'newSession', repoId: null })}>
-            <Plus size={15} /> New session <Kbd>Ctrl Shift N</Kbd>
-          </button>
+    <>
+      <PageHeader
+        title="Sessions"
+        subtitle={`${live} running · ${money(spentToday)} spent today`}
+        actions={
+          <>
+            {viewToggle}
+            <button className="btn btn-sm btn-primary" onClick={() => openDialog({ kind: 'newSession' })}>
+              <Plus size={15} /> New session
+            </button>
+          </>
         }
       />
-    </div>
+      <div className={`mb-4 flex items-center gap-2 ${solo ? 'hidden' : ''}`}>
+        <Chip active={show === 'all'} onClick={() => setShow('all')} count={s.sessions.length - archived}>All</Chip>
+        <Chip active={show === 'running'} onClick={() => setShow('running')} count={live}>Running</Chip>
+        {(archived > 0 || show === 'archived') && <Chip active={show === 'archived'} onClick={() => setShow('archived')} count={archived}>Archived</Chip>}
+        <div className="ml-auto min-w-0">
+          <SearchInput value={search} onChange={setSearch} placeholder="Filter sessions" />
+        </div>
+      </div>
+      <SplitView
+        id="sessions"
+        list={
+          !s.sessions.length ? (
+            <div className="surface">
+              <EmptyState
+                icon={SquareTerminal}
+                title="No sessions yet"
+                body="Sessions are Claude Code conversations. They start automatically for queued tasks, or you can start one directly."
+                action={<button className="btn btn-primary btn-sm" onClick={() => openDialog({ kind: 'newSession' })}><Plus size={15} /> New session</button>}
+              />
+            </div>
+          ) : (
+            <div>
+              {list.map((x) => {
+                const open = grid ? panes.includes(x) : selected === x.id
+                return (
+                  <Row
+                    key={x.id}
+                    selected={open}
+                    className="group"
+                    onClick={() => showSession(x.id)}
+                    menu={() => sessionMenu(s, x, [wide && selected != null && !open && { label: 'Open beside the open sessions', icon: Columns2, run: () => openBeside(x.id) }])}
+                    // Ctrl+click adds the session beside the open ones, like the button on the row.
+                    onClickCapture={(e) => {
+                      if (!e.ctrlKey && !e.metaKey) return
+                      e.stopPropagation()
+                      openBeside(x.id)
+                    }}
+                  >
+                    <SessionDot s={s} x={x} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-sm font-medium">
+                        {x.pinned && <Pin size={12} className="shrink-0 text-primary" aria-label="Pinned" />}
+                        <span className="truncate">{x.title}</span>
+                      </div>
+                      <div className="faint truncate text-xs">
+                        {s.repos.find((r) => r.id === x.repoId)?.name ?? 'No repository'} · {shortModel(x.model)} · {duration((x.endedAt ?? Date.now()) - x.startedAt)} · {used(x)}
+                      </div>
+                    </div>
+                    {wide && selected != null && !open && (
+                      <button
+                        className="btn btn-ghost btn-xs btn-square shrink-0 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                        title={panes.length < MAX_PANES ? 'Open beside the open sessions (Ctrl+click)' : 'Four sessions are open: this one replaces the one with the focus'}
+                        aria-label={`Open ${x.title} beside the open sessions`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          openBeside(x.id)
+                        }}
+                      >
+                        <Columns2 size={14} />
+                      </button>
+                    )}
+                    {/* Beside the grid the list is a narrow rail: the dot carries the status. */}
+                    {!grid && <SessionBadge s={s} x={x} />}
+                  </Row>
+                )
+              })}
+            </div>
+          )
+        }
+        detail={
+          grid ? (
+            // Two side by side; three as one tall and two stacked; four as two by two.
+            <div className={`grid h-full grid-cols-2 gap-3 ${panes.length > 2 ? 'grid-rows-2' : ''}`}>
+              {panes.map((x, i) => (
+                <SessionPane key={x.id} s={s} x={x} active={x.id === selected} className={panes.length === 3 && i === 0 ? 'row-span-2' : ''} />
+              ))}
+            </div>
+          ) : session ? (
+            <SessionDetail key={session.id} s={s} x={session} />
+          ) : null
+        }
+        bare={grid}
+        solo={solo}
+        // The open session is the main thing on this page: the conversation gets most of the width,
+        // and with several open the list shrinks to a rail.
+        share={grid ? 82 : 70}
+      />
+    </>
   )
 }
 
@@ -167,234 +254,149 @@ function useTranscript(sessionId: string) {
   return entries
 }
 
-// The terminal screen is a large library: it loads when the terminal is first opened.
+// The terminal screen is a large library: it loads when the tab is first opened.
 const SessionTerminal = lazy(() => import('../components/Terminal'))
 
-const SIDES: [SessionSide, string, Action['icon']][] = [
+type Tab = 'conversation' | 'changes' | 'tools' | 'instructions' | 'terminal'
+const TABS: [Tab, string, Action['icon']][] = [
+  ['conversation', 'Conversation', MessageSquare],
   ['changes', 'Changes', FileDiff],
   ['tools', 'Tool activity', Wrench],
   ['instructions', 'Instructions', ScrollText],
+  ['terminal', 'Terminal', SquareTerminal],
 ]
-const SIDE_OPTIONS = SIDES.map(([side, label]): [SessionSide, string] => [side, label])
+const TAB_OPTIONS = TABS.map(([tab, label]): [Tab, string] => [tab, label])
 
-/** How the transcript tells who speaks and what it waits on. */
-const talk = (s: AppState, x: Session) => ({
-  who: AGENT_LABEL[x.agent],
-  repo: s.repos.find((r) => r.id === x.repoId)?.github ?? null,
-  working: x.status === 'working' && !isStopping(s, x.id),
-  waitingOn: currentSegment(s.segments, x.id)?.label.match(/^Waiting on (.+)/)?.[1] ?? null,
-})
-
-/** What the right panel (on a phone: the whole screen) shows instead of the conversation. */
-function Side({ s, x, side, entries, onSent }: { s: AppState; x: Session; side: SessionSide; entries: TranscriptEntry[] | null; onSent: () => void }) {
-  if (side === 'changes') return <SessionChanges x={x} onSent={onSent} />
-  if (side === 'instructions') return <Instructions s={s} x={x} />
-  return <Transcript entries={entries} {...talk(s, x)} toolsOnly dense={false} />
-}
-
-/** The session's shell, or why a phone has none. `tail`: buttons at the end of its toolbar. */
-function TerminalBody({ s, x, tail }: { s: AppState; x: Session; tail?: ReactNode }) {
-  if (REMOTE && !s.settings.remoteTerminal) {
-    return <EmptyState icon={SquareTerminal} title="The terminal is off for phone access" body="It gives this phone a shell on your computer, so it is off until you turn it on: Settings, Phone access, on the computer itself." />
-  }
-  return (
-    <Suspense fallback={<Spinner label="Opening the terminal…" />}>
-      <SessionTerminal s={s} x={x} tail={tail} />
-    </Suspense>
-  )
-}
-
-/** A header button that shows or hides one of the session's panels. */
-function PanelToggle({ on, label, keys, icon: Icon, onClick }: { on: boolean; label: string; keys: string; icon: Action['icon']; onClick: () => void }) {
-  return (
-    <button className={`btn btn-ghost btn-sm btn-square ${on ? 'bg-base-content/8 text-primary' : 'text-muted'}`} title={`${on ? 'Hide' : 'Show'} ${label.toLowerCase()} (${keys})`} aria-label={label} aria-pressed={on} onClick={onClick}>
-      <Icon size={15} />
-    </button>
-  )
-}
-
-/**
- * One session: a header row, the conversation and its message box, the right panel (changes, tool
- * activity, instructions; Ctrl+D) and the terminal drawer under the conversation (Ctrl+J). On a
- * phone it is the whole screen and shows one of them at a time, picked from the header's menu.
- */
-function SessionView({ s, x, phone }: { s: AppState; x: Session; phone: boolean }) {
-  const side = useUi((u) => u.sessionSide)
-  const terminal = useUi((u) => u.sessionTerminal)
-  const sideWidth = useUi((u) => u.sideWidth)
-  const terminalHeight = useUi((u) => u.terminalHeight)
-  const entries = useTranscript(x.id)
+function SessionDetail({ s, x }: { s: AppState; x: Session }) {
+  const [tab, setTab] = useState<Tab>('conversation')
+  // A command picked in the conversation is waiting for this session's terminal.
+  const typed = useUi((u) => u.typed?.session === x.id)
+  if (typed && tab !== 'terminal') setTab('terminal')
+  const full = useUi((u) => u.sessionsFull)
   const res = s.resources.perSession[x.id]
   const a = sessionActions(s, x)
-  const repo = s.repos.find((r) => r.id === x.repoId)
-  const look = sessionLook(s, x)
-  const meta = [
-    shortModel(x.model),
-    duration((x.endedAt ?? Date.now()) - x.startedAt),
-    `${x.turns} turns`,
-    // Only Claude Code reports what a session cost.
-    ...(x.agent === 'claude' ? [money(x.costUsd)] : []),
-    `${tokens(x.inputTokens)} in`,
-    `${tokens(x.outputTokens)} out`,
-    ...(res ? [`CPU ${Math.round(res.cpu / s.resources.cores)}%`, bytes(res.memory)] : []),
-  ].join(' · ')
-  // A phone shows one thing at a time: the conversation (null), a side view or the terminal. Each
-  // session opens on its conversation; a command picked for the terminal switches to it.
-  const [only, setOnly] = useState<SessionSide | 'terminal' | null>(null)
-  const typed = useUi((u) => u.typed?.session === x.id)
-  if (phone && typed && only !== 'terminal') setOnly('terminal')
-  const view = phone ? only : null
-  const close = () => ui.set({ sessionSide: null })
 
   return (
-    // `data-chat`: on a phone the tab bar and the browser's title bar step aside for an open session
-    // (styles.css), so it keeps clear of the home indicator itself. It bleeds to the panel's edges
-    // (App pads the page), as the panels inside run to them.
-    <div data-chat="" className="-mx-4 -mb-6 flex min-h-0 flex-1 flex-col max-md:pb-[env(safe-area-inset-bottom)] md:-mx-6">
-      <header className="flex min-h-11 shrink-0 items-center gap-1 border-b border-base-content/6 px-4 py-1 md:px-6" onContextMenu={(e) => openMenu(e, sessionMenu(s, x))}>
+    // `data-chat`: on a phone the app's own bars step aside for an open session (styles.css), so the
+    // message box sits at the bottom edge and keeps clear of the home indicator.
+    <div data-chat="" className="flex h-full flex-col max-md:pb-[env(safe-area-inset-bottom)]">
+      {/* One row above the conversation. A phone has back, stop and a menu with everything else in it. */}
+      <div className="mb-3 flex items-center gap-1.5">
         <button className="btn btn-ghost btn-sm btn-square -ml-2 md:hidden" aria-label="Back to the sessions" onClick={closeDetail}>
           <ChevronLeft size={22} />
         </button>
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex items-center gap-2">
             <span className="flex md:hidden">
               <SessionDot s={s} x={x} />
             </span>
-            {repo && (
-              <>
-                <button className="faint max-w-48 shrink-0 truncate text-[13px] transition-colors hover:text-base-content max-md:hidden" title={`${repo.name}: repository settings`} onClick={() => openRepo(repo.id)}>
-                  {repo.name}
-                </button>
-                <span className="faint text-[13px] max-md:hidden" aria-hidden>
-                  /
-                </span>
-              </>
-            )}
-            <h1 className="min-w-0 truncate text-[15px] leading-6 font-semibold md:text-[13px]" title={`${x.title}\n${meta}`}>
+            <h2 className="truncate text-[15px] leading-6 font-semibold md:text-[17px]" title={x.title}>
               {x.title}
-            </h1>
+            </h2>
             <span className="flex shrink-0 max-md:hidden">
               <SessionBadge s={s} x={x} />
             </span>
-            <span className="faint ml-1 min-w-0 truncate text-xs tabular-nums max-xl:hidden">{meta}</span>
           </div>
-          <p className="faint truncate text-xs tabular-nums md:hidden">
-            {look.label} · {meta}
+          <p className="faint truncate text-xs tabular-nums">
+            <span className="md:hidden">{sessionLook(s, x).label} · </span>
+            {[
+              shortModel(x.model),
+              duration((x.endedAt ?? Date.now()) - x.startedAt),
+              `${x.turns} turns`,
+              // Only Claude Code reports what a session cost.
+              ...(x.agent === 'claude' ? [money(x.costUsd)] : []),
+              `${tokens(x.inputTokens)} in`,
+              `${tokens(x.outputTokens)} out`,
+              ...(res ? [`CPU ${Math.round(res.cpu / s.resources.cores)}%`, bytes(res.memory)] : []),
+            ].join(' · ')}
           </p>
         </div>
         <span className="flex shrink-0 items-center gap-1 md:hidden">
           <ActionButtons icons small items={[a.stop]} />
-          {/* The other views are in the menu too: each takes the screen, as the panels have no room beside the conversation. */}
+          {/* The other views are in the menu too: the row of tabs only shows once one of them is open. */}
           <button
             className="btn btn-ghost btn-sm btn-square -mr-2"
             aria-label="Views and actions"
             aria-haspopup="menu"
-            onClick={(e) =>
-              openMenu(e, [
-                [
-                  { label: 'Conversation', icon: view == null ? Check : MessageSquare, run: () => setOnly(null) },
-                  ...SIDES.map(([v, label, icon]) => ({ label, icon: view === v ? Check : icon, run: () => setOnly(v) })),
-                  { label: 'Terminal', icon: view === 'terminal' ? Check : SquareTerminal, run: () => setOnly('terminal') },
-                ],
-                ...sessionMenu(s, x),
-              ])
-            }
+            onClick={(e) => openMenu(e, [TABS.map(([view, label, icon]) => ({ label, icon: view === tab ? Check : icon, run: () => setTab(view) })), ...sessionMenu(s, x)])}
           >
             <Ellipsis size={20} />
           </button>
         </span>
-        <span className="flex shrink-0 items-center gap-1 max-md:hidden">
-          <ActionButtons small items={a.state} />
+        <span className="flex shrink-0 items-center max-md:hidden">
+          <button
+            className="btn btn-ghost btn-sm btn-square"
+            title={full ? 'Show the session list' : 'Hide the session list: the conversation takes its room'}
+            aria-label={full ? 'Show the session list' : 'Hide the session list'}
+            onClick={() => ui.set({ sessionsFull: !full })}
+          >
+            {full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+          </button>
+          <button className="btn btn-ghost btn-sm btn-square -mr-2" onClick={closeDetail} aria-label="Close">
+            <X size={16} />
+          </button>
+        </span>
+      </div>
+      <div className={`mb-3 flex flex-wrap items-center gap-2 ${tab === 'conversation' ? 'max-md:hidden' : ''}`}>
+        {/* Five tabs are wider than a phone: the row scrolls sideways there. */}
+        <div className="scroll-thin max-w-full overflow-x-auto">
+          <Segmented<Tab> value={tab} onChange={setTab} options={TAB_OPTIONS} />
+        </div>
+        <span className="flex-1" />
+        <span className="flex items-center gap-2 max-md:hidden">
+          <ActionButtons icons small items={[...a.tools, a.remove]} />
           {a.handOver.length > 0 && (
             <div className="dropdown dropdown-end">
-              <button tabIndex={0} className="btn btn-ghost btn-sm btn-square text-muted" title="Hand over to another agent" aria-label="Hand over to another agent">
-                <ArrowRightLeft size={15} />
+              <button tabIndex={0} className="btn btn-ghost btn-xs btn-square" title="Hand over to another agent" aria-label="Hand over to another agent">
+                <ArrowRightLeft size={14} />
               </button>
-              <ul tabIndex={0} role="menu" className="dropdown-content menu menu-sm z-30 w-64 rounded-box border hairline bg-base-100 p-1 shadow-xl">
+              <ul tabIndex={0} role="menu" className="dropdown-content menu menu-sm z-10 w-64 rounded-box border hairline bg-base-100 p-1 shadow-xl">
                 <li className="menu-title text-xs">Continue this work in a new session</li>
                 {/* The menu closes when it loses the focus. */}
                 <ActionItems items={a.handOver} before={() => document.activeElement instanceof HTMLElement && document.activeElement.blur()} />
               </ul>
             </div>
           )}
-          <span className="mx-1 h-5 w-px bg-base-content/10" />
-          <PanelToggle on={terminal} label="Terminal" keys="Ctrl J" icon={PanelBottom} onClick={toggleTerminal} />
-          <PanelToggle on={side != null} label="Changes and details" keys="Ctrl D" icon={PanelRight} onClick={() => toggleSide(side ?? undefined)} />
-          <button className="btn btn-ghost btn-sm btn-square -mr-2 text-muted" aria-label="More actions" aria-haspopup="menu" title="More actions" onClick={(e) => openMenu(e, [a.tools, [a.remove]])}>
-            <Ellipsis size={16} />
-          </button>
+          <ActionButtons small items={a.state} />
         </span>
-      </header>
+      </div>
       {x.error && (
-        <div className="shrink-0 px-4 pt-3 md:px-6">
+        <div className="mb-3">
           <Banner tone="error">{x.error.slice(0, 600)}</Banner>
         </div>
       )}
-      <div className="relative flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex min-h-0 flex-1 flex-col px-4 pt-4 pb-4 md:px-6">
-            {view === 'terminal' ? (
-              <TerminalBody s={s} x={x} />
-            ) : view ? (
-              <Side s={s} x={x} side={view} entries={entries} onSent={() => setOnly(null)} />
-            ) : (
-              <Conversation s={s} x={x} entries={entries} />
-            )}
-          </div>
-          {!phone && terminal && (
-            <>
-              <ResizeHandle axis="y" resizes="after" min={140} max={window.innerHeight * 0.7} reset={TERMINAL_HEIGHT} onChange={(terminalHeight) => ui.set({ terminalHeight })} label="Resize the terminal" className="h-1.5 -mb-1.5 z-10" />
-              <section aria-label="Terminal" className="scroll-thin flex shrink-0 flex-col overflow-y-auto border-t hairline bg-base-300/40 px-4 pt-2 pb-3 animate-in md:px-6" style={{ height: `min(${terminalHeight}px, 70%)` }}>
-                <TerminalBody
-                  s={s}
-                  x={x}
-                  tail={
-                    <button className="btn btn-ghost btn-xs btn-square" title="Hide the terminal (Ctrl J); its shell keeps running" aria-label="Hide the terminal" onClick={toggleTerminal}>
-                      <X size={14} />
-                    </button>
-                  }
-                />
-              </section>
-            </>
-          )}
-        </div>
-        {!phone && side && (
-          <>
-            <ResizeHandle resizes="after" min={340} max={window.innerWidth * 0.7} reset={SIDE_WIDTH} onChange={(sideWidth) => ui.set({ sideWidth })} label="Resize the panel" className="z-10 -mr-1.5 w-1.5 max-lg:hidden" />
-            {/* Below 1024px there is no room beside the conversation: the panel lies over it. */}
-            <aside aria-label={SIDES.find(([v]) => v === side)![1]} className="flex min-w-0 shrink-0 flex-col border-l hairline bg-base-200 animate-in max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-20 max-lg:shadow-2xl" style={{ width: `min(${sideWidth}px, 85%)` }}>
-              <div className="flex h-11 shrink-0 items-center gap-2 border-b border-base-content/6 pr-2 pl-3">
-                <Segmented<SessionSide> value={side} onChange={(sessionSide) => ui.set({ sessionSide })} options={SIDE_OPTIONS} />
-                <span className="flex-1" />
-                <button className="btn btn-ghost btn-sm btn-square" title="Close the panel (Ctrl D)" aria-label="Close the panel" onClick={close}>
-                  <X size={15} />
-                </button>
-              </div>
-              <div className="flex min-h-0 flex-1 flex-col p-3">
-                <Side s={s} x={x} side={side} entries={entries} onSent={() => {}} />
-              </div>
-            </aside>
-          </>
-        )}
-      </div>
+      {tab === 'instructions' ? (
+        <Instructions s={s} x={x} />
+      ) : tab === 'changes' ? (
+        <SessionChanges x={x} onSent={() => setTab('conversation')} />
+      ) : tab !== 'terminal' ? (
+        <Conversation s={s} x={x} toolsOnly={tab === 'tools'} />
+      ) : REMOTE && !s.settings.remoteTerminal ? (
+        <EmptyState icon={SquareTerminal} title="The terminal is off for phone access" body="It gives this phone a shell on your computer, so it is off until you turn it on: Settings, Phone access, on the computer itself." />
+      ) : (
+        <Suspense fallback={<Spinner label="Opening the terminal…" />}>
+          <SessionTerminal s={s} x={x} />
+        </Suspense>
+      )}
     </div>
   )
 }
 
-/** What the agent is asking, the conversation, and the message box. `dense` is for a pane in the side-by-side grid. */
-function Conversation({ s, x, entries, dense = false }: { s: AppState; x: Session; entries: TranscriptEntry[] | null; dense?: boolean }) {
+/** What Claude is asking, the conversation, and the message box. `dense` is for a pane in the side-by-side grid. */
+function Conversation({ s, x, toolsOnly = false, dense = false }: { s: AppState; x: Session; toolsOnly?: boolean; dense?: boolean }) {
+  const entries = useTranscript(x.id)
   const pending = s.questions.filter((q) => q.sessionId === x.id && q.status === 'pending')
   return (
     <>
       {/* In a pane a tall question scrolls by itself, so the conversation and the message box stay in view. */}
       {pending.length > 0 && (
-        <div className={dense ? 'scroll-thin mb-2 max-h-[55%] shrink-0 space-y-2 overflow-y-auto' : `${COLUMN} mb-3 space-y-3`}>
+        <div className={dense ? 'scroll-thin mb-2 max-h-[55%] shrink-0 space-y-2 overflow-y-auto' : 'mb-3 space-y-3'}>
           {pending.map((q) => (
             <QuestionCard key={q.id} s={s} q={q} compact />
           ))}
         </div>
       )}
-      <Transcript entries={entries} {...talk(s, x)} toolsOnly={false} dense={dense} />
+      <Transcript entries={entries} who={AGENT_LABEL[x.agent]} repo={s.repos.find((r) => r.id === x.repoId)?.github ?? null} toolsOnly={toolsOnly} dense={dense} working={x.status === 'working' && !isStopping(s, x.id)} waitingOn={currentSegment(s.segments, x.id)?.label.match(/^Waiting on (.+)/)?.[1] ?? null} />
       <Composer x={x} queued={s.queued[x.id] ?? []} repeated={s.repeated[x.id] ?? NONE} dense={dense} entries={entries} />
     </>
   )
@@ -403,7 +405,6 @@ function Conversation({ s, x, entries, dense = false }: { s: AppState; x: Sessio
 /** One session in the side-by-side grid: a one-line header, the conversation and a small message box. */
 function SessionPane({ s, x, active, className }: { s: AppState; x: Session; active: boolean; className: string }) {
   const stopping = isStopping(s, x.id)
-  const entries = useTranscript(x.id)
   return (
     // A click anywhere in a pane gives it the focus: list clicks then replace this pane.
     <section className={`surface flex min-h-0 min-w-0 flex-col p-3 animate-in ${active ? 'outline-1 -outline-offset-1 outline-primary/60' : ''} ${className}`} onPointerDownCapture={() => active || showSession(x.id)}>
@@ -436,13 +437,10 @@ function SessionPane({ s, x, active, className }: { s: AppState; x: Session; act
           <Banner tone="error">{x.error.slice(0, 300)}</Banner>
         </div>
       )}
-      <Conversation s={s} x={x} entries={entries} dense />
+      <Conversation s={s} x={x} dense />
     </section>
   )
 }
-
-/** The conversation's column: as wide as reads well, in the middle of a wide window. */
-const COLUMN = 'mx-auto w-full max-w-3xl'
 
 /** `waitingOn`: a background job Claude is waiting for (say, CI), shown instead of "working". */
 /** `repo`: the session's GitHub repository, so `#123` in the agent's messages links to it. `who`: the agent's name. */
@@ -476,9 +474,8 @@ const Transcript = memo(function Transcript({ entries, who, repo, toolsOnly, den
         const el = e.currentTarget
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
       }}
-      className={`scroll-thin flex-1 overflow-y-auto pr-1 ${dense ? 'min-h-12' : 'min-h-40'}`}
+      className={`scroll-thin flex-1 space-y-2 overflow-y-auto pr-1 ${dense ? "min-h-12" : "min-h-40"}`}
     >
-      <div className={dense ? 'space-y-2' : `${COLUMN} space-y-2`}>
       {/* The box keeps its place while a conversation loads, so the message box below doesn't jump when
           switching sessions. Loading usually takes a few milliseconds: the spinner only fades in if it drags on. */}
       {!entries ? (
@@ -507,7 +504,6 @@ const Transcript = memo(function Transcript({ entries, who, repo, toolsOnly, den
           <span className="loading loading-dots loading-xs" /> {waitingOn ? `Waiting on ${waitingOn}…` : `${who} is working…`}
         </div>
       )}
-      </div>
     </div>
   )
 })
@@ -689,7 +685,7 @@ function Composer({ x, queued, repeated, dense, entries }: { x: Session; queued:
     setText('')
   }
   return (
-    <div className={`mt-3 border hairline p-2 transition-colors focus-within:border-primary/50 ${dense ? 'rounded-box bg-base-200' : `${COLUMN} rounded-2xl bg-base-100 shadow-lg shadow-black/10`}`}>
+    <div className="mt-3 rounded-box border hairline bg-base-200 p-2 focus-within:border-primary/50">
       {queued.length > 0 && (
         <div className="mb-2 space-y-1 border-b hairline pb-2">
           <div className="faint px-1 text-xs">Queued · sent when {who} finishes this turn</div>
