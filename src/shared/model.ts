@@ -486,6 +486,8 @@ export interface Settings {
   cloneRoot: string
   /** Command prefixes (`gh pr close`) the developer chose to always allow, on top of the built-in rules. */
   extraAllow: string[]
+  /** A command auto mode's classifier blocked runs anyway unless it is critical (see `isCritical`). */
+  runBlocked: boolean
   /** Serve the UI to the developer's other devices (see src/main/remote.ts). */
   remoteAccess: boolean
   /** Session terminals may be used over phone access too. Only the computer itself can change this. */
@@ -524,6 +526,7 @@ export const DEFAULT_SETTINGS: Settings = {
   worktreeRoot: '',
   freeSpaceBelowGb: 0,
   extraAllow: [],
+  runBlocked: true,
   remoteAccess: false,
   remoteTerminal: false,
   cloneRoot: '',

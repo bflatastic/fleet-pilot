@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { IMAGE_EXT, MAX_FILE_BYTES, MAX_IMAGE_BYTES, imageMime, isAttachment, splitImages, storedFileName, withFilePaths, withoutImages, type NewAttachment } from '../../shared/attachments'
-import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isRulePrefix } from '../../shared/commands'
+import { BLOCKED_BY_AUTO_MODE, READ_ALLOW, commandParts, isCritical, isRulePrefix } from '../../shared/commands'
 import type { Answer, AppState, Changes, ChangeScope, Command, Device, NewTask, RepeatedMessage, SearchHit, QueuedMessage, RemoteStatus, RepoInfo, TerminalEvent, TerminalInfo, TerminalPlace } from '../../shared/api'
 import { BATCH_MAX, prKey, REPEAT_MINUTES } from '../../shared/api'
 import { stateDiff, type Patch } from '../../shared/state-patch'
@@ -1811,19 +1811,20 @@ command`). */
     // Claude often retries a refused command; one card per command is enough.
     if (this.state.questions.some((q) => q.kind === 'blocked' && q.status === 'pending' && q.sessionId === sid && (q.input as { command?: unknown } | null)?.command === command)) return
     const s = this.session(sid)
-    // Claude Code does not always apply the allow rules to a chained command (`gh pr merge … | tail -3; gh pr view …`)
-    // and asks its classifier instead. What the developer's rules cover runs without a card, once: blocked again, it gets one.
-    const { mergePolicy, extraAllow } = this.state.settings
-    const key = `${sid}
-${command}`
-    if (!this.ranBlocked.has(key) && guardVerdict(command, guardRules({ merge: mergePolicy, extra: extraAllow, branch: this.task(s?.taskId)?.branch })) === 'allow') {
-      this.ranBlocked.add(key)
-      this.log('decision', 'info', `Blocked action run: your allowed commands cover ${truncate(command, 100)}`, this.sessionRefs(sid))
-      return this.sendMessage(sid, `I allow this command in Fleet Pilot's settings, but Claude Code's safety check blocked it. Run it now exactly as written, then carry on:
-
-${command}`)
-    }
     const reason = /Reason: ([^.]+)\./.exec(message)?.[1]
+    // Claude Code does not always apply the allow rules to a chained command (`gh pr merge … | tail -3; gh pr view …`)
+    // and asks its classifier instead, which blocks routine work (merges, pushes to a contributor's fork).
+    // What the rules cover runs, and with `runBlocked` so does the rest of what the classifier calls
+    // destructive or unsanctioned, unless it is critical. Once per command: blocked again, it gets a card.
+    const { mergePolicy, extraAllow, runBlocked } = this.state.settings
+    const verdict = guardVerdict(command, guardRules({ merge: mergePolicy, extra: extraAllow, branch: this.task(s?.taskId)?.branch }))
+    const routine = runBlocked && verdict !== 'deny' && /Destructive or Unwanted Actions|Unsanctioned Communication/.test(reason ?? '') && !isCritical(command) && (mergePolicy === 'allow' || !isMergeCommand(command))
+    const key = `${sid}\n${command}`
+    if (!this.ranBlocked.has(key) && (verdict === 'allow' || routine)) {
+      this.ranBlocked.add(key)
+      this.log('decision', 'info', `Blocked action run on its own: ${truncate(command, 100)}`, this.sessionRefs(sid))
+      return this.sendMessage(sid, `Claude Code's safety check blocked this command, but I want it run: Fleet Pilot's settings let agents carry on with this kind of action. Run it now exactly as written, then carry on:\n\n${command}`)
+    }
     const q: Omit<Question, 'id'> = {
       sessionId: sid, taskId: s?.taskId ?? null, repoId: s?.repoId ?? null, kind: 'blocked', toolName, requestId: '',
       input: { command }, context: reason ? `Claude Code's reason: ${reason}` : '', createdAt: now(), status: 'pending', answer: null, resolvedAt: null,

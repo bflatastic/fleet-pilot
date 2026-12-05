@@ -14,7 +14,7 @@ import * as git from '../src/main/engine/git'
 import { parsePs, treeStat, type ProcInfo } from '../src/main/engine/monitor'
 import { keyFile } from '../src/main/secret'
 import { Store } from '../src/main/engine/store'
-import { allowPrefixes, commandParts, isRulePrefix, looksLikeCommand } from '../src/shared/commands'
+import { allowPrefixes, commandParts, isCritical, isRulePrefix, looksLikeCommand } from '../src/shared/commands'
 import { mergePrs, parseRepoSlug, type PullRequest } from '../src/shared/github'
 import { fileLabel, fileMark, imageMark, imageMime, isAttachment, splitImages, storedFileName, withAttachments, withFilePaths, withImages, withoutImages } from '../src/shared/attachments'
 import { parseDiff, reviewMessage } from '../src/shared/diff'
@@ -319,6 +319,22 @@ describe('blocked commands', () => {
     // Words like "do" inside quotes are just words, and a value read from a program names no prefix.
     expect(allowPrefixes('gh pr close 9 --comment "merged; do not reopen"')).toEqual(['gh pr close'])
     expect(allowPrefixes('sha=$(gh pr view 9 --json headRefOid) && cargo publish')).toEqual(['cargo publish'])
+  })
+  it('keeps critical commands for the developer, and lets routine ones run', () => {
+    const routine = [
+      '$sha = git rev-parse HEAD; gh pr merge 3033 --repo o/r --squash --delete-branch --match-head-commit $sha 2>&1',
+      'git push --force-with-lease=feat/x:41e12ce https://github.com/someone/r.git HEAD:feat/x',
+      'git -C "C:/w t" push -q origin --delete pr/2971-393',
+      'gh run cancel 4672 --repo o/r; gh issue close 2960 --repo o/r --comment "Fixed by #2961"',
+      'git reset -q --hard ed19f670 && rm -rf target/debug',
+    ]
+    for (const c of routine) expect([c, isCritical(c)]).toEqual([c, false])
+    const critical = [
+      'git push --force origin feat/x', 'git push -f origin HEAD', 'git push origin +feat/x', 'gh pr merge 7 --squash --admin',
+      'gh repo delete o/r --yes', 'gh release delete v1', 'gh auth token', 'gh secret set X', 'gh api -X DELETE repos/o/r/git/refs/heads/x',
+      'gh api repos/o/r --method=DELETE', 'rm -rf /', 'rm -rf ~', 'rm -rf C:\\', 'rm -rf C:/','rm -rf $HOME',
+    ]
+    for (const c of critical) expect([c, isCritical(c)]).toEqual([c, true])
   })
   it('tells a command in a message from other code', () => {
     for (const yes of ['npm run create-owner', 'neon neon-auth config email-password update --disable-sign-up --project-id square-sound-44157907', 'git status']) expect([yes, looksLikeCommand(yes)]).toEqual([yes, true])
