@@ -2,8 +2,15 @@
 
 ## Done
 
-### Next: pair the iPhone app by scanning
+### Next: agents carry on when blocked; pair the iPhone app by scanning
 
+- When Claude Code's safety check blocks a command, the agent is told to run it anyway (Settings →
+  Carry on when blocked, on by default). Of 35 blocked actions in three days, all but one were
+  allowed by hand: merges written with `$sha`, pushes to a contributor's fork, closing an issue,
+  cancelling a run. Critical ones still wait in the Inbox: a force push without a lease, `--admin`
+  merges, deleting a repository or release or anything through the API, GitHub sign-in and
+  secrets, wiping a drive, anything the classifier files under oversight or data, and a command
+  blocked twice. Pushes to main stay blocked.
 - The iPhone app opens its camera to pair: point it at the QR code in Settings → Phone access and
   it is connected. Typing the address and code stays as the fallback, and is offered at once when
   the camera is off.

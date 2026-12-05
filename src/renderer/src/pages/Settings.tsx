@@ -311,6 +311,9 @@ export function SettingsPage({ s }: { s: AppState }) {
                 {PERMISSION_MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>
             </SettingRow>
+            <SettingRow title="Carry on when blocked" description="When Claude Code's safety check blocks a command, the agent is told to run it anyway, unless it is critical: a force push without a lease, a merge with --admin, deleting a repository, a release or anything through the API, GitHub sign-in or secrets, or wiping a drive. Those, and a command blocked twice, wait in the Inbox. Pushes to main stay blocked.">
+              <Toggle label="Carry on when blocked" checked={v.runBlocked} onChange={(runBlocked) => save({ runBlocked })} />
+            </SettingRow>
             <SettingRow title="Effort" description="Reasoning effort passed with --effort.">
               <select className="select select-sm w-72" aria-label="Effort" value={v.effort} onChange={(e) => save({ effort: e.target.value })}>
                 {EFFORTS.map((e) => <option key={e} value={e}>{e || 'Default'}</option>)}
