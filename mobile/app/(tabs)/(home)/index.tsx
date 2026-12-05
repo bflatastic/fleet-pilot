@@ -89,7 +89,7 @@ function Overview({ s }: { s: AppState }) {
           live.map((x, i) => (
             <View key={x.id}>
               {i > 0 && <Separator inset={PAD + 21} />}
-              <SessionRow x={x} />
+              <SessionRow x={x} card />
             </View>
           ))
         ) : (

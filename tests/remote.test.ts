@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { allowed, createRemote, followTailnet, type RemoteHost, type Tailnet } from '../src/main/remote'
 import { Terminals } from '../src/main/engine/terminal'
 import type { AppState, Command, TerminalEvent, TerminalInfo } from '../src/shared/api'
+import { pairingLink, parsePairingLink } from '../src/shared/api'
 import type { Settings, TranscriptEntry } from '../src/shared/model'
 import { stateDiff } from '../src/shared/state-patch'
 
@@ -38,6 +39,15 @@ describe('phone access: the tailnet address', () => {
     await vi.advanceTimersByTimeAsync(5000)
     expect(lookup).toHaveBeenCalledTimes(1)
     expect(used).toHaveLength(1)
+  })
+})
+
+describe('phone access: the pairing QR code', () => {
+  it('reads back the address and code the computer put in it, and nothing else', () => {
+    const url = 'https://my-pc.tail1234.ts.net'
+    expect(parsePairingLink(pairingLink(url, '012345'))).toEqual({ url, code: '012345' })
+    for (const other of ['https://example.com/?url=x&code=123456', 'fleetpilot://pair?url=x&code=12345', 'fleetpilot://other?url=x&code=123456', 'fleetpilot://pair?code=123456', 'not a url'])
+      expect(parsePairingLink(other)).toBeNull()
   })
 })
 
