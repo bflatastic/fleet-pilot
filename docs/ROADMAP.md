@@ -2,6 +2,16 @@
 
 ## Done
 
+### Next: agents carry on when blocked
+
+- When Claude Code's safety check blocks a command, the agent is told to run it anyway (Settings →
+  Carry on when blocked, on by default). Of 35 blocked actions in three days, all but one were
+  allowed by hand: merges written with `$sha`, pushes to a contributor's fork, closing an issue,
+  cancelling a run. Critical ones still wait in the Inbox: a force push without a lease, `--admin`
+  merges, deleting a repository or release or anything through the API, GitHub sign-in and
+  secrets, wiping a drive, anything the classifier files under oversight or data, and a command
+  blocked twice. Pushes to main stay blocked.
+
 ### v0.9.2: the phone's tab bar is back
 
 - On a phone the tab bar is back under the page: Sessions, Tasks, Issues & PRs and Inbox (with the

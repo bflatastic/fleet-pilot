@@ -95,6 +95,10 @@ Every session gets a `--settings` file:
   the same command with the same settings ran when replayed (2.1.335). So when every part of a
   blocked command is covered by the rules (`guardVerdict`, where `2>&1` and `head`/`tail`/`grep`/`wc`
   filters count as covered), the engine sends that message itself, once per command and session.
+  With `settings.runBlocked` (on by default) it does the same for any command the classifier files
+  under "Destructive or Unwanted Actions" or "Unsanctioned Communication", unless it is critical
+  (`isCritical` in `shared/commands.ts`), refused by the rules, or a merge while merging is not
+  allowed. Other reasons ("Undermining Oversight", anything about data or credentials) keep the card.
 - **allow** the everyday work of a task: `git add`, `git commit`, `gh pr create/comment/review/edit/ready`,
   `gh issue comment`, and, when the session works on a task branch (`shared/model.ts` `isTaskBranch`), pushing the current
   branch (`git push`, `git push [-u] origin HEAD`). Auto mode's classifier refused

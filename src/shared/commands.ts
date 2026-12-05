@@ -10,6 +10,21 @@ export const BLOCKED_BY_AUTO_MODE = /denied by the Claude Code auto mode classif
  */
 export const READ_ALLOW = ['gh pr view', 'gh pr list', 'gh pr checks', 'gh pr diff', 'gh pr status', 'gh issue view', 'gh issue list', 'gh run view', 'gh run list', 'git fetch']
 
+/**
+ * Commands that stay the developer's call even when blocked actions run on their own: a force push
+ * without a lease, a merge that skips checks, deleting a repository or release, a DELETE through the
+ * API, account and secret settings, and wiping a drive or home folder.
+ */
+const CRITICAL = [
+  /\bgit\b[^;|&\n]*\bpush\b[^;|&\n]*\s(--force(?![-\w])|-f\b|\+\S)/,
+  /\bgh\s+pr\s+merge\b[^;|&\n]*--admin/,
+  /\bgh\s+(repo|release)\s+delete\b/,
+  /\bgh\s+(auth|secret|variable|ssh-key|gpg-key)\b/,
+  /\bgh\s+api\b[^;|&\n]*(-X|--method)[\s=]*['"]?DELETE/i,
+  /\brm\s+(-\w+\s+)*(\/|~|\$HOME|[A-Za-z]:[\\/]?)\*?(\s|$)/,
+]
+export const isCritical = (command: string) => CRITICAL.some((r) => r.test(command))
+
 /** Programs that run other code: a rule for one of these would allow anything. */
 const RUNS_CODE = /^(bash|sh|zsh|pwsh|powershell|cmd|node|deno|bun|python\d*|py|ruby|perl|npx|npm|pnpm|yarn|env|sudo|xargs|eval|exec|timeout)$/
 
