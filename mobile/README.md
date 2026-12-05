@@ -32,68 +32,39 @@ All commands below run in PowerShell, from this folder (`mobile/`).
    npx eas-cli@latest init
    ```
 
-4. Register your iPhone for internal builds. It prints a link and a QR code: open it on the
-   iPhone, and install the profile it offers (Settings → General → VPN & Device Management).
+## 2. Install it from TestFlight
 
-   ```powershell
-   npx eas-cli@latest device:create
-   ```
-
-5. On the iPhone, turn on Developer Mode: Settings → Privacy & Security → Developer Mode, then
-   restart. iOS asks for it before it opens a development build.
-
-## 2. Build and install
-
-### Development build (to work on the app)
+One command builds the app in the cloud and sends it to TestFlight:
 
 ```powershell
-npx eas-cli@latest build --platform ios --profile development
+npm run testflight
 ```
 
-The first build asks for your Apple ID and sets up signing for `dev.fleetpilot.app`. When it
-offers to set up a **push notifications key**, answer yes; EAS keeps it for you. When the build
-is done (about 10–20 minutes), open the link or scan the QR code it prints with the iPhone to
-install it.
+The first time, it asks you to sign in with your Apple ID (you type it; Expo keeps no password)
+and offers to set things up. Answer yes to each:
 
-Then start the JavaScript server on the computer and open the app on the iPhone:
+- the distribution certificate and provisioning profile for `dev.fleetpilot.app`;
+- a **push notifications key**, without which the app gets no notifications;
+- creating the app in App Store Connect, if it isn't there yet.
 
-```powershell
-npm start
-```
+The build takes about 15–25 minutes, then Apple processes it for another 5–15. Then:
 
-The iPhone and the computer have to be on the same network. If they are not, run
-`npx expo start --dev-client --tunnel` instead. Edits now reload on the iPhone.
+1. In App Store Connect → your app → TestFlight → Internal Testing, add a group and add yourself.
+   Internal testers need no review by Apple.
+2. On the iPhone, install the **TestFlight** app from the App Store and open the invitation (it
+   arrives by email, or shows in TestFlight when you're signed in with the same Apple ID).
+3. Install Fleet Pilot from TestFlight.
 
-### Preview build (to use every day)
-
-A standalone build that needs no running server on the computer:
-
-```powershell
-npx eas-cli@latest build --platform ios --profile preview
-```
-
-Install it from its link or QR code, as above. Only registered devices can install it.
-
-### TestFlight (optional)
-
-```powershell
-npx eas-cli@latest build --platform ios --profile production
-```
-
-```powershell
-npx eas-cli@latest submit --platform ios --latest
-```
-
-The first submit creates the app in App Store Connect. After Apple's processing, install it from
-the TestFlight app.
+For a new version, run `npm run testflight` again: EAS raises the build number by itself, and
+TestFlight offers the update.
 
 ## 3. Pair the iPhone with the computer
 
 1. Install Tailscale on the iPhone and sign in to the same tailnet as the computer.
 2. On the computer, open Fleet Pilot → Settings → Phone access, turn it on, and choose
    **Pair an iPhone**. It shows a QR code and a six-digit code, good once for ten minutes.
-3. Scan the QR code with the iPhone camera: it opens the app and pairs. Or open the app and enter
-   the address and the code shown.
+3. Open Fleet Pilot on the iPhone: it opens the camera. Point it at the QR code and it pairs.
+   Without the camera, choose **Enter the code instead** and type the address and code shown.
 4. Allow notifications when the app asks.
 
 On a server without a window, start Fleet Pilot with `npm run server -- --pair`: it prints the
@@ -108,6 +79,35 @@ The computer sends a notification when an agent asks a question, an action is bl
 request is merged or a task fails. Tapping one opens that session. Notifications pass through
 Expo's and Apple's servers, so they carry only a title and the session's name, never code or the
 agent's words. Turn them off in the app's Settings.
+
+## Working on the app: a development build
+
+A development build loads the app's code from your computer, so edits show at once.
+
+1. Register the iPhone. It prints a link and a QR code: open it on the iPhone, and install the
+   profile it offers (Settings → General → VPN & Device Management).
+
+   ```powershell
+   npx eas-cli@latest device:create
+   ```
+
+2. On the iPhone, turn on Developer Mode: Settings → Privacy & Security → Developer Mode, then
+   restart.
+
+3. Build it, and install it from the link or QR code it prints:
+
+   ```powershell
+   npx eas-cli@latest build --platform ios --profile development
+   ```
+
+4. Start the JavaScript server on the computer, then open the app on the iPhone:
+
+   ```powershell
+   npm start
+   ```
+
+   The iPhone and the computer have to be on the same network. If they are not, run
+   `npx expo start --dev-client --tunnel` instead.
 
 ## Checks
 

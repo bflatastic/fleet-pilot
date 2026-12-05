@@ -4,6 +4,7 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { useMemo } from 'react'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import { useLink } from '@/lib/fleet'
 import { useNotificationTaps } from '@/lib/push'
@@ -20,6 +21,7 @@ export default function Root() {
   // Reading the Keychain takes a moment; the splash screen stays until then.
   if (link === undefined) return null
   return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <ThemeProvider value={nav}>
       <StatusBar style="auto" />
       <Stack screenOptions={{ contentStyle: { backgroundColor: t.bg }, headerTintColor: t.primary, headerBackButtonDisplayMode: 'minimal' }}>
@@ -35,5 +37,6 @@ export default function Root() {
         <Stack.Screen name="pair" options={{ title: 'Pair with your computer', presentation: link ? 'formSheet' : 'card', sheetGrabberVisible: true, headerLargeTitleEnabled: !link }} />
       </Stack>
     </ThemeProvider>
+    </GestureHandlerRootView>
   )
 }

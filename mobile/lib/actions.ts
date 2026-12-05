@@ -14,13 +14,16 @@ import { act, ask, choose, confirm, type Action } from './act'
 
 const some = (list: (Action | false | null | undefined)[]) => list.filter((a): a is Action => !!a)
 
+/** The first of these actions that applies, for a row's swipe. */
+export const pick = (actions: Action[], ...ids: string[]) => ids.map((id) => actions.find((a) => a.id === id)).find(Boolean)
+
 export const isStopping = (s: Pick<AppState, 'stopping'>, id: string | null) => id != null && s.stopping.includes(id)
 
 export function sessionActions(s: AppState, x: Session): Action[] {
   const live = isLive(x.status)
   const task = x.taskId != null ? s.tasks.find((t) => t.id === x.taskId) : undefined
   return some([
-    live && !isStopping(s, x.id) && { id: 'stop', title: 'Stop', icon: 'stop.circle', run: () => act({ type: 'stopSession', id: x.id }) },
+    live && !isStopping(s, x.id) && { id: 'stop', title: 'Stop', icon: 'stop.circle', destructive: true, run: () => act({ type: 'stopSession', id: x.id }) },
     task && taskActions(s, task).find((a) => a.id === 'pause' || a.id === 'resume'),
     task && { id: 'task', title: `Task #${task.id}`, icon: 'checklist', run: () => router.push(`/task/${task.id}`) },
     !x.archived && { id: 'pin', title: x.pinned ? 'Unpin' : 'Pin to the top', icon: x.pinned ? 'pin.slash' : 'pin', run: () => act({ type: 'pinSession', id: x.id, on: !x.pinned }) },

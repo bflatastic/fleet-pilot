@@ -10,8 +10,9 @@ import type { Task, TaskStatus } from '@shared/model'
 import { isActive, isTerminal, TASK_STATUS_LABEL } from '@shared/model'
 
 import { Connection } from '@/components/Connection'
+import { Swipe } from '@/components/Swipe'
 import { Badge, Empty, Menu, PAD, Row, Separator, useRefresh } from '@/components/ui'
-import { taskActions } from '@/lib/actions'
+import { pick, taskActions } from '@/lib/actions'
 import { connect, current, useFleet } from '@/lib/fleet'
 import { ago } from '@/lib/format'
 import { TASK_TONE } from '@/lib/theme'
@@ -29,15 +30,18 @@ const order = (a: Task, b: Task) =>
 
 export const TaskRow = memo(function TaskRow({ task }: { task: Task }) {
   const repo = useFleet((s) => s.repos.find((r) => r.id === task.repoId)?.name)
+  const actions = taskActions(current()!, task)
   return (
-    <Menu actions={taskActions(current()!, task)} title={`#${task.id} ${task.title}`}>
-      <Row
-        title={task.title}
-        subtitle={[`#${task.id}`, repo, task.error && task.status === 'failed' ? task.error : ago(task.updatedAt)].filter(Boolean).join(' · ')}
-        right={<Badge tone={TASK_TONE[task.status]}>{TASK_STATUS_LABEL[task.status]}</Badge>}
-        onPress={() => router.push(`/task/${task.id}`)}
-      />
-    </Menu>
+    <Swipe id={task.id} left={pick(actions, 'approve', 'resume', 'retry', 'again')} right={pick(actions, 'pause', 'cancel')}>
+      <Menu actions={actions} title={`#${task.id} ${task.title}`}>
+        <Row
+          title={task.title}
+          subtitle={[`#${task.id}`, repo, task.error && task.status === 'failed' ? task.error : ago(task.updatedAt)].filter(Boolean).join(' · ')}
+          right={<Badge tone={TASK_TONE[task.status]}>{TASK_STATUS_LABEL[task.status]}</Badge>}
+          onPress={() => router.push(`/task/${task.id}`)}
+        />
+      </Menu>
+    </Swipe>
   )
 })
 
